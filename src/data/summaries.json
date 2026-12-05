@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-04T07:20:00+08:00",
+  "note": "出厂摘要表。prefix 是生成该 summary 时描述的规范化开头，运行时只做前缀一致性校验；前缀不匹配即回退到 src/core/policy.js 的 summarize()。",
+  "entries": [
+    { "name": "subagent", "prefix": "Delegate a self-contained task to a subagent", "summary": "创建独立子代理执行委派任务，不继承当前对话" },
+    { "name": "subagent_fork", "prefix": "Delegate a task to a subagent that inherits this conversation", "summary": "派生继承本对话历史并共享缓存的子代理" },
+    { "name": "workflow", "prefix": "Run a JavaScript workflow script that orchestrates subagents at scale.", "summary": "用 JavaScript 脚本编排大量子代理并行工作" },
+    { "name": "async_parse_pdf", "prefix": "Submit PDF document parsing as a native background job", "summary": "提交 PDF 后台解析，返回 job_id 供后续取结果" },
+    { "name": "read_pdf", "prefix": "Read PDF evidence in bounded chunks with physical pages and stable", "summary": "按页分块读取 PDF 正文、表格与图片证据" },
+    { "name": "acp_cache", "prefix": "Prompt-cache reconciliation: grand ledger", "summary": "对账提示缓存账本，按请求拆分未命中原因" },
+    { "name": "schedule_create", "prefix": "Create a scheduled task.", "summary": "创建定时任务，到期时向本会话投递提示" },
+    { "name": "schedule_edit", "prefix": "Update, pause, resume, or delete one scheduled task by id.", "summary": "修改、暂停、恢复或删除一条定时任务" },
+    { "name": "schedule_list", "prefix": "List scheduled tasks, including tasks created from other sessions.", "summary": "列出定时任务，活动任务按计划时间排序" },
+    { "name": "schedule_view", "prefix": "View one scheduled task by id.", "summary": "查看单条定时任务的详情" },
+    { "name": "plugin_manager", "prefix": "List plugins or bundles in the current profile, enable or disable", "summary": "列出、启停、安装或移除插件与 bundle" },
+    { "name": "enter_worktree", "prefix": "Change this session's working directory to a Git worktree", "summary": "以 Git worktree 为会话工作目录，不存在则新建" },
+    { "name": "exit_worktree", "prefix": "Change this session's working directory from the worktree it", "summary": "退出 worktree 并回到原检出目录" },
+    { "name": "job_kill", "prefix": "Request cancellation of a running background job.", "summary": "按 job id 请求取消后台任务" },
+    { "name": "job_list", "prefix": "List your background jobs (running and finished) with their ids", "summary": "列出后台任务的 id、类型与状态" },
+    { "name": "job_output", "prefix": "Read a background job: output since the previous read for stream jobs", "summary": "读取后台任务输出，流式任务只给增量" }
+  ]
+}

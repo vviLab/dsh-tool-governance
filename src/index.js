@@ -1,0 +1,2123 @@
+/**
+ * dsh-tool-governance: per-preset tool governance for DeepSeek Harness.
+ *
+ * Modes: `passthrough` (zero intervention), `governance` (resident / deferred /
+ * disabled with a static catalog plus `tg_load_tools`), and `preset-only`
+ * (keep only the preset's own tools and an explicit allow-list).
+ * @module tool-governance
+ */
+import { closeSync, copyFileSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import {
+  LOADER_TOOL,
+  MODES,
+  RESERVED_TOOL,
+  emptyPolicy,
+  normalizePolicy,
+  policyPath,
+  presetPolicy,
+  readPolicy,
+  validatePresetBody,
+  withPreset,
+  writePolicy,
+} from './core/config.js';
+import { buildClusters, clusterHintOf } from './core/clusters.js';
+import { draftPath, normalizeRoute, readDraftRoute, writeDraftRoute } from './core/draft.js';
+import {
+  CLUSTER_HINT_MAX_LENGTH,
+  DEFAULT_LENGTH_TIER,
+  LENGTH_TIERS,
+  SUMMARY_MAX_LENGTH,
+  codePointLength,
+  truncateCodePoints,
+  isLengthTier,
+  isValidClusterId,
+  lengthTierList,
+  normalizeSummary,
+  readSummaries,
+  summaryDraftPrompt,
+  summariesPath,
+  writeSummaries,
+} from './core/summaries.js';
+import { catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
+import { clustersWithFrequency, describeTools } from './core/scan.js';
+import { replayLoads, scanHistory } from './core/sessions.js';
+import { createLoaderTool } from './core/loader-tool.js';
+
+/** Cordis plugin name. */
+export const name = 'tool-governance';
+
+/** Required services; every use below is still capability-probed. */
+export const inject = ['tools', 'agentPresets', 'agents'];
+
+const ROUTE_PATH = '/api/plugins/tool-governance';
+
+/**
+ * Shipped catalog summaries (`src/data/summaries.json`). A missing or broken
+ * file degrades to the deterministic rule instead of failing the catalog.
+ * @returns {Array<{ name: string, prefix: string, summary: string }>} entries.
+ */
+function loadCatalogSummaries() {
+  try {
+    const file = new URL('./data/summaries.json', import.meta.url);
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    return Array.isArray(parsed?.entries) ? parsed.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Curated summaries, resolved once per process. */
+const CATALOG_SUMMARIES = loadCatalogSummaries();
+const MAX_BODY = 1 << 20;
+const DEFAULT_SESSION_LIMIT = 400;
+
+/** Resolve a Cordis service without throwing when it is absent. */
+function service(ctx, key) {
+  try {
+    if (typeof ctx.get === 'function') return ctx.get(key);
+    return ctx[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Names of a definition list. */
+function namesOf(definitions) {
+  const out = new Set();
+  for (const definition of definitions ?? []) {
+    if (typeof definition?.name === 'string') out.add(definition.name);
+  }
+  return out;
+}
+
+/** Resolve one tool in a scope, tolerating an older registry without scoped get(). */
+function definitionOf(tools, scope, name) {
+  try {
+    const found = typeof tools?.get === 'function' ? tools.get(name, scope) : undefined;
+    if (found !== undefined) return found;
+    return typeof tools?.get === 'function' ? tools.get(name) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read a JSON request body. */
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new Error('request body too large');
+    chunks.push(chunk);
+  }
+  if (size === 0) return undefined;
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+/** Send one JSON response. */
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+/** Send one JSON error. */
+function sendError(res, status, message) {
+  sendJson(res, status, { ok: false, error: message });
+}
+
+/**
+ * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
+ * @param {object} [config] - unused for now; policy lives in the profile file.
+ */
+export function apply(ctx, config = {}) {
+  const tools = service(ctx, 'tools');
+  const agentPresets = service(ctx, 'agentPresets');
+  const agents = service(ctx, 'agents');
+  const promptService = service(ctx, 'systemPrompt');
+  const profileContext = service(ctx, 'profileContext');
+  const home = profileContext?.home ?? process.env.DSH_HOME ?? join(homedir(), '.dsh');
+  const policyFile = policyPath(profileContext?.dir, profileContext?.name, home);
+  const summariesFile = summariesPath(profileContext?.dir, profileContext?.name, home);
+  const draftFile = draftPath(profileContext?.dir, profileContext?.name, home);
+  /** Per-tool summary overrides; empty when nobody edited the panel yet. */
+  let summaryState = readSummaries(summariesFile);
+  /** Saved drafting route; absent means "follow the profile default". */
+  let draftState = readDraftRoute(draftFile);
+  const stateFile = join(policyFile, '..', 'tool-governance-state.json');
+  const sessionsRoot = join(home, 'sessions');
+
+  /** Degradations observed while probing upstream capabilities. */
+  const degraded = [];
+  const addDegraded = (message) => {
+    if (!degraded.includes(message)) degraded.push(message);
+  };
+  const probe = (ok, capability) => {
+    if (!ok) addDegraded(`upstream capability missing: ${capability}`);
+    return ok;
+  };
+
+  const canScan = probe(typeof tools?.getAll === 'function' && typeof tools?.get === 'function', 'tools.getAll/get');
+  const canRestrict = probe(typeof tools?.restrict === 'function', 'tools.restrict');
+  const canRegister = probe(typeof tools?.register === 'function', 'tools.register');
+  const canPresets = probe(typeof agentPresets?.list === 'function' && typeof agentPresets?.composedPreset === 'function', 'agentPresets.list/composedPreset');
+  const canAgents = probe(typeof agents?.list === 'function', 'agents.list');
+
+  let policyState = { policy: emptyPolicy(), warnings: [], corrupt: false, exists: false, readable: true };
+  try {
+    policyState = readPolicy(policyFile);
+  } catch (error) {
+    degraded.push(`policy read failed: ${error?.message ?? error}`);
+  }
+  let policy = policyState.policy;
+  // `/state` stays honest when the file is deleted or replaced while the host
+  // is running: `policyState` is otherwise a start-up snapshot.
+  let policyStamp = policyFileStamp();
+  /** @type {Map<string, object>} */
+  const agentStates = new Map();
+  /** @type {Map<string, { presetNames: Set<string>, globalNames: Set<string>, own: Set<string>, reliable: boolean }>} */
+  const warm = new Map();
+  /** @type {Map<string, Promise<void>>} */
+  const warming = new Map();
+  let scanCache;
+  let scanRun;
+
+  const logger = (message) => {
+    try {
+      ctx.logger?.('tool-governance')?.warn?.(message);
+    } catch {
+      // Logging must never break a tool pipeline.
+    }
+  };
+
+  /** Global (unscoped) tool names, or undefined when the registry is unavailable. */
+  function globalNames() {
+    if (!canScan) return undefined;
+    try {
+      return namesOf(tools.getAll());
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Preset-scope tool names from the warm cache, registering a refresh when missing. */
+  function warmOf(presetId) {
+    const current = warm.get(presetId);
+    if (current !== undefined) return current;
+    void ensureWarm(presetId);
+    return undefined;
+  }
+
+  /**
+   * Merge one Agent's live view into the preset cache. A re-leased scope for a
+   * running preset can come back narrow, so the Agent's own view is the
+   * authoritative account of what the preset provides; merging keeps names
+   * learned earlier instead of letting the narrower view replace them.
+   */
+  function seedWarmFromAgent(presetId, agent) {
+    let viewDefs;
+    try {
+      viewDefs = tools.getAll(agent);
+    } catch {
+      return;
+    }
+    const view = namesOf(viewDefs);
+    if (view.size === 0) return;
+    const global = globalNames() ?? new Set();
+    const toolMap = new Map();
+    for (const row of describeTools(viewDefs).tools) toolMap.set(row.name, row);
+    const known = warm.get(presetId);
+    const presetNames = new Set([...(known?.presetNames ?? []), ...view]);
+    const reliable = known?.reliable === true || !(view.size === 1 && view.has(RESERVED_TOOL));
+    warm.set(presetId, {
+      presetNames,
+      globalNames: global,
+      own: new Set([...presetNames].filter(item => !global.has(item))),
+      reliable,
+      toolMap: new Map([...(known?.toolMap ?? []), ...toolMap]),
+      scopeNames: known?.scopeNames,
+      scopeComplete: known?.scopeComplete,
+      source: 'agent',
+    });
+  }
+
+  /** Cache one preset's unscoped and preset-scope views. */
+  function ensureWarm(presetId) {
+    if (!canPresets || typeof agentPresets.acquireScope !== 'function') return Promise.resolve();
+    const known = warm.get(presetId);
+    const pending = warming.get(presetId);
+    if (pending !== undefined) return pending;
+    const task = (async () => {
+      try {
+        const lease = await agentPresets.acquireScope(presetId);
+        try {
+          let scoped;
+          let scopeComplete = false;
+          let toolMap = new Map();
+          if (typeof tools?.getAll === 'function') {
+            try {
+              const scopedDefs = tools.getAll(lease.key);
+              scoped = namesOf(scopedDefs);
+              for (const row of describeTools(scopedDefs).tools) toolMap.set(row.name, row);
+              scopeComplete = true;
+            } catch {
+              scoped = globalNames() ?? new Set();
+            }
+          }
+          const global = globalNames() ?? new Set();
+          const presetNames = new Set([...(known?.presetNames ?? []), ...global, ...(scoped ?? [])]);
+          const own = new Set([...presetNames].filter(item => !global.has(item)));
+          const scopedReliable = !(scoped !== undefined && scoped.size === 1 && scoped.has(RESERVED_TOOL));
+          // A cached entry that already holds an Agent view stays reliable even
+          // when this narrower lease no longer shows the tools.
+          const reliable = known?.reliable === true || scopedReliable;
+          const mergedMap = new Map([...(known?.toolMap ?? []), ...toolMap]);
+          // The lease view is the only account of what the *preset scope* owns;
+          // an Agent view also carries that Agent's own-layer registrations.
+          // Keep it apart so the panel can tell an own-layer exemption from a
+          // preset-provided tool.
+          const scopeNames = new Set([...(known?.scopeNames ?? []), ...(scoped ?? global)]);
+          warm.set(presetId, { presetNames, globalNames: global, own, reliable, toolMap: mergedMap, scopeNames, scopeComplete: known?.scopeComplete === true || scopeComplete, source: known?.source === 'agent' ? 'agent' : 'scope' });
+        } finally {
+          await lease?.[Symbol.asyncDispose]?.();
+        }
+      } catch (error) {
+        // No declarative preset (a single-agent deployment): the global view
+        // is the whole preset view. An entry seeded from an Agent already
+        // describes the preset better than the unscoped view does.
+        if (known !== undefined) return;
+        const global = globalNames() ?? new Set();
+        const toolMap = new Map();
+        try {
+          if (typeof tools?.getAll === 'function') {
+            for (const row of describeTools(tools.getAll()).tools) toolMap.set(row.name, row);
+          }
+        } catch {
+          // An unreadable global view leaves the map empty; the scan retries later.
+        }
+        warm.set(presetId, { presetNames: new Set(global), globalNames: global, own: new Set(), reliable: true, toolMap, scopeNames: new Set(global), scopeComplete: false, source: 'scope' });
+        logger(`preset scope probe failed for ${presetId}: ${error?.message ?? error}`);
+      } finally {
+        warming.delete(presetId);
+      }
+    })();
+    warming.set(presetId, task);
+    return task;
+  }
+
+  /** Refresh every preset, then reapply masks that depended on the cache. */
+  async function refreshAllWarm() {
+    if (!canPresets) return;
+    let presetIds = [];
+    try {
+      presetIds = (await agentPresets.list()).filter(preset => !preset.broken).map(preset => preset.id);
+    } catch (error) {
+      logger(`preset list failed: ${error?.message ?? error}`);
+      return;
+    }
+    await Promise.all(presetIds.map(id => ensureWarm(id)));
+    for (const state of agentStates.values()) applyAgent(state);
+  }
+
+  /**
+   * Every name a preset is known to provide: the unscoped globals plus all
+   * preset-scope names observed so far. Deferred tools are absent from a
+   * restricted Agent view, so existence must be answered from this cache,
+   * never from the current view alone.
+   */
+  function knownNamesFor(presetId) {
+    const names = new Set(globalNames() ?? []);
+    const cached = warm.get(presetId);
+    for (const name of cached?.scopeNames ?? []) names.add(name);
+    for (const name of cached?.presetNames ?? []) names.add(name);
+    for (const name of cached?.toolMap?.keys() ?? []) names.add(name);
+    return names;
+  }
+
+  /**
+   * Keep the previous policy bytes beside the file before a write. The panel
+   * can overwrite a damaged or higher-schema file, so the original must stay
+   * recoverable without a second confirmation round.
+   */
+  function policyFileStamp() {
+    try {
+      const stat = statSync(policyFile);
+      return `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      return 'missing';
+    }
+  }
+
+  function policyFileReadable() {
+    try {
+      const fd = openSync(policyFile, 'r');
+      closeSync(fd);
+      return true;
+    } catch (error) {
+      return error?.code === 'ENOENT';
+    }
+  }
+
+  /** Re-read when content, existence, or permission changed. */
+  function refreshPolicyIfNeeded() {
+    const stamp = policyFileStamp();
+    if (stamp !== policyStamp
+      || policyState.readable === false
+      || (policyState.exists === true && !policyFileReadable())) {
+      adoptPolicyFromDisk();
+    }
+  }
+
+  /**
+   * Re-read the policy document after an outside change (deletion, external
+   * edit) and reapply it, so the panel and the running Agents agree with the
+   * file on disk. Deliberate writes set the stamp themselves and skip this.
+   */
+  function adoptPolicyFromDisk() {
+    let next;
+    try {
+      next = readPolicy(policyFile);
+    } catch (error) {
+      next = { policy: emptyPolicy(), warnings: [`policy read failed: ${error?.message ?? error}`], corrupt: true, exists: true, readable: false };
+    }
+    policyState = next;
+    policyStamp = policyFileStamp();
+    // A file that exists but cannot be read is not an empty policy. Keep the
+    // last known policy and its masks; otherwise an EACCES or EIO turns into a
+    // fail-open that exposes every deferred and disabled tool.
+    if (next.exists === true && next.readable === false) return;
+    policy = next.policy;
+    for (const state of agentStates.values()) {
+      syncAgentLoader(state);
+      applyAgent(state);
+    }
+  }
+
+  function policyFileExists() {
+    try {
+      return statSync(policyFile).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  function backupPolicyFile() {
+    try {
+      // Use the real file state: an external creator may have made the file
+      // appear after the last snapshot, and that file must not be overwritten
+      // without a backup.
+      if (!policyFileExists()) return false;
+      if (!policyFileReadable()) return false;
+      copyFileSync(policyFile, `${policyFile}.bak`);
+      return true;
+    } catch (error) {
+      logger(`policy backup failed: ${error?.message ?? error}`);
+      return false;
+    }
+  }
+
+  /** Keep the previous override bytes beside the file before a write. */
+  function backupSummariesFile() {
+    try {
+      if (summaryState.exists !== true) return false;
+      copyFileSync(summariesFile, `${summariesFile}.bak`);
+      return true;
+    } catch (error) {
+      logger(`summaries backup failed: ${error?.message ?? error}`);
+      return false;
+    }
+  }
+
+  /** Keep the previous drafting route beside the file before a write. */
+  function backupDraftFile() {
+    try {
+      if (draftState.exists !== true) return false;
+      copyFileSync(draftFile, `${draftFile}.bak`);
+      return true;
+    } catch (error) {
+      logger(`draft route backup failed: ${error?.message ?? error}`);
+      return false;
+    }
+  }
+
+  /**
+   * Provider and model a drafting pass would use. The panel's saved route wins,
+   * then the plugin's own config, then the profile's default selection. The
+   * `source` field lets the panel show why a route is in effect.
+   * @returns {{ enabled: boolean, provider?: string, model?: string, source?: string, reason?: string }}
+   */
+  function draftPlan() {
+    const configuredProvider = typeof config?.draftProvider === 'string' ? config.draftProvider.trim() : '';
+    const configuredModel = typeof config?.draftModel === 'string' ? config.draftModel.trim() : '';
+    const llm = service(ctx, 'llm');
+    const hasLlm = llm !== undefined && typeof llm.stream === 'function';
+    let selection;
+    let source;
+    if (draftState.route !== undefined) {
+      selection = draftState.route;
+      source = 'saved';
+    } else if (configuredProvider.length > 0 && configuredModel.length > 0) {
+      selection = { provider: configuredProvider, model: configuredModel };
+      source = 'config';
+    } else {
+      try {
+        const picked = service(ctx, 'agentDefaultModel')?.currentSelection?.();
+        if (typeof picked?.provider === 'string' && typeof picked?.model === 'string') {
+          selection = { provider: picked.provider, model: picked.model };
+          source = 'profile';
+        }
+      } catch {
+        selection = undefined;
+      }
+    }
+    // `source` is always present so a JSON reply stays explicit: the panel
+    // merges replies into its previous plan, and an omitted key would keep a
+    // stale `saved` route after a reset.
+    // The tier travels with the plan: the panel needs it to size a batch and to
+    // label the prompt, and the host needs the same value to reject an
+    // oversized request.
+    const lengthTier = isLengthTier(draftState.lengthTier) ? draftState.lengthTier : DEFAULT_LENGTH_TIER;
+    const tiers = lengthTierList();
+    if (!hasLlm) return { enabled: false, source: source ?? 'none', reason: 'llm service unavailable', lengthTier, tiers };
+    if (selection === undefined) return { enabled: false, source: source ?? 'none', reason: 'no default model selected in this profile', lengthTier, tiers };
+    return { enabled: true, provider: selection.provider, model: selection.model, source, lengthTier, tiers };
+  }
+
+  /**
+   * Provider groups a panel may choose from, mirroring the model catalog the
+   * rest of the Web UI shows. Every probe degrades on its own: a provider
+   * whose catalog lookup fails is reported, not fatal.
+   * @returns {Promise<{ groups: Array<{ id: string, name: string, models: Array<{ id: string, name: string }> }>, failures: Array<{ id: string, name: string, message: string }> }>} catalog.
+   */
+  async function draftCatalog() {
+    const llm = service(ctx, 'llm');
+    if (llm === undefined || typeof llm.listProviders !== 'function') return { groups: [], failures: [] };
+    let providers;
+    try {
+      providers = await llm.listProviders();
+    } catch (error) {
+      return { groups: [], failures: [{ id: '', name: '', message: String(error?.message ?? error) }] };
+    }
+    const groups = [];
+    const failures = [];
+    for (const provider of Array.isArray(providers) ? providers : []) {
+      const id = typeof provider?.id === 'string' ? provider.id : '';
+      if (id.length === 0) continue;
+      const name = typeof provider?.name === 'string' && provider.name.length > 0 ? provider.name : id;
+      if (typeof llm.listModels !== 'function') continue;
+      try {
+        const models = await llm.listModels(id);
+        const entries = (Array.isArray(models) ? models : [])
+          .map(model => ({
+            id: typeof model?.id === 'string' ? model.id : '',
+            name: typeof model?.name === 'string' && model.name.length > 0 ? model.name : (typeof model?.id === 'string' ? model.id : ''),
+          }))
+          .filter(model => model.id.length > 0);
+        if (entries.length > 0) groups.push({ id, name, models: entries });
+      } catch (error) {
+        failures.push({ id, name, message: String(error?.message ?? error) });
+      }
+    }
+    return { groups, failures };
+  }
+
+  /**
+   * Ask the model for one-line summaries. Every reply is a candidate: the
+   * caller shows it in an editable field and nothing is written until saved.
+   * @param {{ provider: string, model: string }} selection - route to use.
+   * @param {Array<{ name: string, description: string }>} items - tools to describe.
+   * @returns {Promise<Record<string,string>>} name to draft.
+   */
+  async function draftSummaries(selection, items, tier = DEFAULT_LENGTH_TIER, { includeClusterHints = false, clusterHints = {} } = {}) {
+    const llm = service(ctx, 'llm');
+    const spec = isLengthTier(tier) ? LENGTH_TIERS[tier] : LENGTH_TIERS[DEFAULT_LENGTH_TIER];
+    const byName = new Map(items.map(item => [item.name, item]));
+    const clusters = buildClusters(items.map(item => item.name));
+    const payload = clusters.map(cluster => ({
+      clusterId: cluster.id,
+      clusterName: cluster.name,
+      clusterHint: clusterHints[cluster.id] ?? cluster.hint ?? '',
+      tools: cluster.tools.map(name => ({
+        name,
+        description: truncateCodePoints(byName.get(name)?.description ?? '', spec.descriptionChars),
+      })),
+    }));
+    const system = summaryDraftPrompt(spec.id, { includeClusterHints });
+
+    /**
+     * One streaming attempt. Thinking is charged against the same output budget
+     * as the answer on reasoning models, so a reply can carry reasoning and then
+     * stop without ever emitting a body; the caller inspects `finish` and
+     * `reasoningChars` to tell that apart from a genuinely malformed reply.
+     */
+    const attempt = async reasoningEffort => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45_000);
+      let text = '';
+      let reasoningChars = 0;
+      let finish = 'unknown';
+      try {
+        const stream = llm.stream({
+          provider: selection.provider,
+          model: selection.model,
+          system,
+          messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] }],
+          temperature: 0.2,
+          maxTokens: spec.maxTokens,
+          ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+          signal: controller.signal,
+          purpose: 'tool-governance-summaries',
+        });
+        for await (const chunk of stream) {
+          if (chunk?.type === 'text-delta') text += chunk.text ?? '';
+          if (chunk?.type === 'reasoning-delta') reasoningChars += (chunk.text ?? '').length;
+          if (chunk?.type === 'finish') {
+            finish = chunk.reason?.kind ?? 'stop';
+            if (chunk.reason?.kind === 'error') {
+              throw new Error(chunk.reason.failure?.message ?? 'model stream failed');
+            }
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+      return { text, finish, reasoningChars };
+    };
+
+    let { text, finish, reasoningChars } = await attempt(undefined);
+    // A reply with no body at all usually means the model spent its whole output
+    // budget thinking. Re-asking once with thinking off is cheap and fixes it;
+    // models that do not advertise an "off" effort simply keep the first result.
+    if (text.trim().length === 0) {
+      try {
+        const retry = await attempt('off');
+        if (retry.text.trim().length > 0) ({ text, finish, reasoningChars } = retry);
+      } catch {
+        // Keep the original (empty) reply so the diagnostic below still fires.
+      }
+    }
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start === -1 || end <= start) {
+      const chars = Array.from(text).length;
+      const where = finish === 'max-tokens'
+        ? `reply stopped at ${spec.maxTokens} output tokens (finish=max-tokens, reasoning ${reasoningChars} chars, text ${chars} chars)`
+        : `reply carried ${chars} chars of text and ${reasoningChars} chars of reasoning (finish=${finish})`;
+      const head = text.trim().length === 0 ? '' : `; head=${JSON.stringify(text.trim().slice(0, 120))}`;
+      throw new Error(`model reply contained no JSON object: ${where}${head}`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(text.slice(start, end + 1));
+    } catch (error) {
+      throw new Error(`model reply is not valid JSON: ${error?.message ?? error}`);
+    }
+    const sanitizeText = (value, max) => {
+      // Trailing punctuation is trimmed so a draft reads like a factory entry,
+      // which never ends with a period.
+      const summary = typeof value === 'string' ? normalizeSummary(value).replace(/[。．.、,，；;!！?？]+$/u, '') : '';
+      // Code-point truncation; drop unpaired surrogates a model can emit via
+      // JSON escapes so the stored draft never contains half an emoji.
+      const clean = Array.from(summary)
+        .filter(char => {
+          const code = char.codePointAt(0) ?? 0;
+          return code < 0xD800 || code > 0xDFFF;
+        })
+        .join('');
+      return clean.length > 0 ? truncateCodePoints(clean, max) : '';
+    };
+    const toolMap = includeClusterHints && parsed?.tools !== null && typeof parsed?.tools === 'object' && !Array.isArray(parsed?.tools)
+      ? parsed.tools
+      : parsed;
+    const drafts = {};
+    for (const item of items) {
+      const clean = sanitizeText(toolMap?.[item.name], SUMMARY_MAX_LENGTH);
+      if (clean.length > 0) drafts[item.name] = clean;
+    }
+    const draftedClusters = {};
+    if (includeClusterHints && parsed?.clusters !== null && typeof parsed?.clusters === 'object' && !Array.isArray(parsed?.clusters)) {
+      for (const cluster of clusters) {
+        const clean = sanitizeText(parsed.clusters[cluster.id], CLUSTER_HINT_MAX_LENGTH);
+        if (clean.length > 0) draftedClusters[cluster.id] = clean;
+      }
+    }
+    return { drafts, clusterHints: draftedClusters };
+  }
+
+  /** Session events for replay, using a capability probe instead of a hard API. */
+  function sessionEvents(session) {
+    // Each probe degrades on its own: a throwing `events()` must not skip the
+    // deprecated `snapshotEvents()` fallback on the way to the stored record.
+    if (typeof session?.events === 'function') {
+      try {
+        const value = session.events();
+        if (Array.isArray(value)) return value;
+      } catch {
+        // Try the deprecated reader next.
+      }
+    }
+    if (typeof session?.snapshotEvents === 'function') {
+      try {
+        // Upstream marks this synchronous read deprecated; it stays the last resort.
+        const value = session.snapshotEvents();
+        if (Array.isArray(value)) return value;
+      } catch {
+        // Fall through to the unreadable result.
+      }
+    }
+    return undefined;
+  }
+
+  /** Expand one replayed loader call to the tool names that existed then. */
+  function replayExpand(argumentsText) {
+    let parsed;
+    try {
+      parsed = typeof argumentsText === 'string' ? JSON.parse(argumentsText) : argumentsText;
+    } catch {
+      return [];
+    }
+    const existing = globalNames() ?? new Set();
+    const clusters = buildClusters([...existing].filter(item => item !== LOADER_TOOL));
+    const wanted = new Set();
+    for (const value of Array.isArray(parsed?.names) ? parsed.names : []) {
+      if (typeof value === 'string') wanted.add(value);
+    }
+    for (const clusterId of Array.isArray(parsed?.clusters) ? parsed.clusters : []) {
+      const cluster = clusters.find(item => item.id === clusterId);
+      for (const item of cluster?.tools ?? []) wanted.add(item);
+    }
+    return [...wanted].filter(item => existing.has(item));
+  }
+
+  /** Persisted fallback of loaded names keyed by Session id. */
+  function readLoadedStore() {
+    try {
+      const parsed = JSON.parse(readFileSync(stateFile, 'utf8'));
+      return parsed !== null && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * Persist the loaded-set fallback atomically (temp file, fsync, rename).
+   *
+   * Main sessions only: a subagent is short-lived, a `fork` child can rebuild
+   * its loaded set from the durable session log, and parallel fan-out would
+   * otherwise grow the file and race on read-modify-write (§2.5 v1.36).
+   * Writes are serialized so two sessions cannot lose each other's entry.
+   */
+  let loadedWriteQueue = Promise.resolve();
+  function writeLoadedStore(sessionId, names) {
+    const snapshot = [...names].sort();
+    loadedWriteQueue = loadedWriteQueue
+      .then(() => writeLoadedStoreNow(sessionId, snapshot))
+      .catch(error => logger(`loaded-state fallback write failed: ${error?.message ?? error}`));
+    return loadedWriteQueue;
+  }
+
+  function writeLoadedStoreNow(sessionId, snapshot) {
+    const tmp = `${stateFile}.tmp.${process.pid}`;
+    try {
+      const all = readLoadedStore();
+      all[sessionId] = snapshot;
+      mkdirSync(dirname(stateFile), { recursive: true });
+      const fd = openSync(tmp, 'w', 0o600);
+      try {
+        writeSync(fd, `${JSON.stringify(all, null, 2)}\n`);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, stateFile);
+      // Best effort: persist the directory entry, but do not make the caller
+      // fail on platforms where opening a directory for fsync is unsupported.
+      try {
+        const dirFd = openSync(dirname(stateFile), 'r');
+        try {
+          fsyncSync(dirFd);
+        } finally {
+          closeSync(dirFd);
+        }
+      } catch {
+        // Directory fsync is a durability enhancement, not a correctness gate.
+      }
+    } catch (error) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // Already renamed, never created, or removed by another writer.
+      }
+      throw error;
+    }
+  }
+
+  /** Restore the loaded set for one Agent. */
+  function restoreLoaded(state) {
+    const session = state.agent?.session;
+    const configuredDeferred = new Set(
+      Object.entries(presetPolicy(policy, state.preset).tools)
+        .filter(([, value]) => value === 'deferred')
+        .map(([key]) => key),
+    );
+    let viewNames = new Set();
+    try {
+      viewNames = namesOf(tools.getAll(state.agent));
+    } catch {
+      viewNames = new Set();
+    }
+    state.view = viewNames.has(RESERVED_TOOL) && viewNames.size === 1 ? 'ptc' : viewNames.size > 0 ? 'native' : 'unknown';
+
+    if (state.view !== 'ptc') {
+      let declared;
+      try {
+        declared = session?.requestHeader?.()?.tools;
+      } catch {
+        declared = undefined;
+      }
+      if (Array.isArray(declared)) {
+        for (const tool of declared) {
+          if (configuredDeferred.has(tool?.name)) state.loaded.add(tool.name);
+        }
+        state.restored = 'header';
+        return;
+      }
+    }
+
+    const replayed = replayLoads(sessionEvents(session), replayExpand);
+    if (replayed.readable) {
+      for (const loadedName of replayed.loaded) state.loaded.add(loadedName);
+      state.restored = 'events';
+      return;
+    }
+
+    const sessionId = String(session?.id ?? '');
+    const stored = readLoadedStore()[sessionId];
+    if (Array.isArray(stored)) {
+      for (const loadedName of stored) {
+        if (typeof loadedName === 'string') state.loaded.add(loadedName);
+      }
+      state.restored = 'store';
+      return;
+    }
+    state.restored = 'none';
+  }
+
+  /** Catalog text for one Agent; static with respect to the loaded set. */
+  function catalogFor(state) {
+    if (state.mode !== 'governance' || state.skipped || state.deferred.length === 0) return '';
+    // The text is frozen for as long as the deferred set is: a tools/change
+    // refresh rewrites the scan snapshot, and re-rendering summaries from it
+    // would re-emit the prompt section mid-session.
+    const signature = state.deferred.join('\n');
+    if (state.catalog?.signature === signature) return state.catalog.text;
+    // Summaries come from the seeded preset cache or the scan snapshot, never
+    // from a live lookup: our own mask removes the definition, so reading it
+    // live would make the catalog text flip on the next tools/change and break
+    // the prompt-cache invariant.
+    const cached = warmOf(state.preset);
+    // The override table is captured when the Agent is attached: a live
+    // session keeps its catalog text, so saving a summary cannot rewrite a
+    // committed system-prompt section mid-session.
+    const overrides = state.summaries ?? summaryState.entries;
+    const summaries = {};
+    for (const toolName of state.deferred) {
+      const description = cached?.toolMap?.get(toolName)?.description;
+      const row = scanCache?.descriptions?.[toolName];
+      const summary = summaryFor(toolName, description ?? row ?? '', CATALOG_SUMMARIES, overrides);
+      if (summary.length > 0) summaries[toolName] = summary;
+    }
+    const clusters = buildClusters(state.deferred).map(cluster => ({
+      id: cluster.id,
+      name: cluster.name,
+      hint: cluster.hint,
+      tools: cluster.tools,
+    }));
+    const text = catalogText({ clusters, summaries, clusterHints: state.clusterHints ?? summaryState.clusters });
+    state.catalog = { signature, text };
+    return text;
+  }
+
+  /**
+   * Recompute and apply one Agent's mask. `restrict()` synchronously emits
+   * `tools/change`; re-entrant calls are coalesced into one follow-up pass so
+   * an install cannot be overwritten by the pass that triggered it.
+   */
+  function scheduleMaskRetry(state) {
+    if (state.disposed || state.retryUsed) return;
+    state.retryUsed = true;
+    state.retryTimer = setTimeout(() => {
+      state.retryTimer = undefined;
+      applyAgent(state, true);
+    }, 0);
+    state.retryTimer.unref?.();
+  }
+
+  function applyAgent(state, force = false) {
+    if (state === undefined || state.disposed) return false;
+    if (state.applying) {
+      state.reapply = true;
+      return true;
+    }
+    state.applying = true;
+    let ok = true;
+    try {
+      let first = true;
+      do {
+        state.reapply = false;
+        ok = applyAgentOnce(state, first ? force : false);
+        first = false;
+      } while (state.reapply && !state.disposed);
+    } finally {
+      state.applying = false;
+    }
+    return ok;
+  }
+
+  /** One mask pass; state is committed only after the new mask is installed. */
+  function applyAgentOnce(state, force) {
+    const pp = presetPolicy(policy, state.preset);
+    const requestedMode = pp.mode;
+    // `governance` needs the registry and restrict(); without restrict the
+    // catalog and loader would advertise a fold that never happened.
+    const capabilityOk = canRestrict && canScan;
+    let mode = requestedMode;
+    let warning = '';
+    if (requestedMode !== 'passthrough' && !capabilityOk) {
+      mode = 'passthrough';
+      warning = '工具注册表或 restrict() 不可用，治理已降级为直通';
+    } else if (requestedMode === 'preset-only' && !canPresets) {
+      mode = 'passthrough';
+      warning = '宿主未提供声明式 Preset，preset-only 已降级为直通';
+    }
+    let skipped = false;
+    let deny = new Set();
+    let deferred = [];
+    let disabled = [];
+    let upstream = [];
+    let stale = [];
+    let kept = [];
+    let pending = false;
+
+    const existing = globalNames();
+    try {
+      if (mode === 'governance') {
+        // `fork-only` (default) covers seeded forks; `all` covers every
+        // delegated session. `preset-only` never asks.
+        if (!shouldGovernAgent(state.agent, pp.subagents)) {
+          skipped = true;
+        } else {
+          const cached = warmOf(state.preset);
+          if (cached === undefined) {
+            // The preset view is not ready. Keep the previous mask; replacing it
+            // with an empty one here would expose every deferred tool.
+            pending = true;
+            warning = 'Preset 视图尚未就绪，保留旧掩码';
+          } else {
+            let viewNames = new Set();
+            try {
+              viewNames = namesOf(tools.getAll(state.agent));
+            } catch {
+              viewNames = new Set();
+            }
+            for (const item of viewNames) state.everVisible.add(item);
+            // What the preset registers: the cache plus this Agent's own view.
+            // Deferred tools are absent from the view once masked, so the
+            // union — not the view alone — answers "does this tool exist".
+            const registered = new Set([...cached.presetNames, ...viewNames]);
+            const alive = name => existing?.has(name) === true
+              || state.everVisible.has(name)
+              || definitionOf(tools, state.agent, name) !== undefined;
+            const known2 = new Set([...registered].filter(alive));
+            const priorUpstream = new Set(state.upstream ?? []);
+            const upstreamHidden = new Set();
+            if ([...viewNames].some(item => item !== RESERVED_TOOL)) {
+              for (const item of registered) {
+                if (viewNames.has(item) || item === LOADER_TOOL) continue;
+                if (state.deny.has(item) && !priorUpstream.has(item)) continue;
+                upstreamHidden.add(item);
+              }
+            }
+            const sets = governanceSets({
+              tools: pp.tools,
+              existing: known2.size > 0 ? known2 : existing ?? new Set(),
+              upstreamHidden,
+              presetViewReliable: cached.reliable,
+              loaded: state.loaded,
+            });
+            deny = sets.deny;
+            deferred = sets.deferred;
+            disabled = sets.disabled;
+            upstream = sets.upstream;
+            stale = sets.stale;
+          }
+        }
+      } else if (mode === 'preset-only' && existing !== undefined) {
+        const cached = warmOf(state.preset);
+        if (cached === undefined) {
+          pending = true;
+          warning = 'Preset 视图尚未就绪，保留旧掩码';
+        } else if (!cached.reliable) {
+          warning = '该 Preset 使用 PTC 根：无法枚举预设自带绑定，preset-only 已降级为不裁剪';
+        } else {
+          const sets = presetOnlySets({
+            globalNames: existing,
+            presetOwn: cached.own,
+            keep: pp.keep,
+            keepPrefixes: pp.keepPrefixes,
+          });
+          deny = sets.deny;
+          kept = sets.kept;
+        }
+      }
+    } catch (error) {
+      warning = `mask computation failed: ${error?.message ?? error}`;
+      // Fail closed: an unexpected computation error is not evidence that the
+      // preset no longer hides anything. Keep the previous mask and signature.
+      pending = true;
+    }
+
+    if (pending) {
+      state.warning = warning;
+      return false;
+    }
+
+    const staticDeny = mode === 'preset-only'
+      ? deny
+      : mode === 'governance'
+        // `deferred` keeps every configured deferred name even after it is
+        // loaded (only `deny` excludes loaded tools), so the withdrawal stays
+        // byte-identical for the whole session: loading a tool must not put an
+        // upstream `tool:*` section back into the prompt prefix.
+        ? new Set([...disabled, ...deferred])
+        : new Set();
+    const signature = `${mode}|${skipped ? 'skipped' : 'active'}|${[...deny].sort().join(',')}`;
+    if (!force && signature === state.signature) {
+      // The deny set is unchanged, so the mask can stay. Metadata still has to
+      // follow the policy: a loaded tool moved between deferred and resident
+      // keeps the same deny set but changes the catalog and static sections.
+      state.mode = mode;
+      state.skipped = skipped;
+      state.deferred = deferred;
+      state.disabled = disabled;
+      state.upstream = upstream;
+      state.stale = stale;
+      state.kept = kept;
+      state.warning = warning;
+      state.staticDeny = staticDeny;
+      state.hiddenSections = hiddenStaticSections(staticDeny);
+      state.deny = deny;
+      state.retryUsed = false;
+      if (state.retryTimer !== undefined) {
+        clearTimeout(state.retryTimer);
+        state.retryTimer = undefined;
+      }
+      syncAgentLoader(state);
+      return true;
+    }
+
+    // Install first. If restrict() throws, the old mask stays in place and the
+    // old signature is not advanced, so the next tools/change retries. A failed
+    // restrict() emits no tools/change, so schedule one explicit retry as well.
+    let nextDispose;
+    if (deny.size > 0) {
+      try {
+        nextDispose = state.agent.ctx.tools.restrict({ deny: [...deny].sort() });
+      } catch (error) {
+        state.warning = `restrict failed: ${error?.message ?? error}`;
+        logger(state.warning);
+        scheduleMaskRetry(state);
+        return false;
+      }
+    }
+
+    state.mode = mode;
+    state.skipped = skipped;
+    state.deferred = deferred;
+    state.disabled = disabled;
+    state.upstream = upstream;
+    state.stale = stale;
+    state.kept = kept;
+    state.warning = warning;
+    state.staticDeny = staticDeny;
+    state.hiddenSections = hiddenStaticSections(staticDeny);
+    state.signature = signature;
+    state.deny = deny;
+    state.retryUsed = false;
+    if (state.retryTimer !== undefined) {
+      clearTimeout(state.retryTimer);
+      state.retryTimer = undefined;
+    }
+    syncAgentLoader(state);
+
+    const previous = state.disposeMask;
+    state.disposeMask = nextDispose;
+    if (previous !== undefined) {
+      try {
+        previous();
+      } catch (error) {
+        logger(`mask disposal failed: ${error?.message ?? error}`);
+      }
+    }
+    return true;
+  }
+
+  /** Create the per-Agent state, prompt section, and mask. */
+  async function attachAgent(created) {
+    const agent = created?.agent;
+    if (agent === undefined || agentStates.has(agent.id)) return;
+    // Cold start may have read the file while it was unreadable. Re-check on
+    // every new Agent so a later permission repair is adopted without waiting
+    // for a panel or write request. An unreadable file still keeps the last
+    // known policy (empty on a true cold start) and installs no mask.
+    refreshPolicyIfNeeded();
+    let presetId = 'standard';
+    try {
+      presetId = agentPresets?.composedPreset?.(agent.ctx) ?? 'standard';
+    } catch {
+      presetId = 'standard';
+    }
+    const state = {
+      agent,
+      preset: presetId,
+      mode: 'passthrough',
+      skipped: false,
+      loaded: new Set(),
+      deny: new Set(),
+      // Every name this Agent has been seen offering. Our own mask removes a
+      // deferred tool from the live view, so "was ever visible" — not the
+      // current view — answers "does this preset really provide it".
+      everVisible: new Set(),
+      staticDeny: new Set(),
+      deferred: [],
+      disabled: [],
+      upstream: [],
+      stale: [],
+      kept: [],
+      signature: '',
+      applying: false,
+      reapply: false,
+      retryUsed: false,
+      retryTimer: undefined,
+      catalog: undefined,
+      // Frozen at attach time: editing the summary table affects sessions
+      // opened later, never this Agent's already-committed prompt section.
+      summaries: { ...summaryState.entries },
+      clusterHints: { ...summaryState.clusters },
+      withdrawnSectionTexts: new Map(),
+      deliveredSections: new Set(),
+      restored: 'none',
+      view: 'unknown',
+      warning: '',
+      disposeMask: undefined,
+      disposeLoader: undefined,
+      disposeSection: undefined,
+      disposeAssemble: undefined,
+      hiddenSections: new Set(),
+      disposed: false,
+    };
+    agentStates.set(agent.id, state);
+    // The Agent's own unrestricted view is the authoritative preset view: it
+    // works even when the preset scope cannot be re-leased for a running
+    // Agent. Merge it into the cache before any mask exists.
+    seedWarmFromAgent(presetId, agent);
+    // agent/created is awaited by the host, so the preset view is ready before
+    // the first step declares its tools (no first-request leak).
+    if (canPresets) await ensureWarm(presetId).catch(() => {});
+    if (state.disposed) return;
+    try {
+      restoreLoaded(state);
+    } catch (error) {
+      logger(`loaded-set restore failed: ${error?.message ?? error}`);
+    }
+
+    const agentCtx = agent.ctx;
+    try {
+      const prompt = service(agentCtx, 'systemPrompt') ?? promptService;
+      if (prompt !== undefined && typeof prompt.section === 'function') {
+        state.disposeSection = prompt.section({
+          name: 'tool-governance:catalog',
+          order: 4900,
+          retirement: '工具治理已停止，按需工具目录不再适用。',
+          text: context => {
+            if (context?.agent !== undefined && context.agent.id !== agent.id) return '';
+            return catalogFor(state);
+          },
+        });
+      }
+    } catch (error) {
+      logger(`catalog section registration failed: ${error?.message ?? error}`);
+    }
+
+    try {
+      const off = agentCtx.on?.('system-prompt/assemble', async (assembly, _context, next) => {
+        const result = await next();
+        try {
+          if (state.disposed) return result;
+          const hidden = state.hiddenSections;
+          if (hidden === undefined || hidden.size === 0) return result;
+          // Assembly admission is incremental: dropping a section from the
+          // returned list leaves its committed instructions in place. An empty
+          // text is the documented withdrawal signal, and it keeps the section
+          // name so a later switch back to resident can replace it again.
+          let changed = false;
+          const sections = result.sections.map(section => {
+            if (!hidden.has(section.name) || section.text === '') return section;
+            if (typeof section.text === 'string' && section.text.trim().length > 0) {
+              state.withdrawnSectionTexts.set(section.name, section.text);
+            }
+            changed = true;
+            return { ...section, text: '' };
+          });
+          return changed ? { ...result, sections } : result;
+        } catch {
+          return result;
+        }
+      });
+      if (typeof off === 'function') state.disposeAssemble = off;
+    } catch (error) {
+      logger(`assemble listener registration failed: ${error?.message ?? error}`);
+    }
+
+    applyAgent(state, true);
+    if (warmOf(state.preset) === undefined) {
+      void ensureWarm(state.preset).then(() => applyAgent(state));
+    }
+  }
+
+  /** Drop one Agent's registrations. */
+  function detachAgent(disposed) {
+    const agent = disposed?.agent;
+    const state = agent === undefined ? undefined : agentStates.get(agent.id);
+    if (state === undefined) return;
+    state.disposed = true;
+    if (state.retryTimer !== undefined) {
+      clearTimeout(state.retryTimer);
+      state.retryTimer = undefined;
+    }
+    for (const dispose of [state.disposeMask, state.disposeLoader, state.disposeSection, state.disposeAssemble]) {
+      try {
+        dispose?.();
+      } catch {
+        // Disposal of one surface must not block the others.
+      }
+    }
+    agentStates.delete(agent.id);
+  }
+
+  /** Reattach Agents whose preset changed after creation. */
+  function onPresetSelected(sessionId, presetId) {
+    try {
+      const list = agents?.list?.() ?? [];
+      const agent = list.find(item => String(item?.session?.id) === String(sessionId));
+      if (agent === undefined) return;
+      const state = agentStates.get(agent.id);
+      if (state === undefined) return;
+      if (state.preset !== presetId) {
+        state.everVisible.clear();
+        state.catalog = undefined;
+        state.withdrawnSectionTexts.clear();
+        state.deliveredSections.clear();
+      }
+      state.preset = presetId;
+      state.signature = '';
+      const needsWarm = canPresets && warm.get(presetId) === undefined;
+      applyAgent(state, true);
+      if (needsWarm) {
+        void ensureWarm(presetId)
+          .then(() => applyAgent(state, true))
+          .catch(error => logger(`preset warm failed: ${error?.message ?? error}`));
+      }
+    } catch (error) {
+      logger(`preset reselection failed: ${error?.message ?? error}`);
+    }
+  }
+
+  /** Registered tools changed: refresh views, masks, and late agents. */
+  function onToolsChange() {
+    try {
+      // A plugin loaded into a running host sees agents created before it was
+      // applied; adopt them here because no agent/created fires for them.
+      for (const agent of agents?.list?.() ?? []) {
+        if (agent?.id !== undefined && !agentStates.has(agent.id)) void attachAgent({ agent });
+      }
+      for (const state of agentStates.values()) {
+        if (state.applying) {
+          state.reapply = true;
+          continue;
+        }
+        seedWarmFromAgent(state.preset, state.agent);
+        applyAgent(state);
+      }
+    } catch (error) {
+      logger(`tools/change recompute failed: ${error?.message ?? error}`);
+    }
+    void refreshAllWarm();
+  }
+
+  // ── loader tool ────────────────────────────────────────────────────────────
+  // The loader lives in the governed Agent's own scope, never in the global
+  // one: a preset left at `passthrough` must keep a tool set byte-identical to
+  // a plugin-free install (§2.3, A4), even while another preset is governed.
+  function loaderWanted() {
+    return Object.values(policy.presets ?? {}).some(preset => preset?.mode === 'governance');
+  }
+
+  function buildLoader() {
+    return createLoaderTool({
+      agentState: agent => agentStates.get(agent.id),
+      applyAgent: state => applyAgent(state),
+      environment: state => {
+        const global = globalNames() ?? new Set();
+        const cached = warmOf(state.preset);
+        const base = cached?.reliable === true ? cached.presetNames : global;
+        // Reachable set: what the Agent can see now, what is folded and
+        // loadable, and what an earlier load already unlocked. A name in the
+        // cached preset view but absent from all three (for example a tool the
+        // preset declares yet does not register for this session) must not be
+        // advertised as loadable — loading it would change nothing.
+        let visible = new Set();
+        try {
+          visible = namesOf(tools.getAll(state.agent));
+        } catch {
+          visible = new Set();
+        }
+        const loadable = new Set(state.deferred);
+        const existing = new Set([...base, ...visible, ...loadable].filter(name =>
+          visible.has(name) || loadable.has(name) || state.loaded.has(name),
+        ));
+        return {
+          existing,
+          loadable,
+          disabled: new Set(state.disabled),
+          clusters: buildClusters([...loadable].filter(item => item !== LOADER_TOOL && item !== RESERVED_TOOL)),
+        };
+      },
+      record: state => {
+        if (isSubagent(state.agent)) return;
+        writeLoadedStore(String(state.agent?.session?.id ?? ''), state.loaded);
+      },
+      collectGuidance: (state, targets) => {
+        const out = [];
+        for (const section of sectionsForTools(targets)) {
+          if (!state.hiddenSections?.has(section)) continue;
+          if (state.deliveredSections.has(section)) continue;
+          const text = state.withdrawnSectionTexts.get(section);
+          if (typeof text !== 'string' || text.trim().length === 0) continue;
+          state.deliveredSections.add(section);
+          out.push({ section, text });
+        }
+        return out;
+      },
+    });
+  }
+
+  /** Keep one Agent's loader registration in step with its governed mode. */
+  function syncAgentLoader(state) {
+    if (!canRegister) return;
+    const agentTools = state.agent?.ctx?.tools;
+    if (agentTools === undefined || typeof agentTools.register !== 'function') return;
+    const needed = loaderWanted() && state.mode === 'governance' && state.skipped !== true;
+    try {
+      if (needed && state.disposeLoader === undefined) {
+        const off = agentTools.register(buildLoader());
+        state.disposeLoader = typeof off === 'function' ? off : () => {};
+      } else if (!needed && state.disposeLoader !== undefined) {
+        state.disposeLoader();
+        state.disposeLoader = undefined;
+      }
+    } catch (error) {
+      logger(`loader registration failed: ${error?.message ?? error}`);
+    }
+  }
+
+  // ── environment scan ───────────────────────────────────────────────────────
+  async function runScan() {
+    if (!canScan) {
+      throw new Error('tool registry unavailable; environment scan impossible');
+    }
+    // The scan must see the preset-scope tools, not just the unscoped layer:
+    // most deployments register there. Waiting here also keeps the KPI and the
+    // recommended-baseline thresholds from reading a half-filled cache.
+    if (canPresets) await refreshAllWarm();
+    const definitions = tools.getAll();
+    const globalRows = describeTools(definitions).tools;
+    const history = await scanHistory({ root: sessionsRoot, limit: config?.sessionsLimit ?? DEFAULT_SESSION_LIMIT });
+    const byName = new Map();
+    for (const row of globalRows) byName.set(row.name, row);
+    // Most deployments register tools in the preset scope, not globally.
+    for (const cached of warm.values()) {
+      for (const [name, row] of cached.toolMap ?? []) if (!byName.has(name)) byName.set(name, row);
+    }
+    const rows = [...byName.values()].sort((left, right) => left.name.localeCompare(right.name));
+    const names = new Set(rows.map(row => row.name));
+    const descriptions = {};
+    for (const row of rows) descriptions[row.name] = row.description;
+    const frequency = {};
+    for (const [toolName, row] of Object.entries(history.tools ?? {})) frequency[toolName] = row;
+    scanCache = {
+      at: new Date().toISOString(), tools: rows, names, descriptions, history, frequency,
+    };
+    return scanCache;
+  }
+
+  function ensureScan(force = false) {
+    if (scanCache !== undefined && !force) return Promise.resolve(scanCache);
+    if (scanRun !== undefined) return scanRun;
+    scanRun = runScan().finally(() => {
+      scanRun = undefined;
+    });
+    return scanRun;
+  }
+
+  // ── state snapshot for the Web UI ──────────────────────────────────────────
+  async function presetList() {
+    try {
+      const list = await agentPresets.list();
+      return list.map(preset => ({ id: preset.id, name: preset.name ?? preset.id, broken: preset.broken === true, order: preset.order ?? 0 }));
+    } catch (error) {
+      addDegraded(`preset list failed: ${error?.message ?? error}`);
+      return [];
+    }
+  }
+
+  function agentsOfPreset(presetId) {
+    const out = [];
+    for (const state of agentStates.values()) {
+      if (state.preset === presetId) out.push(state);
+    }
+    return out;
+  }
+
+  /**
+   * State for a profile that has never been initialized: no scan, no warm
+   * cache, no per-preset rows. Building the full snapshot here would scan the
+   * session history on the first settings-page open, which is exactly the cost
+   * the wizard exists to make explicit (§2.7.1 item 10).
+   */
+  async function uninitializedSnapshot() {
+    const presets = await presetList();
+    return {
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      profile: { name: profileContext?.name ?? null, dir: profileContext?.dir ?? null, policyPath: policyFile },
+      config: { schemaVersion: policy.schemaVersion, updatedAt: null, exists: false, corrupt: false, readable: true },
+      policy,
+      stalePresets: [],
+      activeAgents: 0,
+      activeMainAgents: 0,
+      activeSubagents: 0,
+      presets: presets.map(preset => ({
+        id: preset.id,
+        name: preset.name,
+        broken: preset.broken,
+        configured: false,
+        stalePreset: false,
+        mode: 'passthrough',
+        subagents: 'fork-only',
+        keep: [],
+        keepPrefixes: [],
+        presetOwn: [],
+        presetUnsupported: false,
+        view: 'unknown',
+        activeAgents: 0,
+        activeMainAgents: 0,
+        activeSubagents: 0,
+        tools: [],
+        rows: [],
+        catalog: { text: '', chars: 0 },
+        metrics: {
+          toolCount: 0,
+          totalChars: 0,
+          residentChars: 0,
+          deferredChars: 0,
+          disabledChars: 0,
+          upstreamChars: 0,
+          catalogChars: 0,
+          netSaving: 0,
+        },
+        warnings: [],
+      })),
+      scan: { scanned: false, at: null, available: false, sessions: 0, files: 0, failures: 0, toolCount: 0, totalChars: 0 },
+      warnings: [...degraded, ...policyState.warnings],
+      capabilities: {
+        scan: canScan,
+        restrict: canRestrict,
+        register: canRegister,
+        presets: canPresets,
+        agents: canAgents,
+        prompt: promptService !== undefined,
+        web: service(ctx, 'webServer') !== undefined,
+      },
+    };
+  }
+
+  async function snapshot() {
+    refreshPolicyIfNeeded();
+    // Only a missing file is "uninitialized": a corrupt or newer-schema file
+    // still exists, and its zero-intervention warnings must stay visible.
+    if (policyState.exists !== true && scanCache === undefined) return uninitializedSnapshot();
+    const presets = await presetList();
+    let scan;
+    try {
+      scan = await ensureScan();
+    } catch (error) {
+      scan = { at: new Date().toISOString(), tools: [], names: new Set(), descriptions: {}, history: { available: false, sessions: 0, files: 0, failures: 0, tools: {} }, frequency: {} };
+      addDegraded(`environment scan failed: ${error?.message ?? error}`);
+    }
+    const global = scan.names;
+    const liveGlobal = globalNames() ?? global;
+    const configuredIds = Object.keys(policy.presets ?? {});
+    const registryIds = new Set(presets.map(preset => preset.id));
+    // A configured preset that the registry no longer lists is preset-level
+    // stale: it must not take part in any mask and stays visible only so the
+    // panel can offer to remove it (§2.7, C7).
+    const stalePresets = configuredIds.filter(presetId => !registryIds.has(presetId));
+    const presetIds = [...new Set([
+      ...presets.map(preset => preset.id),
+      ...configuredIds,
+      // A live Agent whose preset disappeared from the registry must still be
+      // represented, or the top-level counts would exceed the per-preset sums.
+      ...[...agentStates.values()].map(state => state.preset),
+    ])];
+    if (!presetIds.includes('standard')) presetIds.unshift('standard');
+
+    const entries = [];
+    for (const presetId of presetIds) {
+      const known = presets.find(preset => preset.id === presetId);
+      const pp = presetPolicy(policy, presetId);
+      // The panel is a read surface: make the preset view ready before
+      // deciding existence, or a cold cache reports every scoped tool stale.
+      if (canPresets) await ensureWarm(presetId).catch(() => {});
+      const cached = warm.get(presetId);
+      const active = agentsOfPreset(presetId);
+      const mainActive = active.filter(state => !isSubagent(state.agent));
+      const subActive = active.filter(state => isSubagent(state.agent));
+      // Whether any live Agent is actually masked under this preset's
+      // `subagents` scope; with no Agent at all the row reflects the
+      // configured state and stays "active" (§2.7.1 item 12).
+      const scopeGoverns = active.length === 0
+        || active.some(state => shouldGovernAgent(state.agent, pp.subagents));
+      const exempt = new Set();
+      // Only an Agent's own-layer registrations are exempt from restrict();
+      // "absent from the unscoped view" is the normal state of a preset-scope
+      // tool and must not be rendered as ungovernable.
+      if (active.length > 0 && cached?.reliable === true && cached.scopeComplete === true) {
+        const provided = new Set([...liveGlobal, ...cached.scopeNames]);
+        for (const state of active) {
+          try {
+            const view = namesOf(tools.getAll(state.agent));
+            for (const item of view) if (!provided.has(item)) exempt.add(item);
+          } catch {
+            // A disposed Agent contributes nothing.
+          }
+        }
+      }
+      const knownNames = knownNamesFor(presetId);
+      const configured = new Set(Object.keys(pp.tools));
+      const candidate = new Set([...liveGlobal, ...(cached?.presetNames ?? []), ...configured]);
+      // Upstream disclosure is a property of the preset view, not of the
+      // user's configuration: a tool the global view lists but the preset
+      // scope does not is withheld by an upstream Agent-gated registry
+      // (univer's `skill-gate`, plan-mode, document tools). Requiring
+      // `scopeComplete` keeps a narrow or fallback lease from flagging
+      // ordinary global tools as upstream-managed.
+      const upstreamByScope = new Set();
+      if (cached?.reliable === true && cached?.scopeComplete === true && cached.scopeNames !== undefined) {
+        for (const name of liveGlobal) {
+          if (!cached.scopeNames.has(name)) upstreamByScope.add(name);
+        }
+      }
+      const upstream = new Set([...upstreamByScope, ...active.flatMap(state => [...state.upstream])]);
+      const stale = new Set(active.flatMap(state => [...state.stale]));
+      const rows = [];
+      for (const toolName of candidate) {
+        if (toolName === LOADER_TOOL) continue;
+        const state = pp.tools[toolName] ?? 'resident';
+        const row = scan.tools.find(item => item.name === toolName);
+        const freq = scan.frequency?.[toolName];
+        const description = cached?.toolMap?.get(toolName)?.description ?? scan.descriptions?.[toolName] ?? '';
+        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && liveGlobal.has(toolName) && scopeGoverns;
+        rows.push({
+          name: toolName,
+          chars: row?.chars ?? 0,
+          state,
+          // Factory text (shipped table, then deterministic rules) so the
+          // panel can show what a cleared override falls back to. The local
+          // override table is applied later, at catalog render time.
+          summary: summaryFor(toolName, description, CATALOG_SUMMARIES, undefined),
+          reserved: toolName === RESERVED_TOOL,
+          exempt: exempt.has(toolName),
+          upstream: upstream.has(toolName),
+          stale: stale.has(toolName) || (!knownNames.has(toolName) && cached?.scopeComplete !== false),
+          configured: configured.has(toolName),
+          active: deferredActive,
+          visibleSessions: freq?.visibleSessions ?? null,
+          callSessions: freq?.callSessions ?? null,
+          rate: freq !== undefined && freq.visibleSessions > 0 ? freq.callSessions / freq.visibleSessions : null,
+        });
+      }
+      const clusters = clustersWithFrequency(rows.map(row => row.name), scan.frequency).map(cluster => ({
+        ...cluster,
+        hint: clusterHintOf(cluster.id),
+        tools: cluster.tools.map(item => {
+          const row = rows.find(entry => entry.name === item.name);
+          return { ...item, state: row?.state ?? 'resident', reserved: row?.reserved ?? false, exempt: row?.exempt ?? false, upstream: row?.upstream ?? false, stale: row?.stale ?? false, chars: row?.chars ?? 0, configured: row?.configured ?? false, active: row?.active ?? false };
+        }),
+      }));
+      // Upstream-managed rows are not resident: they enter the request only
+      // after their own gate opens. Counting them as resident inflated the
+      // resident footprint and understated the saving.
+      const residentChars = rows.filter(row => row.state === 'resident' && !row.upstream).reduce((sum, row) => sum + row.chars, 0);
+      const deferredChars = rows.filter(row => row.state === 'deferred' && !row.upstream).reduce((sum, row) => sum + row.chars, 0);
+      const disabledChars = rows.filter(row => row.state === 'disabled').reduce((sum, row) => sum + row.chars, 0);
+      const upstreamChars = rows.filter(row => row.upstream && row.state !== 'disabled').reduce((sum, row) => sum + row.chars, 0);
+      const totalChars = rows.reduce((sum, row) => sum + row.chars, 0);
+      // The preview is what a session started now would read: the deferred set
+      // of this preset, the saved summaries (not the unsaved drafts), and the
+      // same description fallback catalogFor() uses. Running sessions keep the
+      // table they were attached with, so this can differ from a live prompt.
+      const catalog = pp.mode === 'governance'
+        ? catalogText({
+            clusters: buildClusters(rows.filter(row => row.state === 'deferred' && !row.upstream && !row.stale).map(row => row.name)).map(cluster => ({ ...cluster })),
+            summaries: Object.fromEntries(rows.filter(row => row.state === 'deferred').map(row => {
+              const description = cached?.toolMap?.get(row.name)?.description ?? scan.descriptions?.[row.name] ?? '';
+              return [row.name, summaryFor(row.name, description, CATALOG_SUMMARIES, summaryState.entries)];
+            }).filter(entry => entry[1].length > 0)),
+            clusterHints: summaryState.clusters,
+          })
+        : '';
+      entries.push({
+        id: presetId,
+        name: known?.name ?? presetId,
+        broken: known?.broken ?? false,
+        configured: configuredIds.includes(presetId),
+        stalePreset: !registryIds.has(presetId) && configuredIds.includes(presetId),
+        mode: pp.mode,
+        subagents: pp.subagents,
+        keep: pp.keep,
+        keepPrefixes: pp.keepPrefixes,
+        // `own` and `scan.names` overlap by construction; the preset-scope view
+        // is the authority for what this preset provides.
+        presetOwn: [...(cached?.scopeNames ?? cached?.own ?? [])].filter(item => !liveGlobal.has(item)).sort(),
+        presetUnsupported: cached !== undefined && !cached.reliable,
+        view: active[0]?.view ?? (cached === undefined ? 'unknown' : cached.reliable ? 'native' : 'ptc'),
+        activeAgents: active.length,
+        activeMainAgents: mainActive.length,
+        activeSubagents: subActive.length,
+        tools: clusters,
+        rows,
+        catalog: { text: catalog, chars: codePointLength(catalog) },
+        metrics: {
+          toolCount: rows.length,
+          totalChars,
+          residentChars,
+          deferredChars,
+          disabledChars,
+          upstreamChars,
+          catalogChars: codePointLength(catalog),
+          netSaving: totalChars === 0 ? 0 : 1 - residentChars / totalChars,
+        },
+        warnings: [
+          ...(pp.mode === 'preset-only' && cached !== undefined && !cached.reliable ? ['该 Preset 使用 PTC 根，preset-only 无法枚举预设自带绑定，已降级为不裁剪'] : []),
+          ...active.flatMap(state => (state.warning ? [state.warning] : [])),
+          ...conflictsOf(candidate),
+        ],
+      });
+    }
+
+    const liveActive = [...agentStates.values()];
+    const activeMainAgents = liveActive.filter(state => !isSubagent(state.agent)).length;
+    return {
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      profile: { name: profileContext?.name ?? null, dir: profileContext?.dir ?? null, policyPath: policyFile },
+      config: { schemaVersion: policy.schemaVersion, updatedAt: policy.updatedAt ?? null, exists: policyState.exists, corrupt: policyState.corrupt, readable: policyState.readable !== false },
+      policy,
+      stalePresets,
+      activeAgents: liveActive.length,
+      activeMainAgents,
+      activeSubagents: liveActive.length - activeMainAgents,
+      presets: entries,
+      scan: {
+        scanned: true,
+        at: scan.at,
+        available: scan.history?.available ?? false,
+        sessions: scan.history?.sessions ?? 0,
+        files: scan.history?.files ?? 0,
+        failures: scan.history?.failures ?? 0,
+        toolCount: scan.tools.length,
+        totalChars: scan.tools.reduce((sum, row) => sum + row.chars, 0),
+      },
+      warnings: [...degraded, ...policyState.warnings, ...(policyState.corrupt && policyState.readable !== false ? ['配置文件损坏或版本不兼容，当前为零干预'] : [])],
+      capabilities: {
+        scan: canScan,
+        restrict: canRestrict,
+        register: canRegister,
+        presets: canPresets,
+        agents: canAgents,
+        prompt: promptService !== undefined,
+        web: service(ctx, 'webServer') !== undefined,
+      },
+    };
+  }
+
+  /** Old/parallel loader plugins visible to a preset, per §2.9. */
+  function conflictsOf(candidate) {
+    const found = [];
+    for (const legacy of ['tool_activate', 'load_tools']) {
+      if (candidate.has(legacy)) found.push(`检测到同类加载器 ${legacy}，建议该 Preset 保持 passthrough 以免双重披露互相覆盖`);
+    }
+    return found;
+  }
+
+  /** Persist one preset policy after validation and reapply its Agents. */
+  function savePreset(presetId, body) {
+    refreshPolicyIfNeeded();
+    const problems = validatePresetBody(body);
+    if (problems.length > 0) throw new Error(problems.join('; '));
+    const normalized = normalizePolicy({ schemaVersion: 1, presets: { [presetId]: body } });
+    if (normalized.corrupt) throw new Error('invalid preset policy');
+    const next = withPreset(policy, presetId, normalized.policy.presets[presetId]);
+    // A save may overwrite a damaged or higher-schema document the plugin
+    // refused to interpret; keep the previous bytes recoverable.
+    const backup = backupPolicyFile();
+    if (backup !== true && policyFileExists()) {
+      throw new Error('policy file exists but cannot be backed up; refusing to overwrite');
+    }
+    policy = writePolicy(policyFile, next);
+    policyStamp = policyFileStamp();
+    policyState = { policy, warnings: normalized.warnings, corrupt: false, exists: true, readable: true };
+    for (const state of agentStates.values()) syncAgentLoader(state);
+    // A save only rebuilds `restrict()` when the resulting deny set differs:
+    // re-creating an identical mask would churn the prompt prefix mid-session.
+    for (const state of agentsOfPreset(presetId)) applyAgent(state);
+    return { preset: presetPolicy(policy, presetId), backup };
+  }
+
+  /** Remove codes that no longer exist, and the entry of a deleted preset. */
+  async function cleanStale(presetId, known) {
+    refreshPolicyIfNeeded();
+    if (!known) {
+      const presets = { ...(policy.presets ?? {}) };
+      delete presets[presetId];
+      const next = { ...policy, presets };
+      const backup = backupPolicyFile();
+      if (backup !== true && policyFileExists()) {
+        throw new Error('policy file exists but cannot be backed up; refusing to overwrite');
+      }
+      policy = writePolicy(policyFile, next);
+      policyStamp = policyFileStamp();
+      policyState = { policy, warnings: [], corrupt: false, exists: true, readable: true };
+      for (const state of agentStates.values()) syncAgentLoader(state);
+      for (const state of agentsOfPreset(presetId)) applyAgent(state, true);
+      return { removed: 1, backup };
+    }
+    // Existence must be answered from the preset-scope cache: a deferred tool
+    // is invisible in a restricted Agent view, and an idle preset has no Agent
+    // at all. Refuse to delete when no authoritative view is available.
+    if (canPresets) await ensureWarm(presetId).catch(() => {});
+    const knownNames = knownNamesFor(presetId);
+    const cached = warm.get(presetId);
+    const authoritative = cached === undefined ? (globalNames()?.size ?? 0) > 0 && !canPresets : cached.scopeComplete === true;
+    if (!authoritative) return { removed: 0, skipped: 'no-authoritative-view' };
+    const pp = presetPolicy(policy, presetId);
+    const toolsNext = {};
+    for (const [toolName, value] of Object.entries(pp.tools)) {
+      if (knownNames.has(toolName)) toolsNext[toolName] = value;
+    }
+    const removed = Object.keys(pp.tools).length - Object.keys(toolsNext).length;
+    if (removed === 0) return { removed: 0, backup: false };
+    const next = withPreset(policy, presetId, { ...pp, tools: toolsNext });
+    const backup = backupPolicyFile();
+    if (backup !== true && policyFileExists()) {
+      throw new Error('policy file exists but cannot be backed up; refusing to overwrite');
+    }
+    policy = writePolicy(policyFile, next);
+    policyStamp = policyFileStamp();
+    policyState = { policy, warnings: [], corrupt: false, exists: true, readable: true };
+    for (const state of agentStates.values()) syncAgentLoader(state);
+    for (const state of agentsOfPreset(presetId)) applyAgent(state);
+    return { removed, backup };
+  }
+
+  // ── HTTP surface ───────────────────────────────────────────────────────────
+  const handleRequest = async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const tail = url.pathname.slice(ROUTE_PATH.length) || '/';
+      if (tail === '/state' && req.method === 'GET') {
+        return sendJson(res, 200, await snapshot());
+      }
+      if (tail === '/summaries' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          file: summariesFile,
+          entries: summaryState.entries,
+          clusters: summaryState.clusters,
+          warnings: summaryState.warnings,
+          corrupt: summaryState.corrupt,
+          exists: summaryState.exists === true,
+          draft: { ...draftPlan(), options: await draftCatalog() },
+        });
+      }
+      if (tail === '/summaries' && req.method === 'PUT') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        const submitted = body?.entries;
+        const remove = body?.remove;
+        const submittedClusters = body?.clusters;
+        const removeClusters = body?.removeClusters;
+        if (submitted === undefined && remove === undefined && submittedClusters === undefined && removeClusters === undefined) {
+          return sendError(res, 400, 'body must provide entries, remove, clusters, or removeClusters');
+        }
+        if (submitted !== undefined && (submitted === null || typeof submitted !== 'object' || Array.isArray(submitted))) {
+          return sendError(res, 400, 'entries must be an object map');
+        }
+        if (remove !== undefined && (!Array.isArray(remove) || remove.some(name => typeof name !== 'string'))) {
+          return sendError(res, 400, 'remove must be an array of tool names');
+        }
+        if (submittedClusters !== undefined && (submittedClusters === null || typeof submittedClusters !== 'object' || Array.isArray(submittedClusters))) {
+          return sendError(res, 400, 'clusters must be an object map');
+        }
+        if (removeClusters !== undefined && (!Array.isArray(removeClusters) || removeClusters.some(id => typeof id !== 'string'))) {
+          return sendError(res, 400, 'removeClusters must be an array of cluster ids');
+        }
+        for (const [name, value] of Object.entries(submitted ?? {})) {
+          if (typeof value !== 'string') return sendError(res, 400, `summary for ${name} must be a string`);
+          if (codePointLength(value) > SUMMARY_MAX_LENGTH) return sendError(res, 400, `summary for ${name} exceeds ${SUMMARY_MAX_LENGTH} characters`);
+        }
+        for (const [clusterId, value] of Object.entries(submittedClusters ?? {})) {
+          if (!isValidClusterId(clusterId)) return sendError(res, 400, `invalid cluster id ${clusterId}`);
+          if (typeof value !== 'string') return sendError(res, 400, `cluster hint for ${clusterId} must be a string`);
+          if (codePointLength(value) > CLUSTER_HINT_MAX_LENGTH) return sendError(res, 400, `cluster hint for ${clusterId} exceeds ${CLUSTER_HINT_MAX_LENGTH} characters`);
+        }
+        // Partial update: entries and clusters merge into the stored table
+        // (an empty string deletes one key); remove / removeClusters delete explicit keys.
+        const nextEntries = { ...summaryState.entries };
+        for (const [name, value] of Object.entries(submitted ?? {})) {
+          const text = value.trim();
+          if (text.length === 0) delete nextEntries[name];
+          else nextEntries[name] = value;
+        }
+        for (const name of remove ?? []) delete nextEntries[name];
+        const nextClusters = { ...summaryState.clusters };
+        for (const [clusterId, value] of Object.entries(submittedClusters ?? {})) {
+          const text = value.trim();
+          if (text.length === 0) delete nextClusters[clusterId];
+          else nextClusters[clusterId] = value;
+        }
+        for (const clusterId of removeClusters ?? []) delete nextClusters[clusterId];
+        const backup = backupSummariesFile();
+        const result = writeSummaries(summariesFile, nextEntries, nextClusters);
+        summaryState = readSummaries(summariesFile);
+        // Deliberately do not touch live Agents. Their catalog text is frozen
+        // at attach time, so this save applies to sessions started later.
+        // Recomputing a committed section here would invalidate the prompt
+        // cache prefix and surface as a misleading "system prompt update".
+        return sendJson(res, 200, {
+          ok: true,
+          backup,
+          count: result.count,
+          clusterCount: result.clusterCount,
+          entries: summaryState.entries,
+          clusters: summaryState.clusters,
+          warnings: summaryState.warnings,
+        });
+      }
+      if (tail === '/draft-tier' && req.method === 'PUT') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        const tier = body?.lengthTier;
+        if (!isLengthTier(tier)) {
+          return sendError(res, 400, `lengthTier must be one of ${lengthTierList().map(spec => spec.id).join(', ')}`);
+        }
+        const backup = backupDraftFile();
+        // Writing keeps the saved route: the tier is an addition to the same
+        // file, not a replacement for the model choice.
+        writeDraftRoute(draftFile, draftState.route, tier);
+        draftState = readDraftRoute(draftFile);
+        const spec = LENGTH_TIERS[tier];
+        return sendJson(res, 200, {
+          ok: true,
+          lengthTier: tier,
+          spec: { id: spec.id, label: spec.label, max: spec.max, batch: spec.batch, maxTokens: spec.maxTokens, descriptionChars: spec.descriptionChars },
+          backup,
+          draft: draftPlan(),
+        });
+      }
+      if (tail === '/draft-route' && req.method === 'PUT') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        if (body?.reset === true) {
+          const backup = backupDraftFile();
+          // Resetting the model keeps the saved tier: the two preferences are
+          // independent even though they share a file.
+          writeDraftRoute(draftFile, null, draftState.lengthTier);
+          draftState = readDraftRoute(draftFile);
+          return sendJson(res, 200, { ok: true, reset: true, backup, draft: draftPlan() });
+        }
+        const route = normalizeRoute(body);
+        if (route === undefined) return sendError(res, 400, 'body must provide non-empty provider and model strings');
+        const llm = service(ctx, 'llm');
+        // Accept only a route this profile currently advertises. A catalog
+        // failure is reported rather than silently saving a dead route.
+        if (llm !== undefined && typeof llm.isModelInCatalog === 'function') {
+          try {
+            const available = await llm.isModelInCatalog(route.provider, route.model);
+            if (available !== true) {
+              return sendError(res, 400, `model ${route.provider}/${route.model} is not available in this profile`);
+            }
+          } catch (error) {
+            return sendError(res, 400, `cannot verify model ${route.provider}/${route.model}: ${error?.message ?? error}`);
+          }
+        } else {
+          const catalog = await draftCatalog();
+          const listed = catalog.groups.some(group =>
+            group.id === route.provider && group.models.some(model => model.id === route.model));
+          // An empty catalog is a failed lookup, not permission to write.
+          if (!listed) {
+            return sendError(res, 400, `model ${route.provider}/${route.model} is not advertised by any provider`);
+          }
+        }
+        const backup = backupDraftFile();
+        writeDraftRoute(draftFile, route, draftState.lengthTier);
+        draftState = readDraftRoute(draftFile);
+        return sendJson(res, 200, { ok: true, route, backup, draft: draftPlan() });
+      }
+      if (tail === '/summaries/draft' && req.method === 'POST') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        const requested = Array.isArray(body?.names)
+          ? [...new Set(body.names.filter(name => typeof name === 'string' && name.length > 0))]
+          : [];
+        if (requested.length === 0) return sendError(res, 400, 'names must be a non-empty array of tool names');
+        const presetId = typeof body?.preset === 'string' && body.preset.length > 0 ? body.preset : undefined;
+        // Without a declarative preset registry the panel still drafts against
+        // the synthetic `standard` view; only validate when the registry exists.
+        if (presetId !== undefined && canPresets) {
+          const registry = await presetList();
+          if (!registry.some(preset => preset.id === presetId)) {
+            return sendError(res, 400, `unknown preset ${presetId}`);
+          }
+        }
+        const plan = draftPlan();
+        // The per-request cap moves with the tier: a detailed draft is about
+        // five times longer, so the compact batching shape would truncate the
+        // JSON reply into something unparseable.
+        const spec = LENGTH_TIERS[plan.lengthTier] ?? LENGTH_TIERS[DEFAULT_LENGTH_TIER];
+        if (requested.length > spec.batch) {
+          return sendError(res, 400, `at most ${spec.batch} tools can be drafted per request in the ${spec.id} tier`);
+        }
+        if (plan.enabled !== true) return sendJson(res, 501, { ok: false, reason: plan.reason, draft: plan });
+        const items = [];
+        for (const name of requested) {
+          const description = (presetId === undefined || !canPresets
+            ? undefined
+            : warmOf(presetId)?.toolMap?.get(name)?.description)
+            ?? scanCache?.descriptions?.[name]
+            ?? '';
+          if (typeof description === 'string' && description.length > 0) items.push({ name, description });
+        }
+        if (items.length === 0) return sendError(res, 400, 'no description is available for the requested tools');
+        const includeClusterHints = body?.includeClusterHints === true;
+        try {
+          const { drafts, clusterHints } = await draftSummaries(
+            { provider: plan.provider, model: plan.model },
+            items,
+            plan.lengthTier,
+            { includeClusterHints, clusterHints: summaryState.clusters },
+          );
+          return sendJson(res, 200, {
+            ok: true,
+            drafts,
+            ...(includeClusterHints ? { clusterHints } : {}),
+            lengthTier: plan.lengthTier,
+            model: { provider: plan.provider, model: plan.model },
+          });
+        } catch (error) {
+          return sendError(res, 502, `drafting failed: ${error?.message ?? error}`);
+        }
+      }
+      if (tail === '/initialize' && req.method === 'POST') {
+        refreshPolicyIfNeeded();
+        if (policyState.exists === true && policyState.readable === false) {
+          return sendError(res, 409, 'policy file exists but is not readable; refusing to overwrite');
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        const submitted = body?.presets;
+        // An empty object is a deliberate "all presets stay passthrough"
+        // decision and must still create the file, which is what marks the
+        // profile as initialized.
+        if (submitted === null || typeof submitted !== 'object' || Array.isArray(submitted)) {
+          return sendError(res, 400, 'body must provide a presets object');
+        }
+        const registry = (await presetList()).filter(preset => !preset.broken);
+        const knownIds = new Set(registry.map(preset => preset.id));
+        if (!canPresets && !knownIds.has('standard')) knownIds.add('standard');
+        const presets = {};
+        for (const [presetId, entry] of Object.entries(submitted)) {
+          if (!knownIds.has(presetId)) return sendError(res, 400, `unknown preset ${presetId}`);
+          const problems = validatePresetBody(entry);
+          if (problems.length > 0) return sendError(res, 400, `${presetId}: ${problems.join('; ')}`);
+          presets[presetId] = entry;
+        }
+        // The client filters stale/broken presets out of the wizard payload.
+        // Keep their configured entries instead of deleting them silently; a
+        // preset that is temporarily unavailable must survive a re-run.
+        const preserved = {};
+        for (const [presetId, entry] of Object.entries(policy.presets ?? {})) {
+          if (!knownIds.has(presetId) && submitted[presetId] === undefined) preserved[presetId] = entry;
+        }
+        // Validate the whole document before touching the disk: a wizard run
+        // must be all-or-nothing, never half a policy.
+        const normalized = normalizePolicy({ schemaVersion: 1, presets: { ...preserved, ...presets } });
+        if (normalized.corrupt) return sendError(res, 400, normalized.warnings.join('; ') || 'invalid preset policies');
+        const backup = backupPolicyFile();
+        if (backup !== true && policyFileExists()) {
+          return sendError(res, 500, 'policy file exists but cannot be backed up; refusing to overwrite');
+        }
+        const next = writePolicy(policyFile, { schemaVersion: 1, presets: normalized.policy.presets });
+        policy = next;
+        policyStamp = policyFileStamp();
+        policyState = { policy, warnings: normalized.warnings, corrupt: false, exists: true, readable: true };
+        for (const state of agentStates.values()) syncAgentLoader(state);
+        // Warm the preset scopes first: applying before the scope cache exists
+        // leaves the previous mask in place while the response already claims
+        // the new policy is live.
+        await refreshAllWarm();
+        for (const state of agentStates.values()) applyAgent(state);
+        return sendJson(res, 200, {
+          ok: true,
+          initialized: true,
+          backup,
+          presets: Object.keys(policy.presets ?? {}),
+          preserved: Object.keys(preserved),
+          policy,
+        });
+      }
+      if (tail === '/rescan' && req.method === 'POST') {
+        scanCache = undefined;
+        await ensureScan(true);
+        return sendJson(res, 200, { ok: true, scan: { at: scanCache.at, available: scanCache.history?.available ?? false, sessions: scanCache.history?.sessions ?? 0 } });
+      }
+      const match = /^\/presets\/([^/]+)(?:\/(clean-stale))?$/.exec(tail);
+      if (match !== null) {
+        let presetId;
+        try {
+          presetId = decodeURIComponent(match[1]);
+        } catch {
+          return sendError(res, 400, 'invalid preset id encoding');
+        }
+        refreshPolicyIfNeeded();
+        const presets = await presetList();
+        const known = presets.some(preset => preset.id === presetId) || (!canPresets && presetId === 'standard');
+        const configured = Object.hasOwn(policy.presets ?? {}, presetId);
+        if (!known && !(match[2] === 'clean-stale' && configured)) return sendError(res, 404, `unknown preset ${presetId}`);
+        if (match[2] === 'clean-stale' && req.method === 'POST') {
+          return sendJson(res, 200, { ok: true, ...(await cleanStale(presetId, known)) });
+        }
+        if (match[2] === undefined && req.method === 'PUT') {
+          let body;
+          try {
+            body = await readJsonBody(req);
+          } catch (error) {
+            return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+          }
+          if (body === undefined || body === null || typeof body !== 'object') {
+            return sendError(res, 400, 'body must be a preset policy object');
+          }
+          try {
+            return sendJson(res, 200, { ok: true, ...savePreset(presetId, body) });
+          } catch (error) {
+            return sendError(res, 400, error?.message ?? String(error));
+          }
+        }
+        return sendError(res, 405, 'method not allowed');
+      }
+      return sendError(res, 404, 'not found');
+    } catch (error) {
+      return sendError(res, 500, error?.message ?? String(error));
+    }
+  };
+
+  try {
+    ctx.inject(['webServer'], webCtx => {
+      const webServer = service(webCtx, 'webServer');
+      if (webServer === undefined || typeof webServer.register !== 'function') return;
+      webCtx.effect(() =>
+        webServer.register({
+          kind: 'prefix',
+          path: ROUTE_PATH,
+          auth: 'required',
+          handler: handleRequest,
+        }),
+      );
+    });
+  } catch (error) {
+    degraded.push(`web route registration failed: ${error?.message ?? error}`);
+  }
+
+  // ── lifecycle wiring ───────────────────────────────────────────────────────
+  ctx.effect(() => ctx.on('agent/created', created =>
+    attachAgent(created).catch(error => {
+      logger(`agent attach failed: ${error?.message ?? error}`);
+    })));
+  ctx.effect(() => ctx.on('agent/disposed', disposed => {
+    try {
+      detachAgent(disposed);
+    } catch (error) {
+      logger(`agent detach failed: ${error?.message ?? error}`);
+    }
+  }));
+  ctx.effect(() => ctx.on('agent-preset/selected', (sessionId, presetId) => {
+    onPresetSelected(sessionId, presetId);
+  }));
+  ctx.effect(() => ctx.on('tools/change', onToolsChange));
+  ctx.effect(() => () => {
+    for (const state of [...agentStates.values()]) detachAgent({ agent: state.agent });
+  });
+
+  // Adopt Agents that already exist when the plugin loads late.
+  try {
+    for (const agent of agents?.list?.() ?? []) void attachAgent({ agent });
+  } catch (error) {
+    logger(`initial agent adoption failed: ${error?.message ?? error}`);
+  }
+
+  // A profile with no policy file is uninitialized: skip the startup scan and
+  // preset warm-up so an untouched install costs nothing until the wizard or
+  // the first session actually needs them (§2.7.1 item 10).
+  if (policyState.exists === true) {
+    void refreshAllWarm();
+    void ensureScan().catch(error => logger(`initial scan failed: ${error?.message ?? error}`));
+  }
+}
+
+export { MODES };

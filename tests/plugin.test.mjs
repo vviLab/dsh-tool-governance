@@ -1,0 +1,2927 @@
+/**
+ * Integration tests for the plugin wiring, driven by a minimal in-memory
+ * Cordis-shaped host: real events, real mask application, real loader and
+ * route handler, without a DSH process.
+ */
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { apply } from '../src/index.js';
+
+const CORE_TOOLS = ['bash', 'read', 'edit', 'workflow', 'web_fetch', 'subagent'];
+const PTC_ENTRY = 'run_code';
+
+function definition(name) {
+  return { name, description: `desc of ${name}`, parameters: { type: 'object', properties: { q: { type: 'string' } } } };
+}
+
+function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'tg-host-'));
+  const dir = join(home, 'profiles', preset);
+  const definitions = new Map(tools.map(name => [name, definition(name)]));
+  const ownDefinitions = new Map(ownLayer.map(name => [name, definition(name)]));
+  if (kind === 'ptc') ownDefinitions.set(PTC_ENTRY, definition(PTC_ENTRY));
+  const agentOwn = new Map();
+  const ownOfAgent = agentId => {
+    if (!agentOwn.has(agentId)) agentOwn.set(agentId, new Map());
+    return agentOwn.get(agentId);
+  };
+  const anyAgentOwn = name => {
+    for (const tools of agentOwn.values()) {
+      const found = tools.get(name);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  const defOf = name => definitions.get(name) ?? ownDefinitions.get(name) ?? anyAgentOwn(name);
+  // Tools the plugin registers itself; with `presetScoped` the rest of the
+  // definitions live only in the preset scope, as in the real web profile.
+  const registered = new Set();
+  const unscopedNames = () => new Set(presetScoped ? [...registered] : [...definitions.keys()]);
+  const unscopedGet = name => (presetScoped ? (registered.has(name) ? definitions.get(name) : undefined) : defOf(name));
+  const extraNames = new Set(presetExtra);
+  const denyByAgent = new Map();
+  const ownByAgent = new Map();
+  const restrictCalls = [];
+  let restrictFailures = 0;
+  const listeners = new Map();
+  const logs = [];
+  const sections = [];
+  const routes = [];
+  const agents = [];
+  const presets = [
+    { id: 'standard', name: 'Standard', broken: false },
+    { id: 'minimal', name: 'Minimal', broken: false },
+  ];
+
+  const emit = (event, ...args) => {
+    for (const listener of listeners.get(event) ?? []) {
+      try {
+        listener(...args);
+      } catch {
+        // Host listeners fail independently.
+      }
+    }
+  };
+
+  const hidden = new Set(hideFromAgent);
+  // `scopeHidden` models an upstream Agent-gated registry such as univer's
+  // `skill-gate`: the definition is globally registered yet absent from both
+  // the preset-scope view and an idle Agent's view until the gate opens.
+  const hiddenFromScope = new Set(scopeHidden);
+  const agentVisible = agent => {
+    const names = new Set(kind === 'ptc' ? [PTC_ENTRY] : [...definitions.keys()]);
+    if (kind !== 'ptc') {
+      for (const name of denyByAgent.get(agent.id) ?? []) names.delete(name);
+      for (const name of hidden) names.delete(name);
+      for (const name of hiddenFromScope) names.delete(name);
+    }
+    for (const name of ownByAgent.get(agent.id) ?? []) names.add(name);
+    for (const name of ownOfAgent(agent.id).keys()) names.add(name);
+    return names;
+  };
+
+  const scopeVisible = scope => {
+    if (scope === undefined) return unscopedNames();
+    if (scope.preset === '__ptc_only__') return new Set([PTC_ENTRY]);
+    if (scope.preset !== undefined) {
+      if (kind === 'ptc') return new Set([PTC_ENTRY]);
+      return new Set([...definitions.keys(), ...extraNames].filter(name => !hiddenFromScope.has(name)));
+    }
+    return agentVisible(scope);
+  };
+
+  const makeCtx = extra => ({
+    logger: () => ({ warn: message => logs.push(message) }),
+    get: name => extra[name],
+    on: (event, listener) => {
+      const bucket = listeners.get(event) ?? [];
+      bucket.push(listener);
+      listeners.set(event, bucket);
+      return () => {
+        const index = (listeners.get(event) ?? []).indexOf(listener);
+        if (index !== -1) listeners.get(event).splice(index, 1);
+      };
+    },
+    effect: fn => {
+      const dispose = fn();
+      if (typeof dispose === 'function') extra.disposers.push(dispose);
+    },
+    inject: (deps, callback) => {
+      if (deps.every(name => extra[name] !== undefined)) callback(makeCtx(extra));
+    },
+  });
+
+  const scopedTools = agent => ({
+    getAll: () => [...agentVisible(agent)].map(name => defOf(name)).filter(Boolean),
+    get: name => defOf(name),
+    register: tool => {
+      ownOfAgent(agent.id).set(tool.name, tool);
+      emit('tools/change');
+      return () => {
+        ownOfAgent(agent.id).delete(tool.name);
+        emit('tools/change');
+      };
+    },
+    restrict: ({ deny }) => {
+      if (restrictFailures > 0) {
+        restrictFailures -= 1;
+        throw new Error('injected restrict failure');
+      }
+      restrictCalls.push({ agent: agent.id, deny: [...deny].sort() });
+      const mask = new Set(deny);
+      denyByAgent.set(agent.id, mask);
+      emit('tools/change');
+      return () => {
+        // Match the real scope semantics: disposing an older mask must not
+        // erase a newer mask installed for the same Agent.
+        if (denyByAgent.get(agent.id) === mask) denyByAgent.delete(agent.id);
+        emit('tools/change');
+      };
+    },
+  });
+
+  const extra = {
+    disposers: [],
+    tools: {
+      getAll: scope => [...scopeVisible(scope)].map(name => (scope === undefined ? unscopedGet(name) : defOf(name))).filter(Boolean),
+      // A masked definition is unresolvable through the Agent scope, exactly as
+      // in the real host: `get` answers for the restricted view, not the preset.
+      get: (name, scope) => (scope === undefined
+        ? unscopedGet(name)
+        : (denyByAgent.get(scope.id)?.has(name) === true ? undefined : defOf(name))),
+      register: tool => {
+        definitions.set(tool.name, tool);
+        registered.add(tool.name);
+        emit('tools/change');
+        return () => {
+          definitions.delete(tool.name);
+          registered.delete(tool.name);
+          emit('tools/change');
+        };
+      },
+      restrict: () => {
+        throw new Error('tools.restrict() requires a scoped context');
+      },
+    },
+    agents: { list: () => agents },
+    agentPresets: {
+      list: async () => presets,
+      composedPreset: () => preset,
+      acquireScope: async id => {
+        if (acquireFails) throw new Error('preset scope unavailable');
+        return { key: { preset: narrowScope ? '__ptc_only__' : id }, [Symbol.asyncDispose]: async () => {} };
+      },
+    },
+    systemPrompt: {
+      section: options => {
+        sections.push({ ...options });
+        return () => {
+          const index = sections.indexOf(options);
+          if (index !== -1) sections.splice(index, 1);
+        };
+      },
+      getSectionOrder: () => 4900,
+    },
+    profileContext: { name: preset, dir, home },
+    webServer: {
+      register: route => {
+        routes.push(route);
+        return () => {};
+      },
+    },
+  };
+
+  if (policy !== undefined) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'tool-governance.json'), JSON.stringify(policy));
+  }
+
+  const host = {
+    home,
+    dir,
+    ctx: makeCtx(extra),
+    logs,
+    sections,
+    routes,
+    agents,
+    definitions,
+    denyByAgent,
+    restrictCalls,
+    presetExtra,
+    failNextRestrict() {
+      restrictFailures += 1;
+    },
+    async createAgentAsync(id, options) {
+      const agent = this.createAgent(id, options);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return agent;
+    },
+    createAgent(id, { origin, depth = 0, seeded = false, events, snapshotEvents, requestHeader } = {}) {
+      const session = { id: `session-${id}`, header: { origin, delegationDepth: depth, ...(seeded ? { isSeeded: true } : {}) } };
+      // Restore reads the session through capability probes; tests supply the
+      // same shapes a resumed or forked session exposes.
+      if (events !== undefined) session.events = typeof events === 'function' ? events : () => events;
+      if (snapshotEvents !== undefined) session.snapshotEvents = typeof snapshotEvents === 'function' ? snapshotEvents : () => snapshotEvents;
+      if (requestHeader !== undefined) session.requestHeader = () => requestHeader;
+      const agent = { id, session, ctx: undefined };
+      const agentCtx = makeCtx(extra);
+      const scoped = scopedTools(agent);
+      agentCtx.tools = scoped;
+      const baseGet = agentCtx.get;
+      agentCtx.get = name => (name === 'tools' ? scoped : baseGet(name));
+      agent.ctx = agentCtx;
+      if (ownLayer.length > 0) ownByAgent.set(agent.id, new Set(ownLayer));
+      agents.push(agent);
+      emit('agent/created', { agent });
+      return agent;
+    },
+    visibleNames(agent) {
+      return [...agentVisible(agent)].filter(name => defOf(name) !== undefined).sort();
+    },
+    loaderFor(agent) {
+      return ownOfAgent(agent.id).get('tg_load_tools');
+    },
+    catalog(agent) {
+      const section = sections.filter(item => item.name === 'tool-governance:catalog').at(-1);
+      if (section === undefined) return '';
+      return typeof section.text === 'function' ? section.text({ agent }) : section.text;
+    },
+    async assemble(assembly) {
+      let current = assembly;
+      for (const listener of listeners.get('system-prompt/assemble') ?? []) {
+        current = await listener(current, {}, async () => current);
+      }
+      return current;
+    },
+    emit,
+    dispose() {
+      for (const dispose of [...extra.disposers].reverse()) {
+        try {
+          dispose();
+        } catch {
+          // Individual teardown failures do not mask others.
+        }
+      }
+    },
+  };
+  return host;
+}
+
+function loader(host, agent) {
+  return host.loaderFor(agent);
+}
+
+function fakeResponse() {
+  return {
+    status: undefined,
+    headers: undefined,
+    body: '',
+    writeHead(status, headers) {
+      this.status = status;
+      this.headers = headers;
+    },
+    end(body) {
+      this.body = body;
+    },
+  };
+}
+
+function fakeRequest(method, url, body) {
+  const req = {
+    method,
+    url,
+    async *[Symbol.asyncIterator]() {
+      if (body !== undefined) yield Buffer.from(JSON.stringify(body));
+    },
+  };
+  return req;
+}
+
+test('passthrough registers neither loader nor mask and stays byte-identical', async () => {
+  const host = makeHost();
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.equal(host.definitions.has('tg_load_tools'), false);
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.catalog(agent), '');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a preset left at passthrough keeps no loader while another preset is governed', async () => {
+  const host = makeHost({
+    preset: 'minimal',
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('m1');
+    assert.equal(host.loaderFor(agent), undefined);
+    assert.deepEqual(host.visibleNames(agent), ['bash', 'edit', 'read', 'subagent', 'web_fetch', 'workflow']);
+    assert.equal(host.denyByAgent.has('m1'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('governance masks deferred and disabled tools and advertises the catalog', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', bash: 'disabled' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual(host.visibleNames(agent), ['edit', 'read', 'subagent', 'tg_load_tools', 'web_fetch']);
+    const catalog = host.catalog(agent);
+    assert.match(catalog, /workflow/);
+    assert.doesNotMatch(catalog, /bash/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('governance defaults to fork-only: governs seeded forks and leaves independent spawns untouched', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const child = await host.createAgentAsync('child', { origin: 'subagent', depth: 1 });
+    assert.equal(host.denyByAgent.has('child'), false);
+    assert.equal(host.catalog(child), '');
+    // Independent spawns are untouched under default `fork-only`, so they keep
+    // the static section for tools they can still call — withdrawal must not leak.
+    const out = await host.assemble({ sections: [{ name: 'tool:workflow', text: 'workflow rules' }] });
+    assert.equal(out.sections[0].text, 'workflow rules');
+
+    // A seeded fork inherits governance by default even when `subagents` is omitted.
+    const fork = await host.createAgentAsync('fork', { origin: 'subagent', depth: 1, seeded: true, events: [] });
+    assert.deepEqual([...(host.denyByAgent.get('fork') ?? [])], ['workflow']);
+    assert.match(host.catalog(fork), /workflow/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('governance fork-only governs seeded forks and leaves independent subagents untouched', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const main = await host.createAgentAsync('main', { events: [] });
+    const fork = await host.createAgentAsync('fork', { origin: 'subagent', depth: 1, seeded: true, events: [] });
+    assert.deepEqual([...(host.denyByAgent.get('main') ?? [])], ['workflow']);
+    assert.deepEqual([...(host.denyByAgent.get('fork') ?? [])], ['workflow']);
+    // The last registered catalog section belongs to the newest Agent; check
+    // the fork's own section before creating the spawn below.
+    assert.match(host.catalog(fork), /workflow/);
+    assert.notEqual(host.loaderFor(fork), undefined);
+    const spawn = await host.createAgentAsync('spawn', { origin: 'subagent', depth: 1, events: [] });
+    assert.equal(host.denyByAgent.has('spawn'), false);
+    assert.equal(host.catalog(spawn), '');
+    assert.equal(host.loaderFor(spawn), undefined);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('governance all masks independent subagents and the main session alike', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'all', tools: { workflow: 'deferred', bash: 'disabled' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const main = await host.createAgentAsync('main', { events: [] });
+    const spawn = await host.createAgentAsync('spawn', { origin: 'subagent', depth: 1, events: [] });
+    assert.deepEqual([...(host.denyByAgent.get('spawn') ?? [])], ['bash', 'workflow']);
+    assert.deepEqual([...(host.denyByAgent.get('main') ?? [])], ['bash', 'workflow']);
+    assert.equal(host.visibleNames(spawn).includes('bash'), false);
+    assert.match(host.catalog(spawn), /workflow/);
+    assert.doesNotMatch(host.catalog(spawn), /bash/);
+    assert.notEqual(host.loaderFor(spawn), undefined);
+    // A disabled tool stays permanently unreachable for a governed subagent.
+    const refused = await loader(host, spawn).execute({ names: ['bash'] }, { agent: spawn });
+    assert.deepEqual(refused.rejected, [{ name: 'bash', reason: 'disabled' }]);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a fork keeps the loaded set its seed already unlocked', async () => {
+  // `subagent_fork` replays the parent's completed-turn prefix, so a tool the
+  // parent unlocked earlier is already present in the child's event log and
+  // must not be masked again — that would break the shared prompt prefix.
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const fork = await host.createAgentAsync('fork', {
+      origin: 'subagent',
+      depth: 1,
+      seeded: true,
+      events: [{
+        type: 'tool/call',
+        data: { callId: 'c1', name: 'tg_load_tools', arguments: { names: ['workflow'] } },
+      }, {
+        type: 'tool/result',
+        data: { message: { isError: false, source: { callId: 'c1' } } },
+      }],
+    });
+    assert.deepEqual([...(host.denyByAgent.get('fork') ?? [])], []);
+    const again = await loader(host, fork).execute({ names: ['workflow'] }, { agent: fork });
+    assert.deepEqual(again.alreadyLoaded, ['workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('the loaded-state fallback is written atomically and skips subagents', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const stateFile = join(host.dir, 'tool-governance-state.json');
+    const fork = await host.createAgentAsync('fork', { origin: 'subagent', depth: 1, seeded: true, events: [] });
+    const inFork = await loader(host, fork).execute({ names: ['workflow'] }, { agent: fork });
+    assert.deepEqual(inFork.loaded, ['workflow']);
+    // A short-lived child must not grow the shared file or race on rewrite.
+    assert.equal(existsSync(stateFile), false);
+    assert.equal(existsSync(`${stateFile}.tmp.${process.pid}`), false);
+
+    const main = await host.createAgentAsync('main', { events: [] });
+    const inMain = await loader(host, main).execute({ names: ['workflow'] }, { agent: main });
+    assert.deepEqual(inMain.loaded, ['workflow']);
+    assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), { 'session-main': ['workflow'] });
+    assert.equal(existsSync(`${stateFile}.tmp.${process.pid}`), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('GET /state splits active main and subagent counts and follows the subagent scope', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('main', { events: [] });
+    await host.createAgentAsync('child', { origin: 'subagent', depth: 1, events: [] });
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const body = JSON.parse(response.body);
+    const entry = body.presets.find(preset => preset.id === 'standard');
+    assert.equal(entry.subagents, 'fork-only');
+    assert.equal(entry.activeAgents, 2);
+    assert.equal(entry.activeMainAgents, 1);
+    assert.equal(entry.activeSubagents, 1);
+    assert.equal(body.activeAgents, 2);
+    assert.equal(body.activeMainAgents, 1);
+    assert.equal(body.activeSubagents, 1);
+    // The main session is masked, so the deferred row is live.
+    assert.equal(entry.rows.find(row => row.name === 'workflow').active, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('deferredActive is false when only ungoverned subagents are running', async () => {
+  const skipped = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(skipped.ctx, {});
+    await skipped.createAgentAsync('child', { origin: 'subagent', depth: 1, events: [] });
+    const response = fakeResponse();
+    await skipped.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const entry = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(entry.activeMainAgents, 0);
+    assert.equal(entry.activeSubagents, 1);
+    assert.equal(entry.rows.find(row => row.name === 'workflow').active, false);
+  } finally {
+    skipped.dispose();
+  }
+
+  // Under `all` the same child is governed, so the row becomes live again.
+  const all = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'all', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(all.ctx, {});
+    await all.createAgentAsync('child', { origin: 'subagent', depth: 1, events: [] });
+    const response = fakeResponse();
+    await all.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const entry = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(entry.rows.find(row => row.name === 'workflow').active, true);
+  } finally {
+    all.dispose();
+  }
+
+  // With no live Agent the row reflects the configured state and stays live,
+  // so a freshly configured preset is not reported as "not active yet".
+  const idle = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(idle.ctx, {});
+    const response = fakeResponse();
+    await idle.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const body = JSON.parse(response.body);
+    const entry = body.presets.find(preset => preset.id === 'standard');
+    assert.equal(entry.activeAgents, 0);
+    assert.equal(body.activeAgents, 0);
+    assert.equal(entry.rows.find(row => row.name === 'workflow').active, true);
+  } finally {
+    idle.dispose();
+  }
+});
+
+test('a tools/change event never un-masks a deferred preset-scope tool', async () => {
+  // Our own restrict() removes the tool from the Agent view. If the recompute
+  // treated "absent from the view" as "removed from the preset", every unrelated
+  // tools/change would silently drop the mask; the ever-visible record prevents
+  // that while still letting a never-seen name count as stale.
+  const host = makeHost({
+    presetScoped: true,
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const before = host.catalog(agent);
+    host.emit('tools/change');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['workflow']);
+    assert.equal(host.visibleNames(agent).includes('workflow'), false);
+    assert.equal(host.catalog(agent), before);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('the catalog text survives a description refresh on tools/change', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const before = host.catalog(agent);
+    assert.match(before, /workflow/);
+    host.definitions.get('workflow').description = 'a rewritten description that must not reach the catalog';
+    host.emit('tools/change');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.catalog(agent), before);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('the loader unlocks a deferred tool and the catalog text stays identical', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const before = host.catalog(agent);
+    assert.equal(host.visibleNames(agent).includes('workflow'), false);
+    const result = await loader(host, agent).execute({ clusters: ['multi-agent'] }, { agent });
+    assert.equal(result.ok, true);
+    // Only the folded tool is loadable; `subagent` already sits in the set, so
+    // the cluster expands to the deferred member alone.
+    assert.deepEqual(result.loaded, ['workflow']);
+    assert.deepEqual(result.alreadyLoaded, []);
+    assert.equal(host.visibleNames(agent).includes('workflow'), true);
+    assert.equal(host.catalog(agent), before);
+    const again = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded, ['workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('agent-layer tools stay visible even when the same name is configured deferred', async () => {
+  const host = makeHost({
+    ownLayer: ['workflow'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['workflow']);
+    assert.equal(host.visibleNames(agent).includes('workflow'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a tool withheld by an upstream disclosure source is not masked again', async () => {
+  const host = makeHost({
+    hideFromAgent: ['workflow'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.catalog(agent).includes('workflow'), false);
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const standard = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(standard.rows.find(row => row.name === 'workflow').upstream, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an unconfigured tool withheld from the preset scope is reported as upstream, not resident', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'univer_execute'],
+    scopeHidden: ['univer_execute'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: {} } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.catalog(agent).includes('univer_execute'), false);
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const standard = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    const row = standard.rows.find(entry => entry.name === 'univer_execute');
+    assert.equal(row.upstream, true);
+    assert.equal(row.state, 'resident');
+    assert.equal(row.configured, false);
+    assert.ok(standard.metrics.upstreamChars > 0);
+    // Every row lands in exactly one bucket, so the four add up to the total.
+    assert.equal(
+      standard.metrics.residentChars + standard.metrics.deferredChars + standard.metrics.disabledChars + standard.metrics.upstreamChars,
+      standard.metrics.totalChars,
+    );
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an upstream-managed tool configured as deferred is marked upstream and left unmasked', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'univer_execute'],
+    scopeHidden: ['univer_execute'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { univer_execute: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const standard = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    const row = standard.rows.find(entry => entry.name === 'univer_execute');
+    assert.equal(row.upstream, true);
+    assert.equal(host.denyByAgent.get('a1')?.has('univer_execute') ?? false, false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('the loader supports partial success and rejects unknown, disabled, and reserved names', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { bash: 'disabled', read: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const result = await loader(host, agent).execute({ names: ['read', 'ghost'] }, { agent });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.loaded, ['read']);
+    assert.equal(result.rejected.length, 1);
+    assert.equal(result.rejected[0].name, 'ghost');
+    assert.equal(result.rejected[0].reason, 'unknown');
+    assert.equal(host.visibleNames(agent).includes('read'), true);
+    const disabled = await loader(host, agent).execute({ names: ['bash'] }, { agent });
+    assert.deepEqual(disabled.rejected, [{ name: 'bash', reason: 'disabled' }]);
+    const reserved = await loader(host, agent).execute({ names: ['run_code'] }, { agent });
+    assert.deepEqual(reserved.rejected, [{ name: 'run_code', reason: 'reserved' }]);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PTC governance denies configured bindings and never the program entry', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', bash: 'disabled' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const deny = [...(host.denyByAgent.get('a1') ?? [])].sort();
+    assert.deepEqual(deny, ['bash', 'workflow']);
+    assert.equal(deny.includes('run_code'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('preset-only keeps the preset view and the explicit allow-list', async () => {
+  const host = makeHost({
+    preset: 'minimal',
+    presetExtra: ['preset_only_tool'],
+    policy: {
+      schemaVersion: 1,
+      presets: { minimal: { mode: 'preset-only', keep: ['edit', 'read'], keepPrefixes: ['web_'] } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])].sort(), ['bash', 'subagent', 'workflow']);
+    const assembly = {
+      sections: [
+        { name: 'tool:bash', text: 'bash docs' },
+        { name: 'tool:read', text: 'read docs' },
+        { name: 'persona', text: 'x' },
+      ],
+    };
+    const result = await host.assemble(assembly);
+    // `bash` is denied, so its static prompt section must be withdrawn by an
+    // empty text; removing it from the list would leave the committed text.
+    assert.deepEqual(result.sections.map(section => section.name), ['tool:bash', 'tool:read', 'persona']);
+    assert.equal(result.sections.find(section => section.name === 'tool:bash').text, '');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('preset-only isolates subagents even when governance would skip them', async () => {
+  const host = makeHost({
+    preset: 'minimal',
+    presetExtra: ['preset_only_tool'],
+    policy: {
+      schemaVersion: 1,
+      // The scope field is irrelevant here: isolation always covers every
+      // subagent, so a `fork-only` value must not leave independent spawns open.
+      presets: { minimal: { mode: 'preset-only', subagents: 'fork-only', keep: ['edit', 'read'], keepPrefixes: ['web_'] } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const main = await host.createAgentAsync('main', { events: [] });
+    const spawn = await host.createAgentAsync('spawn', { origin: 'subagent', depth: 1, events: [] });
+    const expected = ['bash', 'subagent', 'workflow'];
+    assert.deepEqual([...(host.denyByAgent.get('main') ?? [])].sort(), expected);
+    assert.deepEqual([...(host.denyByAgent.get('spawn') ?? [])].sort(), expected);
+    assert.equal(host.visibleNames(spawn).includes('workflow'), false);
+    // preset-only never folds anything, so the catalog section stays empty.
+    assert.equal(host.catalog(spawn), '');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('preset-only on a PTC root degrades to no mask instead of hiding preset bindings', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    preset: 'minimal',
+    policy: { schemaVersion: 1, presets: { minimal: { mode: 'preset-only' } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    assert.equal(host.denyByAgent.has('a1'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a narrower preset-scope view does not replace the Agent view seed', async () => {
+  const host = makeHost({
+    narrowScope: true,
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['workflow']);
+    assert.equal(host.catalog(agent).includes('workflow'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a preset-scoped tool set is masked even when the scope lease is narrow', async () => {
+  // The real web profile registers most tools in the preset scope, so the
+  // unscoped view holds little more than the loader while a re-lease of the
+  // running preset can come back collapsed to run_code.
+  const host = makeHost({
+    narrowScope: true,
+    presetScoped: true,
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', bash: 'disabled' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    // Let the startup preset refresh finish first, as it does long before a
+    // user opens a session in a live app.
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['bash', 'workflow']);
+    assert.deepEqual(host.visibleNames(agent), ['edit', 'read', 'subagent', 'tg_load_tools', 'web_fetch']);
+    assert.equal(host.catalog(agent).includes('workflow'), true);
+    assert.equal(host.catalog(agent).includes('bash'), false);
+    host.emit('tools/change');
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['bash', 'workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a preset scope lease failure still masks from the Agent view', async () => {
+  const host = makeHost({
+    acquireFails: true,
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['workflow']);
+    assert.equal(host.catalog(agent).includes('workflow'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an Agent created before the plugin loaded is adopted and masked', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    const agent = host.createAgent('preexisting');
+    assert.equal(host.denyByAgent.has('preexisting'), false);
+    apply(host.ctx, {});
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual([...(host.denyByAgent.get('preexisting') ?? [])], ['workflow']);
+    assert.equal(host.catalog(agent).includes('workflow'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('GET /state reports presets, scan facts, and metrics', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    host.createAgent('a1');
+    assert.equal(host.routes.length, 1);
+    const route = host.routes[0];
+    assert.equal(route.kind, 'prefix');
+    assert.equal(route.path, '/api/plugins/tool-governance');
+    assert.equal(route.auth, 'required');
+    const response = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.body);
+    assert.equal(body.ok, true);
+    assert.equal(body.policy.presets.standard.mode, 'governance');
+    const standard = body.presets.find(preset => preset.id === 'standard');
+    assert.equal(standard.mode, 'governance');
+    assert.equal(standard.rows.find(row => row.name === 'workflow').state, 'deferred');
+    assert.equal(standard.metrics.totalChars > 0, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PUT /presets/:id validates and persists; unknown preset is 404', async () => {
+  const host = makeHost();
+  try {
+    apply(host.ctx, {});
+    const route = host.routes[0];
+    const response = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        tools: { workflow: 'deferred' },
+        keep: ['read', 'read'],
+        keepPrefixes: [],
+      }),
+      response,
+    );
+    assert.equal(response.status, 200);
+    const saved = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.deepEqual(saved.presets.standard.tools, { workflow: 'deferred' });
+    assert.deepEqual(saved.presets.standard.keep, ['read']);
+    assert.equal(host.definitions.has('tg_load_tools'), false);
+    const agent = await host.createAgentAsync('after-save');
+    assert.equal(host.loaderFor(agent) !== undefined, true);
+
+    const missing = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/presets/ghost', { mode: 'passthrough' }), missing);
+    assert.equal(missing.status, 404);
+
+    const wrongMethod = fakeResponse();
+    await route.handler(fakeRequest('DELETE', '/api/plugins/tool-governance/presets/standard'), wrongMethod);
+    assert.equal(wrongMethod.status, 405);
+
+    const badMode = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'nonsense' }), badMode);
+    assert.equal(badMode.status, 400);
+    const badState = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'governance', tools: { workflow: 'maybe' } }),
+      badState,
+    );
+    assert.equal(badState.status, 400);
+    for (const bad of ['children', 'skip']) {
+      const badScope = fakeResponse();
+      await route.handler(
+        fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'governance', subagents: bad }),
+        badScope,
+      );
+      assert.equal(badScope.status, 400);
+    }
+    assert.deepEqual(JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8')).presets.standard.tools, { workflow: 'deferred' });
+
+    // A valid scope persists and survives a later clean-stale rewrite.
+    const scoped = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        subagents: 'all',
+        // `ghost_tool` is not in the preset scope, so clean-stale really
+        // rewrites the preset instead of returning early with `removed === 0`.
+        tools: { workflow: 'deferred', ghost_tool: 'deferred' },
+        keep: ['read'],
+        keepPrefixes: [],
+      }),
+      scoped,
+    );
+    assert.equal(scoped.status, 200);
+    assert.equal(JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8')).presets.standard.subagents, 'all');
+    const clean = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/presets/standard/clean-stale'), clean);
+    assert.equal(clean.status, 200);
+    const cleaned = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8')).presets.standard;
+    assert.equal(cleaned.subagents, 'all');
+    assert.equal(Object.hasOwn(cleaned.tools, 'ghost_tool'), false);
+
+    const unknownPath = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/other'), unknownPath);
+    assert.equal(unknownPath.status, 404);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PUT /summaries persists overrides, freezes live catalogs, and restores the factory text', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const route = host.routes[0];
+    const before = host.catalog(agent);
+    assert.equal(before.includes('自定义目录摘要'), false);
+
+    const saved = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: { workflow: '自定义目录摘要' } }),
+      saved,
+    );
+    assert.equal(saved.status, 200);
+    const savedBody = JSON.parse(saved.body);
+    assert.equal(savedBody.count, 1);
+    assert.deepEqual(JSON.parse(readFileSync(join(host.dir, 'tool-governance-summaries.json'), 'utf8')).entries, { workflow: '自定义目录摘要' });
+    // A live session keeps the override table it was attached with: saving is
+    // not allowed to rewrite a committed system-prompt section mid-session.
+    assert.equal(host.catalog(agent).includes('自定义目录摘要'), false);
+    // The saved table applies to the next Agent, without touching tools.
+    const later = await host.createAgentAsync('a2');
+    assert.equal(host.catalog(later).includes('自定义目录摘要'), true);
+
+    const readBack = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), readBack);
+    assert.deepEqual(JSON.parse(readBack.body).entries, { workflow: '自定义目录摘要' });
+
+    // Saving merges into the shared table: an entry for another tool (or
+    // another preset) must survive.
+    const merged = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: { read_pdf: '解析 PDF' } }),
+      merged,
+    );
+    assert.equal(merged.status, 200);
+    assert.deepEqual(JSON.parse(readFileSync(join(host.dir, 'tool-governance-summaries.json'), 'utf8')).entries, {
+      workflow: '自定义目录摘要',
+      read_pdf: '解析 PDF',
+    });
+
+    // The explicit remove list deletes one key without touching the rest.
+    const removed = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { remove: ['read_pdf'] }),
+      removed,
+    );
+    assert.equal(removed.status, 200);
+    assert.deepEqual(JSON.parse(readFileSync(join(host.dir, 'tool-governance-summaries.json'), 'utf8')).entries, {
+      workflow: '自定义目录摘要',
+    });
+
+    const badBody = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: { workflow: 7 } }), badBody);
+    assert.equal(badBody.status, 400);
+    const missingMap = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/summaries', {}), missingMap);
+    assert.equal(missingMap.status, 400);
+    const tooLong = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: { workflow: 'x'.repeat(200) } }), tooLong);
+    assert.equal(tooLong.status, 400);
+
+    const tooWide = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: { workflow: '😀'.repeat(121) } }),
+      tooWide,
+    );
+    assert.equal(tooWide.status, 400);
+
+    const atLimit = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: { workflow: '😀'.repeat(120) } }),
+      atLimit,
+    );
+    assert.equal(atLimit.status, 200);
+    assert.equal(Array.from(JSON.parse(atLimit.body).entries.workflow).length, 120);
+
+    const cleared = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: {}, remove: ['workflow'] }),
+      cleared,
+    );
+    assert.equal(cleared.status, 200);
+    assert.equal(existsSync(join(host.dir, 'tool-governance-summaries.json')), false);
+    assert.equal(host.catalog(agent).includes('自定义目录摘要'), false);
+    const afterClear = await host.createAgentAsync('a3');
+    assert.equal(host.catalog(afterClear).includes('自定义目录摘要'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('/state rows carry the factory summary even when a local override exists', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const route = host.routes[0];
+
+    const readRow = async () => {
+      const response = fakeResponse();
+      await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+      assert.equal(response.status, 200);
+      const standard = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+      return standard.rows.find(row => row.name === 'workflow');
+    };
+
+    const before = await readRow();
+    assert.equal(before.summary, 'desc of workflow');
+
+    // The panel renders the effective catalog text from /state.
+    const previewResponse = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), previewResponse);
+    const preview = JSON.parse(previewResponse.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(typeof preview.catalog.text, 'string');
+    assert.equal(preview.catalog.text.includes('workflow'), true);
+    assert.equal(preview.catalog.chars, Array.from(preview.catalog.text).length);
+
+    const saved = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { entries: { workflow: '自定义目录摘要' } }),
+      saved,
+    );
+    assert.equal(saved.status, 200);
+    // The live Agent stays frozen; the panel preview reads the saved table.
+    assert.equal(host.catalog(agent).includes('自定义目录摘要'), false);
+    const previewAfterResponse = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), previewAfterResponse);
+    const previewAfter = JSON.parse(previewAfterResponse.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(previewAfter.catalog.text.includes('自定义目录摘要'), true);
+
+    // The panel needs the factory text as the fallback for a cleared override,
+    // so the local table must not leak into the row summary.
+    const after = await readRow();
+    assert.equal(after.summary, 'desc of workflow');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('GET /summaries reports source none when no drafting route exists', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), response);
+    assert.equal(response.status, 200);
+    const draft = JSON.parse(response.body).draft;
+    assert.equal(draft.enabled, false);
+    assert.equal(draft.source, 'none');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PUT /draft-route refuses to save when the catalog is empty', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const route = host.routes[0];
+    const originalGet = host.ctx.get;
+    // No isModelInCatalog: the fallback path consults the provider catalog.
+    host.ctx.get = name => (name === 'llm'
+      ? { listProviders: async () => [], listModels: async () => [] }
+      : originalGet(name));
+
+    const response = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { provider: 'openai', model: 'gpt-5' }),
+      response,
+    );
+    assert.equal(response.status, 400);
+    assert.equal(existsSync(join(host.dir, 'tool-governance-draft.json')), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('POST /summaries/draft refuses without a model route and drafts with one', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const route = host.routes[0];
+
+    // No llm service and no default selection: the panel must stay honest.
+    const refused = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }), refused);
+    assert.equal(refused.status, 501);
+    assert.equal(typeof JSON.parse(refused.body).reason, 'string');
+
+    const captured = [];
+    const fakeLlm = {
+      async *stream(options) {
+        captured.push(options);
+        yield { type: 'text-delta', index: 0, text: '{"workflow": "编排多代理流程。"}' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => name === 'llm'
+      ? fakeLlm
+      : name === 'agentDefaultModel'
+        ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+        : originalGet(name);
+
+    const drawn = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }), drawn);
+    assert.equal(drawn.status, 200);
+    const body = JSON.parse(drawn.body);
+    assert.deepEqual(body.drafts, { workflow: '编排多代理流程' });
+    assert.equal(body.model.provider, 'deepseek');
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].provider, 'deepseek');
+    // The default tier sets the prompt range and the output budget together.
+    assert.equal(body.lengthTier, 'standard');
+    assert.equal(captured[0].maxTokens, 1600);
+    assert.match(captured[0].system, /不超过 30 个字/u);
+    // Drafts are candidates only: nothing is written before an explicit save.
+    assert.equal(existsSync(join(host.dir, 'tool-governance-summaries.json')), false);
+
+    const empty = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { names: [] }), empty);
+    assert.equal(empty.status, 400);
+
+    const tooMany = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { names: Array.from({ length: 25 }, (_, index) => `t${index}`) }),
+      tooMany,
+    );
+    assert.equal(tooMany.status, 400);
+
+    const readBack = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), readBack);
+    assert.equal(JSON.parse(readBack.body).draft.enabled, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a reply that spent its budget thinking is retried once with thinking off', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const route = host.routes[0];
+    const attempts = [];
+    const fakeLlm = {
+      async *stream(options) {
+        attempts.push(options);
+        if (attempts.length === 1) {
+          yield { type: 'reasoning-delta', index: 0, text: '先想一下'.repeat(40) };
+          yield { type: 'finish', reason: { kind: 'max-tokens' } };
+          return;
+        }
+        yield { type: 'text-delta', index: 0, text: '{"workflow": "编排多代理流程。"}' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? fakeLlm
+      : name === 'agentDefaultModel'
+        ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+        : originalGet(name));
+
+    const response = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }), response);
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body).drafts, { workflow: '编排多代理流程' });
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[0].reasoningEffort, undefined);
+    assert.equal(attempts[1].reasoningEffort, 'off');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an empty reply reports the finish reason instead of a bare JSON error', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const route = host.routes[0];
+    const fakeLlm = {
+      async *stream() {
+        yield { type: 'reasoning-delta', index: 0, text: '思考'.repeat(50) };
+        yield { type: 'finish', reason: { kind: 'max-tokens' } };
+      },
+    };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? fakeLlm
+      : name === 'agentDefaultModel'
+        ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+        : originalGet(name));
+
+    const response = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }), response);
+    assert.equal(response.status, 502);
+    const message = JSON.parse(response.body).error;
+    assert.match(message, /no JSON object/u);
+    assert.match(message, /max-tokens/u);
+    assert.match(message, /reasoning 100 chars/u);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PUT /draft-tier persists the tier, resizes the batch and survives a route reset', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const route = host.routes[0];
+    const captured = [];
+    const fakeLlm = {
+      listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }],
+      listModels: async () => [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+      isModelInCatalog: async () => true,
+      async *stream(options) {
+        captured.push(options);
+        yield { type: 'text-delta', index: 0, text: '{"workflow": "编排多代理流程"}' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? fakeLlm
+      : name === 'agentDefaultModel'
+        ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+        : originalGet(name));
+
+    const firstRead = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), firstRead);
+    const firstDraft = JSON.parse(firstRead.body).draft;
+    assert.equal(firstDraft.lengthTier, 'standard');
+    assert.deepEqual(firstDraft.tiers.map(spec => spec.id), ['compact', 'standard', 'detailed']);
+
+    const bad = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-tier', { lengthTier: 'verbose' }), bad);
+    assert.equal(bad.status, 400);
+    assert.equal(existsSync(join(host.dir, 'tool-governance-draft.json')), false);
+
+    const saved = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-tier', { lengthTier: 'detailed' }), saved);
+    assert.equal(saved.status, 200);
+    const savedBody = JSON.parse(saved.body);
+    assert.equal(savedBody.lengthTier, 'detailed');
+    assert.equal(savedBody.spec.batch, 12);
+    assert.equal(JSON.parse(readFileSync(join(host.dir, 'tool-governance-draft.json'), 'utf8')).lengthTier, 'detailed');
+
+    // The per-request cap follows the tier: 13 names fit the standard shape but
+    // not the detailed one.
+    const tooMany = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', {
+      names: Array.from({ length: 13 }, (_, index) => `t${index}`),
+    }), tooMany);
+    assert.equal(tooMany.status, 400);
+    assert.match(JSON.parse(tooMany.body).error, /12/u);
+
+    const drawn = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }), drawn);
+    assert.equal(drawn.status, 200);
+    assert.equal(captured[captured.length - 1].maxTokens, 3200);
+    assert.match(captured[captured.length - 1].system, /不超过 90 个字/u);
+    assert.equal(JSON.parse(drawn.body).lengthTier, 'detailed');
+
+    // Resetting the model keeps the tier: the two preferences are independent.
+    const routeSaved = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { provider: 'deepseek', model: 'deepseek-chat' }), routeSaved);
+    assert.equal(routeSaved.status, 200);
+    const reset = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { reset: true }), reset);
+    assert.equal(reset.status, 200);
+    const resetBody = JSON.parse(reset.body);
+    assert.equal(resetBody.draft.lengthTier, 'detailed');
+    assert.equal(JSON.parse(readFileSync(join(host.dir, 'tool-governance-draft.json'), 'utf8')).route, undefined);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PUT /draft-route saves the panel selection, overrides the profile default, and resets', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const route = host.routes[0];
+    const captured = [];
+    const fakeLlm = {
+      listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }, { id: 'openai', name: 'OpenAI' }],
+      listModels: async id => (id === 'deepseek'
+        ? [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }]
+        : [{ id: 'gpt-5', name: 'GPT-5' }]),
+      isModelInCatalog: async (provider, model) => (provider === 'deepseek' && model === 'deepseek-chat')
+        || (provider === 'openai' && model === 'gpt-5'),
+      async *stream(options) {
+        captured.push(options);
+        yield { type: 'text-delta', index: 0, text: '{"workflow": "编排多代理流程。"}' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? fakeLlm
+      : name === 'agentDefaultModel'
+        ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+        : originalGet(name));
+
+    // The panel receives the selectable groups and the effective source.
+    const listed = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), listed);
+    assert.equal(listed.status, 200);
+    const listedBody = JSON.parse(listed.body);
+    assert.equal(listedBody.draft.enabled, true);
+    assert.equal(listedBody.draft.source, 'profile');
+    assert.deepEqual(listedBody.draft.options.groups.map(group => group.id), ['deepseek', 'openai']);
+
+    // A model the profile does not advertise is refused.
+    const unavailable = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { provider: 'openai', model: 'gpt-4' }),
+      unavailable,
+    );
+    assert.equal(unavailable.status, 400);
+    assert.equal(existsSync(join(host.dir, 'tool-governance-draft.json')), false);
+
+    const saved = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { provider: 'openai', model: 'gpt-5' }),
+      saved,
+    );
+    assert.equal(saved.status, 200);
+    const savedBody = JSON.parse(saved.body);
+    assert.equal(savedBody.draft.enabled, true);
+    assert.equal(savedBody.draft.source, 'saved');
+    assert.deepEqual(JSON.parse(readFileSync(join(host.dir, 'tool-governance-draft.json'), 'utf8')).route, {
+      provider: 'openai',
+      model: 'gpt-5',
+    });
+
+    // The saved route wins over the profile default for the next drafting pass.
+    const drawn = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }),
+      drawn,
+    );
+    assert.equal(drawn.status, 200);
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].provider, 'openai');
+    assert.equal(captured[0].model, 'gpt-5');
+
+    // Reset restores the profile default and removes the file.
+    const reset = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { reset: true }), reset);
+    assert.equal(reset.status, 200);
+    assert.equal(JSON.parse(reset.body).draft.source, 'profile');
+    assert.equal(existsSync(join(host.dir, 'tool-governance-draft.json')), false);
+
+    const badBody = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { provider: 'openai' }), badBody);
+    assert.equal(badBody.status, 400);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a configured tool the preset never provides becomes stale without rewriting the policy', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', ghost: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const body = JSON.parse(response.body);
+    const standard = body.presets.find(preset => preset.id === 'standard');
+    assert.equal(standard.rows.find(row => row.name === 'ghost').stale, true);
+    assert.equal(standard.rows.find(row => row.name === 'workflow').stale, false);
+    const saved = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.deepEqual(saved.presets.standard.tools, { workflow: 'deferred', ghost: 'deferred' });
+
+    const cleaned = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/presets/standard/clean-stale'), cleaned);
+    const after = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.deepEqual(after.presets.standard.tools, { workflow: 'deferred' });
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a save whose deny set is unchanged does not rebuild the mask', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual(host.restrictCalls.at(-1).deny, ['workflow']);
+    const baseline = host.restrictCalls.length;
+
+    const same = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'governance', tools: { workflow: 'deferred' } }),
+      same,
+    );
+    assert.equal(same.status, 200);
+    assert.equal(host.restrictCalls.length, baseline);
+
+    const changed = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } }),
+      changed,
+    );
+    assert.equal(changed.status, 200);
+    assert.equal(host.restrictCalls.length, baseline + 1);
+    assert.deepEqual(host.restrictCalls.at(-1).deny, ['web_fetch', 'workflow']);
+    assert.deepEqual([...host.denyByAgent.get(agent.id)].sort(), ['web_fetch', 'workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a configured preset missing from the registry is preset-level stale and cleanable', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { ghosts: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.body);
+    assert.deepEqual(body.stalePresets, ['ghosts']);
+    assert.equal(body.presets.find(preset => preset.id === 'ghosts').stalePreset, true);
+    assert.equal(body.presets.find(preset => preset.id === 'standard').stalePreset, false);
+
+    const cleaned = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/presets/ghosts/clean-stale'), cleaned);
+    assert.equal(cleaned.status, 200);
+    assert.deepEqual(JSON.parse(cleaned.body), { ok: true, removed: 1, backup: true });
+    const saved = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.equal('ghosts' in (saved.presets ?? {}), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a PTC resume replays tg_load_tools dispatches and skips failed ones', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    tools: [...CORE_TOOLS, 'async_parse_pdf', 'plugin_manager'],
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { async_parse_pdf: 'deferred', plugin_manager: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1', {
+      events: [
+        {
+          type: 'tool/ptc-dispatch',
+          data: {
+            name: 'tg_load_tools',
+            isError: false,
+            arguments: { names: ['async_parse_pdf'] },
+            result: { ok: true, loaded: ['async_parse_pdf'], alreadyLoaded: [] },
+          },
+        },
+        {
+          type: 'tool/ptc-dispatch',
+          data: {
+            name: 'tg_load_tools',
+            isError: true,
+            arguments: { names: ['plugin_manager'] },
+            result: { ok: true, loaded: ['plugin_manager'] },
+          },
+        },
+      ],
+    });
+    // The successful dispatch is restored; the failed one is not, even though
+    // its payload claims a load.
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])].sort(), ['plugin_manager']);
+    const again = await loader(host, agent).execute({ names: ['async_parse_pdf'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded, ['async_parse_pdf']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('restore falls back to snapshotEvents when session.events throws', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    tools: [...CORE_TOOLS, 'async_parse_pdf'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { async_parse_pdf: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1', {
+      events: () => {
+        throw new Error('events unavailable');
+      },
+      snapshotEvents: [
+        {
+          type: 'tool/ptc-dispatch',
+          data: {
+            name: 'tg_load_tools',
+            isError: false,
+            arguments: { names: ['async_parse_pdf'] },
+            result: { ok: true, loaded: ['async_parse_pdf'], alreadyLoaded: [] },
+          },
+        },
+      ],
+    });
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+    const again = await loader(host, agent).execute({ names: ['async_parse_pdf'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded, ['async_parse_pdf']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an unreadable event stream falls back to the persisted loaded store', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    tools: [...CORE_TOOLS, 'async_parse_pdf'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { async_parse_pdf: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    writeFileSync(join(host.dir, 'tool-governance-state.json'), JSON.stringify({ 'session-a1': ['async_parse_pdf'] }));
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+    const again = await loader(host, agent).execute({ names: ['async_parse_pdf'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded, ['async_parse_pdf']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a readable event stream with no loader call never consults the store', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    tools: [...CORE_TOOLS, 'async_parse_pdf'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { async_parse_pdf: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    writeFileSync(join(host.dir, 'tool-governance-state.json'), JSON.stringify({ 'session-a1': ['async_parse_pdf'] }));
+    await host.createAgentAsync('a1', { events: [] });
+    // Readable with zero matches means "nothing was loaded"; a stale fallback
+    // record must not resurrect a tool the event stream says was never loaded.
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['async_parse_pdf']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('governance over a preset that owns a loader warns and keeps both loaders', async () => {
+  // LiangShen ships its own tool_activate loader and paging restrict. If an
+  // operator nonetheless sets that preset to governance, both loaders and both
+  // catalogs are visible; the panel must warn instead of trying to hide one.
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'tool_activate'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const body = JSON.parse(response.body);
+    const entry = body.presets.find(preset => preset.id === 'standard');
+    assert.match(entry.warnings.join('\n'), /tool_activate/);
+
+    const visible = host.visibleNames(agent);
+    assert.equal(visible.includes('tool_activate'), true);
+    assert.equal(visible.includes('tg_load_tools'), true);
+    const catalog = host.catalog(agent);
+    assert.match(catalog, /workflow/);
+    assert.doesNotMatch(catalog, /tool_activate/);
+
+    const loaded = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
+    assert.deepEqual(loaded.loaded, ['workflow']);
+    assert.equal(host.visibleNames(agent).includes('tool_activate'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a hidden static prompt section is withdrawn with empty text, not dropped', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { bash: 'disabled', workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const out = await host.assemble({
+      sections: [
+        { name: 'persona', text: 'be brief', order: 1 },
+        { name: 'tool:bash', text: 'bash rules', order: 10 },
+        { name: 'tool:workflow', text: 'workflow rules', order: 20 },
+      ],
+    });
+    const byName = Object.fromEntries(out.sections.map(section => [section.name, section]));
+    // Admission keeps a committed section whose name disappears from the list;
+    // only an empty text withdraws it while leaving a later replacement possible.
+    assert.equal(out.sections.length, 3);
+    assert.equal(byName['tool:bash'].text, '');
+    // `workflow` is only deferred, not disabled: its section must go too,
+    // otherwise it advertises a tool the Agent cannot call.
+    assert.equal(byName['tool:workflow'].text, '');
+    assert.equal(byName.persona.text, 'be brief');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a deferred tool group loses its static section and keeps it withdrawn after loading', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'job_output', 'job_kill', 'job_list'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { job_output: 'deferred', job_kill: 'deferred', job_list: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const assembly = () => ({
+      sections: [
+        { name: 'persona', text: 'be brief', order: 1 },
+        { name: 'tool:jobs', text: 'kill jobs with job_kill', order: 10 },
+      ],
+    });
+    const first = await host.assemble(assembly());
+    assert.equal(first.sections.find(section => section.name === 'tool:jobs').text, '');
+
+    const catalog = host.catalog(agent);
+    assert.match(catalog, /unknown tool/);
+    assert.match(catalog, /job_kill/);
+
+    const loaded = await loader(host, agent).execute({ clusters: ['jobs'] }, { agent });
+    assert.deepEqual(loaded.loaded.sort(), ['job_kill', 'job_list', 'job_output']);
+
+    // `deferred` is not reduced by loading, so the prompt prefix stays stable.
+    const second = await host.assemble(assembly());
+    assert.equal(second.sections.find(section => section.name === 'tool:jobs').text, '');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a partially deferred group still withdraws its static section', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'job_output', 'job_kill', 'job_list'],
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { job_kill: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const out = await host.assemble({
+      sections: [{ name: 'tool:jobs', text: 'kill jobs with job_kill', order: 10 }],
+    });
+    assert.equal(out.sections[0].text, '');
+    // The resident members stay callable; only the section is withdrawn.
+    const visible = host.visibleNames(agent);
+    assert.equal(visible.includes('job_kill'), false);
+    assert.equal(visible.includes('job_output'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('preset-scope tools are never stale because a restricted view hides them', async () => {
+  const host = makeHost({
+    presetScoped: true,
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { bash: 'disabled', workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    host.agents.splice(0, host.agents.length);
+    host.emit('agent/disposed', { agent });
+
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const standard = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(standard.rows.find(row => row.name === 'bash').stale, false);
+    assert.equal(standard.rows.find(row => row.name === 'workflow').stale, false);
+
+    const cleaned = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/presets/standard/clean-stale'), cleaned);
+    assert.deepEqual(JSON.parse(cleaned.body), { ok: true, removed: 0, backup: false });
+    const saved = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.deepEqual(saved.presets.standard.tools, { bash: 'disabled', workflow: 'deferred' });
+  } finally {
+    host.dispose();
+  }
+});
+
+test('clean-stale refuses to delete when no authoritative preset view exists', async () => {
+  const host = makeHost({
+    acquireFails: true,
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const cleaned = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/presets/standard/clean-stale'), cleaned);
+    assert.equal(cleaned.status, 200);
+    assert.deepEqual(JSON.parse(cleaned.body), { ok: true, removed: 0, skipped: 'no-authoritative-view' });
+    const saved = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.deepEqual(saved.presets.standard.tools, { workflow: 'deferred' });
+  } finally {
+    host.dispose();
+  }
+});
+
+test('only an Agent own-layer tool is exempt; preset-scope tools stay configurable', async () => {
+  const host = makeHost({
+    presetScoped: true,
+    ownLayer: ['shadow_tool'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: {} } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const standard = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(standard.rows.find(row => row.name === 'read').exempt, false);
+    assert.equal(standard.rows.find(row => row.name === 'shadow_tool').exempt, true);
+    // `presetOwn` must describe what the preset scope provides, not be emptied
+    // by comparing against a candidate list that already contains it.
+    assert.deepEqual(standard.presetOwn.includes('read'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('scan counts preset-scope definitions when the unscoped layer is empty', async () => {
+  const host = makeHost({
+    presetScoped: true,
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: {} } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const standard = JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    assert.equal(standard.metrics.totalChars > 0, true);
+    assert.equal(standard.rows.find(row => row.name === 'read').chars > 0, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a save over a corrupt policy keeps the previous bytes beside the file', async () => {
+  const host = makeHost();
+  const file = join(host.dir, 'tool-governance.json');
+  mkdirSync(host.dir, { recursive: true });
+  writeFileSync(file, '{not json');
+  try {
+    apply(host.ctx, {});
+    const response = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'governance', tools: { workflow: 'deferred' } }),
+      response,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(readFileSync(`${file}.bak`, 'utf8'), '{not json');
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    assert.deepEqual(saved.presets.standard.tools, { workflow: 'deferred' });
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an uninitialized profile starts without a scan and reports a lightweight state', async () => {
+  const host = makeHost();
+  try {
+    apply(host.ctx, {});
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.body);
+    assert.equal(body.config.exists, false);
+    assert.equal(body.scan.scanned, false);
+    // A scan would have read the registry; an empty count proves it did not run.
+    assert.equal(body.scan.toolCount, 0);
+    assert.equal(body.presets.length >= 2, true);
+    assert.equal(body.presets.every(preset => preset.rows.length === 0), true);
+    assert.equal(body.presets.every(preset => preset.mode === 'passthrough'), true);
+    assert.equal(existsSync(join(host.dir, 'tool-governance.json')), false);
+    // No loader and no mask while the profile is uninitialized.
+    const agent = await host.createAgentAsync('a1');
+    assert.equal(host.loaderFor(agent), undefined);
+    assert.equal(host.denyByAgent.has('a1'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('deleting the policy file at runtime returns the state and the Agents to zero intervention', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const before = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), before);
+    assert.equal(JSON.parse(before.body).config.exists, true);
+    const agent = await host.createAgentAsync('a1');
+    assert.equal(host.denyByAgent.has('a1'), true);
+
+    rmSync(join(host.dir, 'tool-governance.json'));
+
+    const after = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), after);
+    const body = JSON.parse(after.body);
+    assert.equal(body.config.exists, false);
+    assert.equal(body.config.updatedAt, null);
+    assert.equal(body.presets.every(preset => preset.mode === 'passthrough'), true);
+    assert.equal(host.denyByAgent.has('a1'), false, 'the running Agent must stop being restricted');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an external edit of the policy file is picked up by the next state read', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    writeFileSync(join(host.dir, 'tool-governance.json'), JSON.stringify({
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { bash: 'disabled' } } },
+    }));
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const preset = JSON.parse(response.body).presets.find(item => item.id === 'standard');
+    const stateOf = name => preset.rows.find(row => row.name === name)?.state;
+    assert.equal(stateOf('bash'), 'disabled');
+    assert.notEqual(stateOf('workflow'), 'deferred');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a scan in an uninitialized profile fills the state without writing a policy', async () => {
+  const host = makeHost();
+  try {
+    apply(host.ctx, {});
+    const rescan = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/rescan'), rescan);
+    assert.equal(rescan.status, 200);
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const body = JSON.parse(response.body);
+    assert.equal(body.scan.scanned, true);
+    assert.equal(body.config.exists, false);
+    const standard = body.presets.find(preset => preset.id === 'standard');
+    assert.equal(standard.rows.length > 0, true);
+    assert.equal(standard.metrics.totalChars > 0, true);
+    assert.equal(existsSync(join(host.dir, 'tool-governance.json')), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('POST /initialize backs up an unreadable or newer-schema file instead of merging into it', async () => {
+  const cases = [
+    { label: 'invalid JSON', text: '{ this is not json' },
+    { label: 'newer schemaVersion', text: JSON.stringify({ schemaVersion: 99, presets: { standard: { mode: 'governance' } } }) },
+  ];
+  for (const item of cases) {
+    // The profile directory only exists once a policy file has been written.
+    const host = makeHost({ policy: { schemaVersion: 1, presets: {} } });
+    try {
+      writeFileSync(join(host.dir, 'tool-governance.json'), item.text);
+      apply(host.ctx, {});
+      const response = fakeResponse();
+      await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/initialize', {
+        presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } },
+      }), response);
+      assert.equal(response.status, 200, item.label);
+      assert.equal(JSON.parse(response.body).backup, true, item.label);
+      // The unusable original survives byte for byte in the backup slot.
+      assert.equal(readFileSync(join(host.dir, 'tool-governance.json.bak'), 'utf8'), item.text, item.label);
+      const saved = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+      assert.equal(saved.schemaVersion, 1, item.label);
+      assert.deepEqual(saved.presets.standard.tools, { workflow: 'deferred' }, item.label);
+    } finally {
+      host.dispose();
+    }
+  }
+});
+
+test('POST /initialize writes the whole policy once, backs up the previous file, and validates every preset', async () => {
+  const host = makeHost({ policy: { schemaVersion: 1, presets: { standard: { mode: 'passthrough' } } } });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const file = join(host.dir, 'tool-governance.json');
+    const before = readFileSync(file, 'utf8');
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/initialize', {
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+        minimal: { mode: 'preset-only', keep: ['bash'] },
+      },
+    }), response);
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.body);
+    assert.equal(body.initialized, true);
+    assert.equal(body.backup, true);
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    assert.deepEqual(Object.keys(saved.presets).sort(), ['minimal', 'standard']);
+    assert.deepEqual(saved.presets.standard.tools, { workflow: 'deferred' });
+    assert.deepEqual(saved.presets.minimal.keep, ['bash']);
+    assert.equal(readFileSync(`${file}.bak`, 'utf8'), before);
+    // The running Agent picks the loader up without a restart.
+    assert.equal(host.loaderFor(agent) !== undefined, true);
+
+    const unknown = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/initialize', {
+      presets: { ghost: { mode: 'governance' } },
+    }), unknown);
+    assert.equal(unknown.status, 400);
+
+    const badMode = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/initialize', {
+      presets: { standard: { mode: 'nonsense' } },
+    }), badMode);
+    assert.equal(badMode.status, 400);
+
+    const badBody = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/initialize', { presets: [] }), badBody);
+    assert.equal(badBody.status, 400);
+    // A rejected batch must leave the previous document byte-identical.
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), saved);
+
+    // An empty object is the deliberate all-passthrough decision: it still
+    // creates the file, which is what marks the profile initialized.
+    const empty = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/initialize', { presets: {} }), empty);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).presets, {});
+    const state = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), state);
+    assert.equal(JSON.parse(state.body).config.exists, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a failed restrict keeps the previous mask and retries on tools/change', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
+
+    host.failNextRestrict();
+    const saved = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        tools: { workflow: 'deferred', web_fetch: 'deferred' },
+      }),
+      saved,
+    );
+    assert.equal(saved.status, 200);
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow'], 'the failed install must not remove the old mask');
+    assert.equal(host.visibleNames(agent).includes('web_fetch'), true);
+
+    // The failed pass schedules exactly one automatic retry.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual([...host.denyByAgent.get('a1')].sort(), ['web_fetch', 'workflow']);
+    host.emit('tools/change');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual([...host.denyByAgent.get('a1')].sort(), ['web_fetch', 'workflow']);
+    assert.equal(host.visibleNames(agent).includes('web_fetch'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('switching to an unwarmed preset installs its mask and a later passthrough removes it', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'passthrough' },
+        late: { mode: 'governance', tools: { web_fetch: 'deferred' } },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const presets = host.ctx.get('agentPresets');
+    const originalList = presets.list;
+    presets.list = async () => [...(await originalList()), { id: 'late', name: 'Late', broken: false }];
+
+    host.emit('agent-preset/selected', 'session-a1', 'late');
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['web_fetch']);
+    assert.ok(host.catalog(agent).length > 0, 'the warmed preset must publish its catalog');
+
+    const saved = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/late', { mode: 'passthrough' }),
+      saved,
+    );
+    assert.equal(saved.status, 200);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.visibleNames(agent).includes('web_fetch'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a missing restrict capability downgrades governance without a loader or catalog', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    delete host.ctx.get('tools').restrict;
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.equal(host.definitions.has('tg_load_tools'), false);
+    assert.equal(host.catalog(agent), '');
+    assert.equal(host.visibleNames(agent).includes('workflow'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an unreadable policy file is not treated as uninitialized and cannot be overwritten', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  const file = join(host.dir, 'tool-governance.json');
+  const before = readFileSync(file, 'utf8');
+  try {
+    chmodSync(file, 0o000);
+    apply(host.ctx, {});
+
+    const state = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), state);
+    assert.equal(state.status, 200);
+    const body = JSON.parse(state.body);
+    assert.equal(body.config.exists, true);
+    assert.equal(body.config.readable, false);
+    assert.equal(body.warnings.some(text => text.includes('EACCES')), true);
+
+    const init = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/initialize', { presets: {} }),
+      init,
+    );
+    assert.equal(init.status, 409);
+    chmodSync(file, 0o600);
+    assert.equal(readFileSync(file, 'utf8'), before);
+  } finally {
+    try {
+      chmodSync(file, 0o600);
+    } catch {
+      // Already restored.
+    }
+    host.dispose();
+  }
+});
+
+test('preset-only falls back to passthrough when the host has no declarative presets', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'preset-only' } } },
+  });
+  try {
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'agentPresets' ? undefined : originalGet(name));
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.visibleNames(agent).includes('bash'), true);
+    assert.equal(host.visibleNames(agent).includes('workflow'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('drafting truncates by code point and never stores a lone surrogate', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const long = `${'a'.repeat(119)}😀b`;
+    const fakeLlm = {
+      async *stream() {
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ workflow: long }) };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => name === 'llm'
+      ? fakeLlm
+      : name === 'agentDefaultModel'
+        ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+        : originalGet(name);
+
+    const response = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }),
+      response,
+    );
+    assert.equal(response.status, 200);
+    const draft = JSON.parse(response.body).drafts.workflow;
+    assert.equal(Array.from(draft).length, 120);
+    assert.equal(draft.endsWith('😀'), true);
+    assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(draft), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('cleaning a deleted preset re-applies its live agents immediately', async () => {
+  const host = makeHost({
+    preset: 'minimal',
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'passthrough' },
+        minimal: { mode: 'governance', tools: { workflow: 'deferred' } },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
+    const presets = host.ctx.get('agentPresets');
+    presets.list = async () => [{ id: 'standard', name: 'Standard', broken: false }];
+
+    const response = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/presets/minimal/clean-stale'),
+      response,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.visibleNames(agent).includes('workflow'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('initialize preserves a configured preset the client could not submit', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+        ghost: { mode: 'governance', tools: { workflow: 'deferred' } },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const response = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/initialize', {
+        presets: { standard: { mode: 'passthrough' } },
+      }),
+      response,
+    );
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.body);
+    assert.deepEqual(body.preserved, ['ghost']);
+    const disk = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.equal(disk.presets.ghost.mode, 'governance');
+    assert.equal(disk.presets.standard.mode, 'passthrough');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('drafting rejects an unknown preset id before touching a warm cache', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const response = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'ghost', names: ['workflow'] }),
+      response,
+    );
+    assert.equal(response.status, 400);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an unchanged deny signature still refreshes deferred metadata and the catalog', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const loaded = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
+    assert.equal(loaded.ok, true);
+    assert.ok(host.catalog(agent).includes('workflow'));
+
+    const saved = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'governance', tools: {} }),
+      saved,
+    );
+    assert.equal(saved.status, 200);
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.catalog(agent).includes('workflow'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('drafting without a declarative preset registry reaches the model-route check', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'agentPresets' ? undefined : originalGet(name));
+    apply(host.ctx, {});
+    const response = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }),
+      response,
+    );
+    assert.equal(response.status, 501, 'no registry must not be reported as an unknown preset');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a runtime permission change is reflected by the next state read and blocks initialize', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  const file = join(host.dir, 'tool-governance.json');
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
+    const before = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), before);
+    assert.equal(JSON.parse(before.body).config.readable, true);
+
+    chmodSync(file, 0o000);
+    const after = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), after);
+    assert.equal(JSON.parse(after.body).config.readable, false);
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow'], 'an unreadable file must not drop the mask');
+    assert.equal(host.visibleNames(agent).includes('workflow'), false);
+
+    const init = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/initialize', { presets: {} }),
+      init,
+    );
+    assert.equal(init.status, 409);
+
+    chmodSync(file, 0o600);
+    const restored = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), restored);
+    assert.equal(JSON.parse(restored.body).config.readable, true);
+  } finally {
+    try {
+      chmodSync(file, 0o600);
+    } catch {
+      // Already restored.
+    }
+    host.dispose();
+  }
+});
+
+
+test('a cold start with an unreadable policy adopts it before the next Agent is created', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  const file = join(host.dir, 'tool-governance.json');
+  try {
+    chmodSync(file, 0o000);
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    assert.equal(host.denyByAgent.get('a1')?.size ?? 0, 0, 'a cold unreadable file must not install a mask');
+
+    chmodSync(file, 0o600);
+    await host.createAgentAsync('a2');
+    assert.deepEqual([...host.denyByAgent.get('a2')], ['workflow'], 'the next Agent must adopt the readable policy');
+  } finally {
+    try {
+      chmodSync(file, 0o600);
+    } catch {
+      // Already restored.
+    }
+    host.dispose();
+  }
+});
+
+test('an externally created policy is adopted and backed up before a save', async () => {
+  const host = makeHost();
+  const file = join(host.dir, 'tool-governance.json');
+  try {
+    apply(host.ctx, {});
+    mkdirSync(host.dir, { recursive: true });
+    writeFileSync(file, JSON.stringify({
+      schemaVersion: 1,
+      presets: { minimal: { mode: 'preset-only' } },
+    }));
+
+    const response = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        tools: { workflow: 'deferred' },
+      }),
+      response,
+    );
+    assert.equal(response.status, 200);
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(saved.presets.minimal.mode, 'preset-only');
+    assert.equal(saved.presets.standard.mode, 'governance');
+    const backup = JSON.parse(readFileSync(`${file}.bak`, 'utf8'));
+    assert.equal(backup.presets.minimal.mode, 'preset-only');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('tg_load_tools rolls back state.loaded and returns ok:false when restrict fails', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...host.denyByAgent.get('a1')].sort(), ['web_fetch', 'workflow']);
+
+    host.failNextRestrict();
+    const loader = host.loaderFor(agent);
+    const result = await loader.execute({ names: ['workflow'] }, { agent });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.loaded, []);
+    assert.deepEqual(result.rejected, [{ name: 'workflow', reason: 'disabled' }]);
+    assert.equal(result.available.includes('workflow'), true);
+    // Subsequent call after restrict recovers must actually load workflow, not report alreadyLoaded.
+    const retry = await loader.execute({ names: ['workflow'] }, { agent });
+    assert.equal(retry.ok, true);
+    assert.deepEqual(retry.loaded, ['workflow']);
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['web_fetch']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('disposing an Agent while ensureWarm is pending does not leak prompt registrations', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  let releaseWarm;
+  const presetsSvc = host.ctx.get('agentPresets');
+  const origAcquire = presetsSvc.acquireScope;
+  presetsSvc.acquireScope = async presetId => {
+    await new Promise(resolve => { releaseWarm = resolve; });
+    return origAcquire(presetId);
+  };
+  try {
+    apply(host.ctx, {});
+    const pending = host.createAgentAsync('a1');
+    // Wait a tick for attachAgent to enter ensureWarm.
+    await new Promise(resolve => setImmediate(resolve));
+    host.emit('agent/disposed', { agent: host.agents[0] });
+    releaseWarm?.();
+    await pending;
+    assert.equal(host.sections.length, 0, 'prompt section must not be registered on a disposed Agent');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('malformed preset URL returns 400 and clean-stale refreshes policyState', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred', ghost_tool: 'deferred' } },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const bad = fakeResponse();
+    await host.routes[0].handler(fakeRequest('PUT', '/api/plugins/tool-governance/presets/%E0%A4%A', {}), bad);
+    assert.equal(bad.status, 400);
+
+    // Externally add a stale preset and call clean-stale without a prior /state read.
+    const file = join(host.dir, 'tool-governance.json');
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    doc.presets.vanished = { mode: 'governance', tools: { workflow: 'deferred' } };
+    writeFileSync(file, JSON.stringify(doc));
+
+    const cleaned = fakeResponse();
+    await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/presets/vanished/clean-stale'), cleaned);
+    assert.equal(cleaned.status, 200);
+    assert.equal(JSON.parse(cleaned.body).removed, 1);
+
+    const stateAfter = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), stateAfter);
+    const bodyAfter = JSON.parse(stateAfter.body);
+    assert.deepEqual(bodyAfter.stalePresets, []);
+    assert.equal(bodyAfter.config.corrupt, false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('plugin disposal detaches live Agents and removes masks and loaders', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
+    assert.ok(host.loaderFor(agent) !== undefined);
+
+    host.dispose();
+    assert.equal(host.denyByAgent.get('a1')?.size ?? 0, 0, 'disposing the plugin must remove masks');
+    assert.equal(host.loaderFor(agent), undefined, 'disposing the plugin must unregister tg_load_tools');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('switching presets clears everVisible so old preset-only tools are not kept alive', async () => {
+  const host = makeHost({
+    presetExtra: ['alpha_only'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+        minimal: { mode: 'governance', tools: { alpha_only: 'deferred', workflow: 'deferred' } },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
+
+    // Switch session to minimal and remove alpha_only from presetExtra so minimal does not provide it.
+    host.presetExtra.length = 0;
+    host.emit('agent-preset/selected', agent.session.id, 'minimal');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(host.denyByAgent.get('a1')?.has('alpha_only'), false, 'alpha_only must not stay alive after preset switch');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('without declarative presets, degraded warnings deduplicate and initialize accepts standard', async () => {
+  const host = makeHost();
+  const origGet = host.ctx.get;
+  host.ctx.get = name => (name === 'agentPresets' ? undefined : origGet(name));
+  try {
+    apply(host.ctx, {});
+    const r1 = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), r1);
+    const r2 = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), r2);
+    const w1 = JSON.parse(r1.body).warnings;
+    const w2 = JSON.parse(r2.body).warnings;
+    assert.deepEqual(w2, w1, 'degraded warnings must not duplicate across /state reads');
+
+    const init = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/initialize', {
+        presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } },
+      }),
+      init,
+    );
+    assert.equal(init.status, 200);
+
+    const put = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        tools: { workflow: 'deferred', ghost_tool: 'deferred' },
+      }),
+      put,
+    );
+    assert.equal(put.status, 200);
+
+    const clean = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/presets/standard/clean-stale'),
+      clean,
+    );
+    assert.equal(clean.status, 200);
+    assert.equal(JSON.parse(clean.body).removed, 1);
+    const savedDoc = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.equal(savedDoc.presets.standard.mode, 'governance', 'clean-stale must not delete standard when !canPresets');
+    assert.deepEqual(savedDoc.presets.standard.tools, { workflow: 'deferred' });
+  } finally {
+    host.dispose();
+  }
+});
+
+test('native session restores loaded tools from session.requestHeader().tools', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1', {
+      requestHeader: { tools: [{ name: 'bash' }, { name: 'workflow' }] },
+    });
+    // workflow was already declared in the native requestHeader, so only web_fetch stays denied.
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['web_fetch']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('backup failure refuses to overwrite an existing policy on save and initialize', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  const file = join(host.dir, 'tool-governance.json');
+  const beforeBytes = readFileSync(file, 'utf8');
+  try {
+    apply(host.ctx, {});
+    // Make .bak a directory so copyFileSync(file, `${file}.bak`) fails reliably.
+    mkdirSync(`${file}.bak`, { recursive: true });
+
+    const put = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'passthrough', tools: {} }),
+      put,
+    );
+    assert.equal(put.status, 400);
+    assert.equal(readFileSync(file, 'utf8'), beforeBytes);
+
+    const init = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/initialize', { presets: {} }),
+      init,
+    );
+    assert.equal(init.status, 500);
+    assert.equal(readFileSync(file, 'utf8'), beforeBytes);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('cluster hints persist via PUT /summaries, stay frozen per session, and apply to new Agents', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const liveAgent = await host.createAgentAsync('a1');
+    const beforeText = host.sections[0].text({ agent: liveAgent });
+    assert.match(beforeText, /多代理与工作流 \[clusters: multi-agent\]（需要拆分子任务并行执行、派生子代理或编排工作流时加载）/);
+
+    const put = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', {
+        clusters: { 'multi-agent': '自定义多代理触发导语' },
+      }),
+      put,
+    );
+    assert.equal(put.status, 200);
+    assert.deepEqual(JSON.parse(put.body).clusters, { 'multi-agent': '自定义多代理触发导语' });
+
+    // Existing live agent keeps its frozen catalog byte-identical.
+    assert.equal(host.sections[0].text({ agent: liveAgent }), beforeText);
+
+    // Newly created agent receives the updated cluster hint.
+    const nextAgent = await host.createAgentAsync('a2');
+    const afterText = host.sections[1].text({ agent: nextAgent });
+    assert.match(afterText, /多代理与工作流 \[clusters: multi-agent\]（自定义多代理触发导语）/);
+
+    const get = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), get);
+    assert.equal(get.status, 200);
+    assert.deepEqual(JSON.parse(get.body).clusters, { 'multi-agent': '自定义多代理触发导语' });
+  } finally {
+    host.dispose();
+  }
+});
+
+test('POST /summaries/draft groups input by cluster and optionally drafts clusterHints', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', subagent: 'deferred' } } } },
+  });
+  let seenUserPayload = '';
+  const origGet = host.ctx.get.bind(host.ctx);
+  host.ctx.get = name => {
+    if (name === 'llm') {
+      return {
+        async *stream(options) {
+          seenUserPayload = options.messages[0].content[0].text;
+          yield {
+            type: 'text-delta',
+            text: JSON.stringify({
+              tools: { workflow: '用 JS 编排多代理', subagent: '独立上下文委派任务' },
+              clusters: { 'multi-agent': '并行拆分任务或委派子代理时加载' },
+            }),
+          };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        },
+      };
+    }
+    if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'mock', model: 'm1' }) };
+    return origGet(name);
+  };
+  try {
+    apply(host.ctx, {});
+    const res = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', {
+        preset: 'standard',
+        names: ['workflow', 'subagent'],
+        includeClusterHints: true,
+      }),
+      res,
+    );
+    assert.equal(res.status, 200);
+    const body = JSON.parse(res.body);
+    assert.deepEqual(body.drafts, { workflow: '用 JS 编排多代理', subagent: '独立上下文委派任务' });
+    assert.deepEqual(body.clusterHints, { 'multi-agent': '并行拆分任务或委派子代理时加载' });
+    const parsedInput = JSON.parse(seenUserPayload);
+    assert.equal(Array.isArray(parsedInput), true);
+    assert.equal(parsedInput[0].clusterId, 'multi-agent');
+    assert.equal(parsedInput[0].tools.length, 2);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('tg_load_tools delivers withdrawn tool:* static guidance once on first unlock without mutating system prompt', async () => {
+  const host = makeHost({
+    tools: ['bash', 'job_list', 'job_kill'],
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { job_list: 'deferred', job_kill: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const assembled = await host.assemble({
+      sections: [{ name: 'tool:jobs', text: 'Use job_list to inspect and job_kill to stop jobs.', order: 10 }],
+    });
+    assert.equal(assembled.sections[0].text, '');
+
+    const firstLoad = await loader(host, agent).execute({ names: ['job_list'] }, { agent });
+    assert.equal(firstLoad.ok, true);
+    assert.deepEqual(firstLoad.loaded, ['job_list']);
+    assert.deepEqual(firstLoad.available, []);
+    assert.deepEqual(firstLoad.guidance, [{ section: 'tool:jobs', text: 'Use job_list to inspect and job_kill to stop jobs.' }]);
+
+    // System prompt section remains withdrawn to protect prompt cache.
+    const secondAssemble = await host.assemble({
+      sections: [{ name: 'tool:jobs', text: 'Use job_list to inspect and job_kill to stop jobs.', order: 10 }],
+    });
+    assert.equal(secondAssemble.sections[0].text, '');
+
+    // Unlocking another member of the same group does not duplicate the already-delivered guidance.
+    const secondLoad = await loader(host, agent).execute({ names: ['job_kill'] }, { agent });
+    assert.equal(secondLoad.ok, true);
+    assert.deepEqual(secondLoad.loaded, ['job_kill']);
+    assert.equal(secondLoad.guidance, undefined);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('tg_load_tools unlocks a 25-tool MCP cluster in one call beyond MAX_LOAD_BATCH', async () => {
+  const mcpTools = Array.from({ length: 25 }, (_, i) => `mcp__mega__op_${i}`);
+  const policyTools = Object.fromEntries(mcpTools.map(name => [name, 'deferred']));
+  const host = makeHost({
+    tools: ['bash', ...mcpTools],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: policyTools } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const result = await loader(host, agent).execute({ clusters: ['mcp:mega'] }, { agent });
+    assert.equal(result.ok, true);
+    assert.equal(result.loaded.length, 25);
+    assert.deepEqual(result.available, []);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('tg_load_tools does not mark guidance delivered when restrict fails and delivers it after recovery', async () => {
+  const host = makeHost({
+    tools: ['bash', 'job_list', 'job_kill'],
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { job_list: 'deferred', job_kill: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    await host.assemble({
+      sections: [{ name: 'tool:jobs', text: 'Jobs guidance text.', order: 10 }],
+    });
+
+    host.failNextRestrict();
+    const failed = await loader(host, agent).execute({ names: ['job_list'] }, { agent });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.guidance, undefined);
+
+    const recovered = await loader(host, agent).execute({ names: ['job_list'] }, { agent });
+    assert.equal(recovered.ok, true);
+    assert.deepEqual(recovered.guidance, [{ section: 'tool:jobs', text: 'Jobs guidance text.' }]);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PUT /summaries validates cluster id format and 80-code-point cluster hint limit', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const badId = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { clusters: { 'bad cluster!': '导语' } }),
+      badId,
+    );
+    assert.equal(badId.status, 400);
+
+    const tooLong = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', { clusters: { 'multi-agent': '导'.repeat(81) } }),
+      tooLong,
+    );
+    assert.equal(tooLong.status, 400);
+  } finally {
+    host.dispose();
+  }
+});

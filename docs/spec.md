@@ -1,0 +1,98 @@
+# dsh-tool-governance 产品与技术规格说明书
+
+> **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
+>
+> **版本与证据口径**：v1.0.0（2026-12-05）。所有条款均与本仓库当前源码（`src/`）及 216 条自动化测试（`tests/*.test.mjs`）一一对齐，已去除本地私有环境与过程流水信息。
+
+## 1. 目标与边界
+
+本插件面向 DeepSeek Harness（DSH）多工具环境，通过按 Preset 隔离的 opt-in 工具治理机制，在不破坏 Prompt Cache 前缀的前提下降低每轮请求的工具定义上下文体积。
+
+- **核心范围**：
+  - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（三态按需披露）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L16]。
+  - 通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native（工具数组）与 PTC（程序绑定及 `tools:sdk` 段）两种模式 [src/core/policy.js#L64-L140]。
+  - 提供零构建 Web 设置页（3 步初始化向导、单行紧凑配置栏、三态工具表、按簇目录摘要编辑与数据统计视图）[src/client.js]。
+  - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L154] [src/core/sessions.js#L119-L164]。
+- **非目标**：
+  - 不修改 DSH 上游包源码。
+  - 不接管上下文压缩链路（与 `billion-context` 等压缩插件相互独立）。
+  - 不向运行时引入独立 `node_modules` 依赖。
+
+**规格结论**：未初始化或配置损坏时一律保持零干预直通，仅在用户显式保存策略后施加裁剪，确保安装风险可控。
+
+## 2. 核心功能规格
+
+插件能力划分为作用域隔离、静态目录与摘要、装载器契约、子代理与恢复、Web UI 面板及配置持久化六大模块。
+
+### 2.1 Preset 作用域与三态裁剪
+
+- **三态定义**：`governance` 模式下每个工具可选 `resident`（常驻，默认不写盘）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L19]。
+- **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L28-L31]；Agent 自有层注册的工具标为豁免且不可经 `restrict()` 裁剪；上游自管工具在 `deferred` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny` [src/core/policy.js#L64-L101]。
+- **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes` 的差集施加 `deny`，不注册 `tg_load_tools` [src/core/policy.js#L103-L140]；PTC 等不可枚举预设自动收敛为按需加载。
+
+### 2.2 静态分簇目录、摘要挡位与缓存保护
+
+- **内置分簇与导语**：内置 11 个工具簇及默认场景导语 [src/core/clusters.js#L10-L118]；目录头声明 `names`（≤ 20 项）与 `clusters`（整簇展开不限项）选用策略，簇头渲染对应导语 [src/core/policy.js#L273-L334]。
+- **三级摘要回退**：按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验）→ 边界感知截断（`summarize()`，≤ 120 码点）」解析 [src/core/policy.js#L220-L272]。
+- **会话内冻结**：`attachAgent` 时快照摘要与簇导语表，运行中修改摘要仅对新会话生效，不重写当前会话目录段 [src/index.js#L813-L850]。
+- **模型联合起草**：支持 `compact`（14 字内）/ `standard`（30 字内）/ `detailed`（90 字内）三挡长度控制 [src/core/summaries.js#L32-L79]，按簇分组起草并可选回填候选簇导语（≤ 80 码点）；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次 [src/index.js#L537-L653]。
+
+### 2.3 `tg_load_tools` 装载器与静态段撤回
+
+- **展开契约**：`names` 单批上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L9]，`clusters` 整簇展开豁免上限；合法项部分成功装载，未知项附带最多 3 条相似名建议 `suggestions`，全成功时 `available: []` [src/core/policy.js#L335-L482]。
+- **静态段撤回与首次指南回执**：分组任一成员落入 `disabled ∪ deferred` 即以空文本撤回对应 `tool:*` 静态段且解锁后不恢复 [src/core/policy.js#L483-L510]；同会话首次解锁该组工具时随 `tool_result.guidance` 一次性带回原文指南，掩码施加失败时回滚并不标记已投递 [src/core/loader-tool.js#L64-L154]。
+
+### 2.4 子代理分级与会话恢复
+
+- **子代理范围**：`governance` 支持 `fork-only`（默认，覆盖主会话与 `isSeeded === true` 的分叉子代理）与 `all`（覆盖全部子代理）[src/core/config.js#L22-L25] [src/core/policy.js#L48-L62]；旧配置 `"skip"` 读盘时自动迁移回落至 `fork-only` 并输出告警 [src/core/config.js#L151-L189]。
+- **恢复与分支重放**：native 从 `session.requestHeader().tools` 还原；PTC 由 `replayLoads()` 对 `tool/call` 与 `tool/ptc-dispatch` 双通道取并集重放（兼容部分成功、过滤失败调用）[src/core/sessions.js#L119-L164]；仅事件不可读时回退本地状态文件 `tool-governance-state.json` [src/index.js#L762-L812]。
+
+### 2.5 Web UI 设置面板与初始化向导
+
+- **冷启动与初始化向导**：`tool-governance.json` 不存在时跳过启动期扫描与预热，设置页默认展示可跳过的 3 步向导（环境盘点 → 按 Preset 保守推荐 → 确认生效），经 `POST /initialize` 单次原子写盘 [src/index.js#L1404-L1460] [src/index.js#L1963-L2024]。
+- **常规面板布局**：顶层为「策略配置 / 数据统计」互斥 Tab；策略配置顶部采用单行紧凑配置栏（Preset 下拉 + 治理开关 + 治理方式 + 子代理范围）；二级导航行左侧为「工具策略 / 目录摘要」，右侧内联两行草稿实时统计简报；存在未保存改动时底部浮现悬浮保存条，支持一键放弃改动 [src/client.js]。
+
+**规格结论**：所有 UI 交互均在草稿态实时计算指标，仅在用户显式点击保存或完成向导后通过鉴权 API 原子落盘。
+
+## 3. 验收条件与功能映射
+
+以下 12 项验收条件（A01–A12）覆盖端到端主链路、容错边界与 UI 规范，并与归档功能清单 `docs/exec-plans/completed/feature_list.json` 一一对应。
+
+| 验收编号 | 验收维度 | 判定标准 | 对应功能项 |
+| --- | --- | --- | --- |
+| A01 | 冷启动与零干预 | 无 `tool-governance.json` 时不扫描、不裁剪、不注册 `tg_load_tools`；`/state` 返回未初始化轻量快照 | F01 |
+| A02 | native 三态裁剪 | `governance` 下常驻工具保留、按需工具移出请求头并进静态目录、禁用工具永久 `deny` 且拒绝解锁 | F02 |
+| A03 | PTC 双模式一致 | PTC 预设下 `tools:sdk` 与程序绑定按 `deny` 差集裁剪，装载后下一步可正常调用 | F03 |
+| A04 | `preset-only` 白名单隔离 | 仅保留预设自带工具与 `keep` / `keepPrefixes` 白名单，不注入 `tg_load_tools`；PTC 预设自动收敛 | F04 |
+| A05 | 装载器契约与回滚 | 支持部分成功、相似名建议、全成功 `available: []`、整簇豁免 20 项上限及 `restrict` 失败回滚 | F05 |
+| A06 | 缓存保护与静态段回执 | 会话内只增不减、摘要冻结；受遮蔽 `tool:*` 静态段撤回且不恢复，首次解锁随 `guidance` 投递一次 | F06 |
+| A07 | 分簇目录与联合起草 | 11 个内置簇导语与覆盖表生效；`POST /summaries/draft` 按簇分组与三挡长度起草，空正文自动降推理重试 | F07 |
+| A08 | 子代理分级治理 | `fork-only` 覆盖分叉子代理并放行独立子代理，`all` 覆盖全部子代理；旧 `"skip"` 自动迁移并告警 | F08 |
+| A09 | 会话恢复与分支重放 | native 读请求头、PTC 双通道重放还原已装载集合；事件不可读时安全回退状态文件 | F09 |
+| A10 | 配置事务与损坏降级 | 写前生成 `.bak` 并原子重命名；JSON 损坏零干预不覆写；运行期不可读保留旧掩码不 fail-open | F10 |
+| A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
+| A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
+
+**规格结论**：A01–A12 均已具备对应自动化回归测试（216 条全绿），作为后续增量迭代的最小回归门禁。
+
+## 4. 排障指引
+
+| 症状 | 机制诱因 | 排查步骤 |
+| --- | --- | --- |
+| 策略保存后提示成功但运行中会话目录未变 | 会话内目录摘要在 `attachAgent` 时冻结，避免改写系统提示前缀 [src/index.js#L813-L850] | 新建会话验证最新目录；确认无需求更改当前会话的冻结语义 |
+| 损坏策略文件导致治理未生效 | `readPolicy()` 在解析失败时降级为空策略且保留原文件 [src/core/config.js#L190-L228] | 检查 `/state` 的 `warnings` 与 `config.readable`，修复 JSON 语法后重新保存或从 `.bak` 还原 |
+| 面板在深色主题下出现白底白字 | 客户端样式引用了宿主未定义的 CSS 变量 | 运行 `npm test` 验证 `tests/client.test.mjs` 中的宿主主题变量防回归正则断言 |
+
+## 附录：测试覆盖索引
+
+| 测试文件 | 覆盖范围 |
+| --- | --- |
+| `tests/config.test.mjs` | 策略 Schema 归一化、合法性校验、legacy `"skip"` 迁移、原子写入与损坏降级 |
+| `tests/policy.test.mjs` | 三态集合运算、`preset-only` 差集、目录渲染、部分成功展开、相似名建议、静态段撤回与子代理判定 |
+| `tests/clusters.test.mjs` | 内置簇归类、名称与默认导语映射 |
+| `tests/summaries.test.mjs` | 码点长度/截断、三挡提示词、摘要与簇导语持久化及损坏降级 |
+| `tests/draft.test.mjs` | 起草模型路线与长度挡位持久化及回落语义 |
+| `tests/sessions.test.mjs` | zstd 帧解码、事件解析、native/PTC 双通道装载重放与历史频次扫描 |
+| `tests/plugin.test.mjs` | Host 插件完整生命周期、鉴权 HTTP API、事务掩码重试、首次 `guidance` 投递与大簇豁免 |
+| `tests/client.test.mjs` | 客户端模块注册、向导、单行配置栏、三态/上游/豁免渲染、按簇摘要编辑、统计视图与深色 token 守护 |
+| `tests/measure-usage.test.mjs` | 真实会话工具体积与首轮占用测量脚本 |

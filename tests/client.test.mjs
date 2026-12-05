@@ -1,0 +1,2560 @@
+/**
+ * The browser module loads through `window.__ModuleLoader__`, registers one
+ * settings section, and depends only on the host-provided React.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import vm from 'node:vm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+
+function loadClient(globals = {}) {
+  let loaded;
+  const React = {
+    createElement() {
+      return {};
+    },
+    useState() {
+      return [undefined, () => {}];
+    },
+    useEffect() {},
+    useMemo(fn) {
+      return fn();
+    },
+  };
+  const context = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) {
+          loaded = entry;
+        },
+      },
+    },
+    console,
+    ...globals,
+  };
+  context.window.window = context.window;
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  assert.ok(loaded !== undefined, 'module was not registered with __ModuleLoader__.load');
+  return loaded;
+}
+
+test('the client bundle registers under the package id and exports inject/apply', () => {
+  const entry = loadClient();
+  assert.equal(entry.id, 'dsh-tool-governance');
+  const exported = entry.factory(name => {
+    if (name === 'react') return { createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() };
+    throw new Error(`unexpected require: ${name}`);
+  });
+  assert.deepEqual(Array.from(exported.inject), ['slots']);
+  assert.equal(typeof exported.apply, 'function');
+});
+
+test('apply registers exactly one settings.section labelled 工具治理', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const registrations = [];
+  const injections = [];
+  const ctx = {
+    slots: {
+      inject(name, callback) {
+        injections.push(name);
+        callback();
+      },
+      register(options, component) {
+        registrations.push({ options, component });
+        return () => {};
+      },
+    },
+  };
+  exported.apply(ctx);
+  assert.deepEqual([...injections], ['settings.section']);
+  assert.equal(registrations.length, 1);
+  const { options, component } = registrations[0];
+  assert.equal(options.name, 'settings.section');
+  assert.equal(options.id, 'tool-governance');
+  assert.equal(options.label(), '工具治理');
+  assert.equal(typeof component, 'function');
+});
+
+test('summarySavePlan submits only this preset\'s differences against the saved table', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { summarySavePlan, summaryDirty } = exported.__test;
+  const factoryText = name => (name === 'workflow' ? '运行多代理工作流。' : '');
+  // Objects built inside the vm realm do not share Object.prototype.
+  const norm = value => JSON.parse(JSON.stringify(value));
+  // A table holding this preset's override and another preset's entry.
+  const saved = { workflow: '自定义摘要', read_pdf: '解析 PDF' };
+
+  // Untouched override: clean, and the other entry is never resubmitted.
+  assert.deepEqual(norm(summarySavePlan(['workflow'], {}, saved, saved, factoryText)), { entries: {}, remove: [] });
+  assert.equal(summaryDirty(['workflow'], {}, saved, saved, factoryText), false);
+
+  // A local edit is an upsert for this tool only.
+  assert.deepEqual(
+    norm(summarySavePlan(['workflow'], { workflow: '新摘要' }, saved, saved, factoryText)),
+    { entries: { workflow: '新摘要' }, remove: [] },
+  );
+  assert.equal(summaryDirty(['workflow'], { workflow: '新摘要' }, saved, saved, factoryText), true);
+
+  // Clearing the override is a delete, not an empty upsert.
+  const cleared = { read_pdf: '解析 PDF' };
+  assert.deepEqual(norm(summarySavePlan(['workflow'], {}, cleared, saved, factoryText)), { entries: {}, remove: ['workflow'] });
+  assert.equal(summaryDirty(['workflow'], {}, cleared, saved, factoryText), true);
+
+  // The code-point helpers do not split surrogate pairs.
+  const { codePointLength, truncateCodePoints } = exported.__test;
+  assert.equal(codePointLength('😀a'), 2);
+  assert.equal(truncateCodePoints('😀ab', 2), '😀a');
+  assert.equal(truncateCodePoints('abc', 5), 'abc');
+
+  // The reset message reports the source the route actually fell back to.
+  assert.equal(exported.__test.draftRouteLabel('profile'), '跟随 Profile 默认模型');
+  assert.equal(exported.__test.draftRouteLabel('config'), '跟随插件配置');
+  assert.equal(exported.__test.draftRouteLabel('saved'), '面板保存的模型');
+  assert.equal(exported.__test.draftRouteLabel('none'), '暂无可用的起草模型');
+  assert.equal(exported.__test.draftRouteLabel(undefined), '暂无可用的起草模型');
+
+  // The tier control reads the host table and falls back without one.
+  const { summaryTierPlan } = exported.__test;
+  const full = summaryTierPlan({ lengthTier: 'detailed', tiers: [
+    { id: 'compact', label: '紧凑', max: 14, batch: 24 },
+    { id: 'standard', label: '标准', max: 30, batch: 24 },
+    { id: 'detailed', label: '详细', max: 90, batch: 12 },
+  ] });
+  assert.equal(full.active, 'detailed');
+  assert.equal(full.spec.batch, 12);
+  assert.equal(full.tiers.length, 3);
+  // An older host that omits `tiers` must not blank the control.
+  const bare = summaryTierPlan({ lengthTier: undefined });
+  assert.equal(bare.active, 'standard');
+  assert.equal(bare.spec.max, 30);
+  assert.equal(bare.tiers.length, 3);
+  // A tier the host does not advertise falls back to standard, never to undefined.
+  const odd = summaryTierPlan({ lengthTier: 'verbose', tiers: [{ id: 'standard', label: '标准', max: 30, batch: 24 }] });
+  assert.equal(odd.active, 'standard');
+  assert.equal(odd.spec.batch, 24);
+
+  // Typing the factory text back also deletes the stored override.
+  assert.deepEqual(
+    norm(summarySavePlan(['workflow'], { workflow: '运行多代理工作流。' }, saved, saved, factoryText)),
+    { entries: {}, remove: ['workflow'] },
+  );
+});
+
+/**
+ * Render the captured settings component once with a deterministic hook
+ * runtime and a stubbed `/state` response. Only the panel's own render tree
+ * is produced; child components stay inert elements, which is enough to check
+ * the controls a row offers.
+ */
+async function renderPanel(stateData, steps = [], summariesData = {}, requests = [], panelProps = {}) {
+  // Each step receives the latest render tree and returns true once it acted;
+  // the next render happens before the following step is offered.
+  const pendingSteps = typeof steps === 'function' ? [steps] : [...steps];
+  const entry = loadClient({
+    fetch: async (url, init) => {
+      const target = String(url)
+      requests.push({ url: target, method: init?.method ?? 'GET', body: init?.body })
+      const body = target.endsWith('/state') ? stateData : target.endsWith('/summaries') ? summariesData : {};
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+    },
+  });
+  let Component;
+  const hooks = [];
+  const deps = new Map();
+  const memos = new Map();
+  const effects = [];
+  let mounted = false;
+  let cursor = 0;
+  let dirty = false;
+
+  const React = {
+    Fragment: 'fragment',
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
+    },
+    useState(initial) {
+      const index = cursor++;
+      if (!mounted) hooks[index] = { value: typeof initial === 'function' ? initial() : initial };
+      const slot = hooks[index];
+      return [slot.value, next => {
+        const value = typeof next === 'function' ? next(slot.value) : next;
+        if (!Object.is(value, slot.value)) {
+          slot.value = value;
+          dirty = true;
+        }
+      }];
+    },
+    useEffect(fn, list) {
+      const index = cursor++;
+      const previous = deps.get(index);
+      const changed = previous === undefined || list === undefined || list.length === 0
+        || list.some((item, position) => !Object.is(item, previous[position]));
+      if (changed) {
+        deps.set(index, list ?? []);
+        effects.push(fn);
+      }
+    },
+    useMemo(fn, list) {
+      const index = cursor++;
+      const previous = memos.get(index);
+      if (previous === undefined || list === undefined
+        || list.some((item, position) => !Object.is(item, previous.list[position]))) {
+        const value = fn();
+        memos.set(index, { list: list ?? [], value });
+        return value;
+      }
+      return previous.value;
+    },
+    useCallback(fn, list) {
+      return React.useMemo(() => fn, list);
+    },
+    useRef(initial) {
+      const index = cursor++;
+      if (!mounted) hooks[index] = { current: initial };
+      return hooks[index];
+    },
+  };
+
+  const exported = entry.factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  exported.apply({
+    slots: {
+      inject(name, callback) {
+        callback();
+      },
+      register(options, component) {
+        Component = component;
+        return () => {};
+      },
+    },
+  });
+  let element;
+  for (let round = 0; round < 12; round += 1) {
+    cursor = 0;
+    element = Component(panelProps);
+    mounted = true;
+    // Effects queued by this render run after it, like React's commit phase.
+    for (const effect of effects.splice(0)) effect();
+    // Let the mocked `/state` promise settle before deciding to stop.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // A step may return the promise of an async handler so the render loop
+    // waits for its state updates before deciding the tree is settled.
+    if (pendingSteps.length > 0 && (await pendingSteps[0](element)) === true) {
+      pendingSteps.shift();
+      dirty = true;
+      continue;
+    }
+    if (!dirty) break;
+    dirty = false;
+  }
+  return element;
+}
+
+function collect(node, predicate, found = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return found;
+  if (Array.isArray(node)) {
+    for (const item of node) collect(item, predicate, found);
+    return found;
+  }
+  if (predicate(node)) found.push(node);
+  collect(node.props?.children, predicate, found);
+  return found;
+}
+
+function textOf(node) {
+  if (node === null || node === undefined || node === false) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join(' ');
+  return textOf(node.props?.children);
+}
+
+test('an upstream-managed row is wired to a two-option 上游自管 / 屏蔽 control and is not counted as resident', async () => {
+  const row = {
+    name: 'univer_execute',
+    chars: 700,
+    state: 'resident',
+    configured: false,
+    upstream: true,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    active: false,
+    visibleSessions: 1,
+    callSessions: 0,
+    rate: 0,
+  };
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    scan: { toolCount: 1, totalChars: 700, sessions: 1 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows: [row],
+      tools: [{ id: 'auto:univer', name: '自动归簇 · univer', builtin: false, tools: [row] }],
+      metrics: {
+        toolCount: 1,
+        totalChars: 700,
+        residentChars: 0,
+        deferredChars: 0,
+        disabledChars: 0,
+        upstreamChars: 700,
+        catalogChars: 0,
+        netSaving: 1,
+      },
+    }],
+  });
+  const controls = collect(element, node => Array.isArray(node.props?.options)
+    && node.props.options.join(',') === 'resident,disabled');
+  assert.equal(controls.length, 1);
+  assert.equal(controls[0].props.value, 'resident');
+  assert.deepEqual([...controls[0].props.options], ['resident', 'disabled']);
+  assert.equal(controls[0].props.labels.resident, '内置');
+  assert.equal(controls[0].props.labels.disabled, '禁用');
+  // No tri-state control survives anywhere in the tree.
+  assert.equal(collect(element, node => Array.isArray(node.props?.options) && node.props.options.length === 3).length, 0);
+  const inner = controls[0].type(controls[0].props);
+  const innerLabels = collect(inner, node => node.type === 'button').map(button => textOf(button));
+  assert.deepEqual(innerLabels, ['内置', '禁用']);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  // v1.35 moves the compact live summary into the sub-view navigation row;
+  // the upstream count stays visible without inflating the resident budget.
+  assert.ok(text.includes('常驻 0字 · 节省 0%'));
+  assert.ok(text.includes('按需 0 · 禁用 0 · 内置 1'));
+  assert.ok(text.includes('内置自管，由宿主按技能/状态放行'));
+});
+
+test('an exempt row keeps the five-column layout with a disabled tri-state control', async () => {
+  const row = overrides => ({
+    chars: 100,
+    state: 'resident',
+    configured: false,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    active: false,
+    visibleSessions: 4,
+    callSessions: 3,
+    rate: 0.75,
+    ...overrides,
+  });
+  const normal = row({ name: 'bash', chars: 816, rate: 0.72 });
+  const exempt = row({ name: 'web_fetch', chars: 0, rate: 0.08, exempt: true, visibleSessions: 0, callSessions: 0 });
+  const rows = [normal, exempt];
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    scan: { toolCount: 2, totalChars: 816, sessions: 1 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      metrics: {
+        toolCount: 2,
+        totalChars: 816,
+        residentChars: 816,
+        deferredChars: 0,
+        disabledChars: 0,
+        upstreamChars: 0,
+        catalogChars: 0,
+        netSaving: 0,
+      },
+    }],
+  });
+
+  const rowNodes = collect(element, node => node.props?.className === 'dsh-tg-tool');
+  // The static header is the first row of the same grid.
+  assert.equal(rowNodes.length, 2);
+  const header = collect(element, node => node.props?.className === 'dsh-tg-tool dsh-tg-tool-head')[0];
+  assert.ok(header !== undefined);
+  assert.deepEqual(
+    collect(header, node => node.props?.className?.includes?.('dsh-tg-col-head')).map(textOf),
+    ['工具', '字符', '使用率', '状态', '加载方式'],
+  );
+
+  const shapeOf = node => node.props.children.map(child =>
+    typeof child.type === 'function' ? child.type.name : (child.props?.className ?? child.type));
+  const expectedShape = ['dsh-tg-tool-name-cell', 'dsh-tg-num', 'dsh-tg-num', 'dsh-tg-tool-badges', 'Segmented'];
+  // Both rows mount the same five cells in the same order, so no row can drop
+  // a cell and shift the following columns.
+  assert.deepEqual(shapeOf(rowNodes[0]), expectedShape);
+  assert.deepEqual(shapeOf(rowNodes[1]), expectedShape);
+  // The strategy column is a fixed track: with `auto` the header label and a
+  // missing control would each shrink it and shift every preceding column.
+  assert.match(
+    source,
+    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 56px 56px 72px 120px/,
+  );
+
+  const [normalControl, exemptControl] = rowNodes.map(node => node.props.children[4]);
+  assert.equal(normalControl.props.disabled, undefined);
+  assert.equal(exemptControl.type.name, 'Segmented');
+  assert.equal(exemptControl.props.disabled, true);
+  assert.equal(exemptControl.props.value, 'resident');
+  assert.equal(exemptControl.props.title, '豁免：注册在 agent 自有层，不受本插件治理');
+  const buttons = collect(exemptControl.type(exemptControl.props), node => node.type === 'button');
+  assert.deepEqual(buttons.map(textOf), ['常驻', '按需', '禁用']);
+  assert.deepEqual(buttons.map(button => button.props.disabled), [true, true, true]);
+  assert.deepEqual(buttons.map(button => button.props['aria-pressed']), [true, false, false]);
+
+  // The reason badge still rides in the status column for exempt rows.
+  assert.ok(textOf(rowNodes[1]).includes('豁免'));
+  assert.equal(collect(element, node => textOf(node) === '不受治理').length, 0);
+});
+
+test('draftMetrics recomputes resident, deferred, disabled and upstream totals from the draft', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { draftMetrics } = exported.__test;
+  const rows = [
+    { name: 'bash', chars: 1000, state: 'resident' },
+    { name: 'read_pdf', chars: 500, state: 'deferred' },
+    { name: 'workflow', chars: 300, state: 'disabled' },
+    { name: 'univer_sheet', chars: 200, state: 'resident', upstream: true },
+    { name: 'legacy', chars: 999, state: 'deferred', stale: true },
+  ];
+
+  const saved = draftMetrics(rows);
+  assert.equal(saved.residentChars, 1000);
+  assert.equal(saved.totalChars, 1800);
+  assert.equal(saved.deferredCount, 1);
+  assert.equal(saved.disabledCount, 1);
+  assert.equal(saved.upstreamCount, 1);
+  assert.equal(saved.upstreamChars, 200);
+  assert.ok(Math.abs(saved.netSaving - (1 - 1000 / 1800)) < 1e-9);
+
+  // Moving a row to deferred and disabling the upstream row must be visible
+  // immediately, without waiting for a save/reload cycle.
+  const draft = draftMetrics(rows, { workflow: 'disabled', univer_sheet: 'disabled' });
+  assert.equal(draft.residentChars, 1500);
+  assert.equal(draft.deferredCount, 0);
+  assert.equal(draft.disabledCount, 2);
+  assert.equal(draft.upstreamCount, 0);
+  assert.equal(draft.upstreamChars, 0);
+  assert.equal(draft.totalChars, 1800);
+});
+
+test('presetOnlyBlocked expands keepPrefixes and counts each kept name only once', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { presetOnlyBlocked } = exported.__test;
+  const rows = [
+    { name: 'bash', chars: 10 },
+    { name: 'read_pdf', chars: 10 },
+    { name: 'maid_put', chars: 10 },
+    { name: 'maid_audit', chars: 10 },
+    { name: 'visualize', chars: 10 },
+  ];
+
+  // `bash` is preset-owned, `maid_put` is both kept by name and by prefix;
+  // neither may be counted twice or reported as blocked.
+  const result = presetOnlyBlocked(rows, ['bash'], {
+    keep: ['maid_put', 'read_pdf'],
+    keepPrefixes: ['maid_'],
+  });
+  assert.equal(result.total, 5);
+  assert.equal(result.keptCount, 4);
+  assert.deepEqual(result.blocked.map(row => row.name), ['visualize']);
+
+  const none = presetOnlyBlocked(rows, ['bash'], { keep: [], keepPrefixes: [] });
+  assert.equal(none.keptCount, 1);
+  assert.deepEqual(none.blocked.map(row => row.name), ['read_pdf', 'maid_put', 'maid_audit', 'visualize']);
+});
+
+test('paneStyle hides the inactive governance pane in both directions', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { paneStyle } = exported.__test;
+  assert.equal(paneStyle('policy', 'policy').display, 'flex');
+  assert.equal(paneStyle('policy', 'summaries').display, 'none');
+  assert.equal(paneStyle('summaries', 'policy').display, 'none');
+  assert.equal(paneStyle('summaries', 'summaries').display, 'flex');
+});
+
+test('presetLabel localizes built-in presets and keeps custom names', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { presetLabel } = exported.__test;
+  assert.equal(presetLabel({ id: 'standard', name: 'standard' }), '标准模式');
+  assert.equal(presetLabel({ id: 'ptc', name: 'ptc' }), 'PTC 模式');
+  assert.equal(presetLabel({ id: 'minimal', name: 'minimal' }), '极简模式');
+  assert.equal(presetLabel({ id: 'cordis', name: 'cordis' }), '创造模式');
+  assert.equal(presetLabel({ id: 'custom-preset', name: '自定义模式' }), '自定义模式');
+  assert.equal(presetLabel({ id: 'custom' }), 'custom');
+  assert.equal(presetLabel(undefined), '');
+});
+
+test('governance panel splits policy and summary sub-views and drops the redundant 已配置 badge', async () => {
+  const row = {
+    name: 'read_pdf',
+    chars: 500,
+    state: 'deferred',
+    configured: true,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    active: true,
+    visibleSessions: 1,
+    callSessions: 0,
+    rate: 0,
+  };
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { updatedAt: '2026-12-04T11:32:00+08:00' },
+    scan: { toolCount: 1, totalChars: 500, sessions: 1 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows: [row],
+      tools: [{ id: 'pdf', name: 'PDF', builtin: true, tools: [row] }],
+      metrics: {
+        toolCount: 1,
+        totalChars: 500,
+        residentChars: 0,
+        deferredChars: 500,
+        disabledChars: 0,
+        upstreamChars: 0,
+        catalogChars: 0,
+        netSaving: 1,
+      },
+    }],
+  });
+
+  const subtabs = collect(element, node => node.props?.className === 'dsh-tg-subtab');
+  assert.equal(subtabs.length, 2);
+  assert.ok(textOf(subtabs[0]).includes('工具列表'));
+  assert.ok(textOf(subtabs[1]).includes('按需目录（1）'));
+
+  const toolRows = collect(element, node => node.props?.className === 'dsh-tg-tool');
+  assert.equal(toolRows.length, 1);
+  assert.ok(collect(element, node => node.props?.className === 'dsh-tg-cluster-toggle' && node.props?.['aria-expanded'] !== undefined).length === 1);
+
+  // Both panes are mounted, but only the active one is in flow; the policy
+  // pane used to stay visible and pushed the summary editor below the fold.
+  const panes = collect(element, node => node.props?.['data-pane'] !== undefined);
+  assert.equal(panes.length, 2);
+  assert.equal(panes[0].props['data-pane'], 'policy');
+  assert.equal(panes[0].props.style.display, 'flex');
+  assert.equal(panes[1].props['data-pane'], 'summaries');
+  assert.equal(panes[1].props.style.display, 'none');
+
+  const text = textOf(element);
+  // No row-level 已配置 badge survives; the text only remains in a filter
+  // option label.
+  assert.equal(collect(element, node => node.type === 'span' && textOf(node) === '已配置').length, 0);
+  assert.ok(text.includes('标准模式'));
+  assert.ok(!text.includes('Standard'));
+  // Floating save bar stays hidden when there are no unsaved edits.
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-float-bar').length, 0);
+  // The policy path and formatted saved time live in the bottom collapsible summary.
+  assert.ok(text.includes('查看配置文件 · /tmp/tool-governance.json'));
+  assert.ok(text.includes('已保存 '));
+});
+
+test('preset-only renders read-only preset chips, explicit add buttons and a prefix-aware blocked count', async () => {
+  const rows = [
+    { name: 'bash', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+    { name: 'read_pdf', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+    { name: 'maid_put', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+    { name: 'maid_audit', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+  ];
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    scan: { toolCount: 4, totalChars: 40, sessions: 1 },
+    presets: [{
+      id: 'minimal',
+      name: 'minimal',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'preset-only',
+      keep: [],
+      keepPrefixes: ['maid_'],
+      presetOwn: ['bash'],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'global', name: '全局', builtin: true, tools: rows }],
+      metrics: { toolCount: 4, totalChars: 40, residentChars: 40, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+    }],
+  });
+
+  const chipEntry = loadClient();
+  const { Chips } = chipEntry.factory(() => ({
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
+    },
+    useState() { return [undefined, () => {}]; },
+    useEffect() {},
+    useMemo(fn) { return fn(); },
+  })).__test;
+  // The preset-owned chip is read-only: no × button is rendered at all.
+  const readonly = Chips({ items: ['bash'] });
+  assert.equal(collect(readonly, node => node.props?.className === 'dsh-tg-chip').length, 1);
+  assert.equal(collect(readonly, node => node.type === 'button').length, 0);
+  const removable = Chips({ items: ['read_pdf'], onRemove: () => {} });
+  assert.equal(collect(removable, node => node.type === 'button').length, 1);
+  assert.equal(collect(element, node => node.props?.['aria-label']?.startsWith?.('移除 ')).length, 0);
+
+  // Both whitelists expose an explicit 添加 button.
+  const addButtons = collect(element, node => node.type === 'button' && textOf(node) === '添加');
+  assert.equal(addButtons.length, 2);
+
+  // `maid_` prefix keeps two tools; only `read_pdf` stays blocked.
+  assert.ok(textOf(element).includes('1 / 4 个可裁剪全局工具'));
+  assert.ok(textOf(element).includes('屏蔽列表：read_pdf'));
+  assert.ok(textOf(element).includes('极简模式'));
+  assert.ok(textOf(element).includes('仅自带工具'));
+});
+
+/* ------------------------------------------------------------------ */
+/* Settings panel v3: analytics view and the compacted policy header   */
+/* ------------------------------------------------------------------ */
+
+function v3Row(overrides) {
+  return {
+    chars: 100,
+    state: 'resident',
+    configured: false,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    active: false,
+    visibleSessions: 10,
+    callSessions: 5,
+    rate: 0.5,
+    ...overrides,
+  };
+}
+
+function v3State() {
+  const standardRows = [
+    v3Row({ name: 'bash', chars: 1000, rate: 0.6, configured: true }),
+    v3Row({ name: 'big_legacy', chars: 1500, rate: 0.03 }),
+    v3Row({ name: 'read_pdf', chars: 500, state: 'deferred', rate: 0.5, active: true, configured: true }),
+    v3Row({ name: 'univer_sheet', chars: 200, upstream: true, rate: null, visibleSessions: 0, callSessions: 0 }),
+  ];
+  const cordisRows = [v3Row({ name: 'bash', chars: 1000, rate: 0.6 })]
+  const cluster = (id, name, rows) => ({
+    id,
+    name,
+    builtin: id === 'core',
+    tools: rows.map(row => ({ ...row })),
+  })
+  return {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { updatedAt: '2026-12-04T11:32:00+08:00' },
+    scan: { toolCount: 4, totalChars: 3200, sessions: 2 },
+    presets: [
+      {
+        id: 'standard',
+        name: 'standard',
+        broken: false,
+        configured: true,
+        stalePreset: false,
+        mode: 'governance',
+        keep: [],
+        keepPrefixes: [],
+        presetOwn: [],
+        warnings: [],
+        activeAgents: 0,
+        rows: standardRows,
+        tools: [cluster('core', '核心工具', standardRows.slice(0, 2)), cluster('doc', '文档处理', standardRows.slice(2, 4))],
+        catalog: {
+          text: [
+            '以下工具的完整定义未在本次会话中常驻，需要时再加载。',
+            '',
+            '- 多代理与工作流 [clusters: multi-agent]: subagent（委派任务）；subagent_fork（继承上下文）',
+            '- PDF 解析 [clusters: pdf]: async_parse_pdf（后台提交）',
+          ].join('\n'),
+          chars: 120,
+        },
+        metrics: { toolCount: 4, totalChars: 3200, residentChars: 2500, deferredChars: 500, disabledChars: 0, upstreamChars: 200, catalogChars: 120, netSaving: 0.17 },
+      },
+      {
+        id: 'cordis',
+        name: 'cordis',
+        broken: false,
+        configured: true,
+        stalePreset: false,
+        mode: 'passthrough',
+        keep: [],
+        keepPrefixes: [],
+        presetOwn: [],
+        warnings: [],
+        activeAgents: 0,
+        rows: cordisRows,
+        tools: [cluster('core', '核心工具', cordisRows)],
+        catalog: { text: '', chars: 0 },
+        metrics: { toolCount: 1, totalChars: 1000, residentChars: 1000, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+      },
+    ],
+  }
+}
+
+test('presetStats covers governance, preset-only and passthrough and charges the catalog', () => {
+  const entry = loadClient();
+  const { presetStats } = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+  const rows = [
+    { name: 'bash', chars: 1000, state: 'resident' },
+    { name: 'read_pdf', chars: 500, state: 'deferred' },
+    { name: 'workflow', chars: 300, state: 'disabled' },
+    { name: 'univer_sheet', chars: 200, state: 'resident', upstream: true },
+    { name: 'legacy', chars: 999, state: 'deferred', stale: true },
+  ];
+  const preset = {
+    mode: 'governance',
+    rows,
+    presetOwn: ['bash'],
+    keep: [],
+    keepPrefixes: [],
+    catalog: { chars: 120 },
+  };
+
+  const gov = presetStats(preset, {
+    mode: 'governance',
+    tools: { read_pdf: 'deferred', workflow: 'disabled' },
+    keep: [],
+    keepPrefixes: [],
+  });
+  assert.equal(gov.residentChars, 1000);
+  assert.equal(gov.deferredChars, 500);
+  assert.equal(gov.deferredCount, 1);
+  assert.equal(gov.disabledChars, 300);
+  assert.equal(gov.upstreamChars, 200);
+  assert.equal(gov.upstreamCount, 1);
+  assert.equal(gov.totalChars, 1800, 'stale rows stay out of the budget');
+  // The catalog itself is charged, so the true saving is lower than netSaving.
+  assert.ok(Math.abs(gov.trueSaving - (1 - 1120 / 1800)) < 1e-9);
+  assert.ok(gov.trueSaving < gov.netSaving);
+
+  const poi = presetStats({ ...preset, mode: 'preset-only' }, {
+    mode: 'preset-only',
+    tools: {},
+    keep: ['read_pdf'],
+    keepPrefixes: [],
+  });
+  assert.equal(poi.residentChars, 1500, 'presetOwn ∪ keep stays resident');
+  assert.equal(poi.disabledChars, 300);
+  assert.equal(poi.catalogChars, 0);
+  assert.equal(poi.trueSaving, poi.netSaving);
+
+  const pass = presetStats({ ...preset, mode: 'passthrough' }, {
+    mode: 'passthrough',
+    tools: { workflow: 'disabled' },
+    keep: [],
+    keepPrefixes: [],
+  });
+  assert.equal(pass.residentChars, 1800, 'passthrough ignores stored tri-state');
+  assert.equal(pass.deferredChars, 0);
+  assert.equal(pass.disabledChars, 0);
+  assert.equal(pass.netSaving, 0);
+  assert.equal(pass.trueSaving, 0);
+
+  const guarded = presetStats({
+    mode: 'preset-only',
+    rows: [
+      { name: 'run_code', chars: 100, state: 'resident', reserved: true },
+      { name: 'bash', chars: 500, state: 'resident' },
+      { name: 'own_tool', chars: 30, state: 'resident', exempt: true },
+    ],
+    presetOwn: [],
+    keep: [],
+    keepPrefixes: [],
+    catalog: { chars: 0 },
+  }, {
+    mode: 'preset-only',
+    tools: {},
+    keep: [],
+    keepPrefixes: [],
+  });
+  assert.equal(guarded.disabledCount, 1);
+  assert.equal(guarded.disabledChars, 500);
+  assert.equal(guarded.residentChars, 130, 'reserved and exempt rows remain resident');
+  assert.ok(Math.abs(guarded.netSaving - (1 - 130 / 630)) < 1e-9);
+});
+
+test('v3 config view uses a preset dropdown, a mode segmented control and one summary strip', async () => {
+  const element = await renderPanel(v3State());
+  const topTabs = collect(element, node => node.props?.['data-top-tab'] !== undefined);
+  assert.deepEqual(topTabs.map(node => node.props['data-top-tab']), ['config', 'stats']);
+  assert.equal(topTabs[0].props['aria-selected'], true);
+  assert.equal(topTabs[1].props['aria-selected'], false);
+
+  const select = collect(element, node => node.type === 'select'
+    && node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+  assert.ok(select !== undefined, 'preset dropdown is missing');
+  const options = collect(select, node => node.type === 'option');
+  assert.equal(options.length, 2);
+  assert.equal(textOf(options[0]), '标准模式');
+  assert.equal(textOf(options[1]), '创造模式');
+
+  const modeChip = collect(element, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0];
+  assert.ok(modeChip !== undefined, 'mode toggle chip is missing');
+  assert.equal(modeChip.props['data-top-mode'], 'on');
+  assert.ok(textOf(modeChip).includes('开启'));
+
+  // The five large KPI cards are gone; the compact summary sits inside the
+  // sub-view navigation row, not in a full-width strip above the search box.
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-kpi').length, 0);
+  const subnav = collect(element, node => node.props?.className === 'dsh-tg-subnav')[0];
+  assert.ok(subnav !== undefined, 'sub-view navigation row is missing');
+  assert.equal(collect(subnav, node => node.props?.className === 'dsh-tg-subnav-metrics').length, 1);
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-summary-strip').length, 0);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('常驻 2500字 · 节省 17%'));
+  assert.ok(text.includes('按需 1 · 禁用 0 · 内置 1'));
+  assert.ok(text.includes('查看统计 →'));
+});
+
+test('the scope bar uses compact-b single-row layout and keeps the tooltip hint', async () => {
+  const scopeOf = tree => collect(tree, node => node.props?.className === 'dsh-tg-scope-inline')[0]
+
+  const element = await renderPanel(v3State())
+  const scope = scopeOf(element)
+  assert.ok(scope !== undefined, 'compact inline scope bar is missing')
+  assert.equal(scope.props['data-scope-layout'], 'compact-b')
+  assert.equal(collect(scope, node => node.type === 'select' && node.props?.['aria-label'] === '选择要配置的 Agent 预设').length, 1)
+  assert.equal(collect(scope, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理').length, 1)
+  assert.equal(collect(scope, node => node.type === 'select' && node.props?.['aria-label'] === '治理方式').length, 1)
+  assert.equal(collect(scope, node => node.type === 'select' && node.props?.['aria-label'] === '子代理范围').length, 1)
+
+  // Hint lives inside the compact hover tooltip, keeping vertical height minimal.
+  const tip = collect(scope, node => node.props?.className === 'dsh-tg-info-pop')[0]
+  assert.ok(tip !== undefined, 'inline info tooltip is missing')
+  assert.ok(textOf(tip).includes('主会话与分叉子代理共用策略以保缓存'))
+
+  // The inline scope bar stays single-row even when dirty (`（未保存）`) widens
+  // the preset option text: right info tip must not wrap to a second line.
+  const css = collect(element, node => node.type === 'style')
+    .map(node => (Array.isArray(node.props?.children) ? node.props.children.join('') : String(node.props?.children ?? '')))
+    .join('')
+  assert.match(css, /\.dsh-tg-scope-inline\{[^}]*flex-wrap:nowrap/)
+  assert.match(css, /\.dsh-tg-scope-inline-right\{[^}]*flex-shrink:0/)
+  assert.match(css, /\.dsh-tg-ghost-select\.is-preset\{[^}]*flex:0 1 auto/)
+  assert.match(css, /\.dsh-tg-scope-hint\{[^}]*display:flex/)
+
+  // A stale preset cannot be configured, so it hides the toggle chip and selectors.
+  const stale = v3State()
+  stale.presets[0].stalePreset = true
+  const staleElement = await renderPanel(stale)
+  assert.equal(collect(staleElement, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理').length, 0)
+})
+
+test('the second row follows the mode and hides the subagent field outside on-demand governance', async () => {
+  const passthrough = await renderPanel(v3State(), [
+    tree => {
+      const chip = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0]
+      if (chip === undefined) return false
+      chip.props.onClick()
+      return true
+    },
+  ])
+  const passthroughChip = collect(passthrough, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0]
+  assert.equal(passthroughChip.props['data-top-mode'], 'off')
+  const passthroughTip = collect(passthrough, node => node.props?.className === 'dsh-tg-info-pop')[0]
+  assert.ok(textOf(passthroughTip).includes('已关闭：全量加载所有工具'))
+  assert.equal(collect(passthrough, node => node.type === 'select' && node.props?.['aria-label'] === '治理方式').length, 0)
+  assert.equal(collect(passthrough, node => node.type === 'select' && node.props?.['aria-label'] === '子代理范围').length, 0)
+
+  const presetOnly = await renderPanel(v3State(), [
+    tree => {
+      const select = collect(tree, node => node.type === 'select' && node.props?.['aria-label'] === '治理方式')[0]
+      if (select === undefined) return false
+      select.props.onChange({ target: { value: 'preset-only' } })
+      return true
+    },
+  ])
+  assert.equal(collect(presetOnly, node => node.type === 'select' && node.props?.['aria-label'] === '治理方式').length, 1)
+  assert.equal(collect(presetOnly, node => node.type === 'select' && node.props?.['aria-label'] === '子代理范围').length, 0)
+})
+
+test('the top level is two-state and governance remembers its strategy and draft', async () => {
+  const modeChipOf = tree =>
+    collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0]
+  const toggleMode = tree => {
+    const chip = modeChipOf(tree)
+    if (chip === undefined) return false
+    chip.props.onClick()
+    return true
+  }
+  const strategySelect = tree =>
+    collect(tree, node => node.type === 'select' && node.props?.['aria-label'] === '治理方式')[0]
+
+  const element = await renderPanel(v3State(), [
+    // 开启 → 关闭: the strategy control and the governance sub-views disappear.
+    tree => toggleMode(tree),
+    tree => {
+      assert.ok(textOf(tree).includes('直通模式不注册装载器'));
+      assert.equal(collect(tree, node => node.props?.['data-gov-strategy'] !== undefined).length, 0);
+      return toggleMode(tree);
+    },
+    // Back in governance, the draft (read_pdf deferred) is intact, then pick
+    // the other strategy from the inline scope bar.
+    tree => {
+      assert.ok(textOf(tree).replace(/\s+/g, ' ').includes('按需 1'));
+      const select = strategySelect(tree);
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'preset-only' } });
+      return true;
+    },
+    tree => {
+      assert.ok(textOf(tree).includes('预设自带工具（只读）'));
+      assert.equal(strategySelect(tree).props.value, 'preset-only');
+      return toggleMode(tree);
+    },
+    tree => toggleMode(tree),
+  ]);
+
+  // A round trip restores preset-only rather than defaulting to on-demand.
+  const text = textOf(element);
+  assert.ok(text.includes('预设自带工具（只读）'));
+  assert.ok(text.includes('仅自带工具'));
+  const chip = modeChipOf(element);
+  assert.equal(chip.props['data-top-mode'], 'on');
+});
+
+test('a PTC root hides preset-only and converges a legacy preset-only record', async () => {
+  const ptcState = v3State();
+  ptcState.presets[0] = {
+    ...ptcState.presets[0],
+    mode: 'governance',
+    presetUnsupported: true,
+    view: 'ptc',
+  };
+  const converged = await renderPanel(ptcState);
+  assert.ok(textOf(converged).includes('PTC 预设不支持仅自带工具隔离'));
+  assert.equal(collect(converged, node => node.props?.['data-gov-strategy'] === 'preset-only').length, 0);
+
+  // A record written before v1.32 still gets the downgrade note and a
+  // one-click way back to on-demand disclosure.
+  const legacyState = v3State();
+  legacyState.presets[0] = {
+    ...legacyState.presets[0],
+    mode: 'preset-only',
+    presetUnsupported: true,
+    view: 'ptc',
+  };
+  const element = await renderPanel(legacyState, [
+    tree => {
+      const fix = collect(tree, node => node.type === 'button'
+        && node.props?.['data-gov-strategy'] === 'governance')[0];
+      if (fix === undefined) return false;
+      fix.props.onClick();
+      return true;
+    },
+  ]);
+  const text = textOf(element);
+  assert.ok(!text.includes('预设自带工具（只读）'));
+  assert.ok(text.includes('工具列表'));
+  assert.ok(text.includes('PTC 预设不支持仅自带工具隔离'));
+});
+
+test('saving after a strategy switch keeps the three-value schema and the draft tools', async () => {
+  const state = v3State();
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      const select = collect(tree, node => node.type === 'select'
+        && node.props?.['aria-label'] === '治理方式')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'preset-only' } });
+      return true;
+    },
+    async tree => {
+      const button = collect(tree, node => node.type === 'button'
+        && textOf(node) === '保存')[0];
+      if (button === undefined) return false;
+      // The host now stores what the UI just sent; the save refresh reads it.
+      state.presets[0].mode = 'preset-only';
+      await button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+  assert.ok(element !== undefined);
+  const put = requests.find(entry => entry.method === 'PUT'
+    && entry.url.endsWith('/presets/standard'));
+  assert.ok(put !== undefined, 'expected a PUT to /presets/standard');
+  const body = JSON.parse(put.body);
+  assert.equal(body.mode, 'preset-only');
+  assert.deepEqual(body.tools, { read_pdf: 'deferred' });
+  assert.deepEqual(body.keep, []);
+  assert.deepEqual(body.keepPrefixes, []);
+});
+
+test('the governance subagent scope is a draft control, saved with the policy', async () => {
+  const state = v3State();
+  state.presets[0].subagents = 'fork-only';
+  const requests = [];
+  const selectOf = tree => collect(tree, node => node.type === 'select'
+    && node.props?.['aria-label'] === '子代理范围')[0];
+  const element = await renderPanel(state, [
+    tree => {
+      const select = selectOf(tree);
+      if (select === undefined) return false;
+      assert.equal(select.props.value, 'fork-only');
+      assert.deepEqual(
+        collect(select, node => node.type === 'option').map(option => textOf(option)),
+        ['含分叉子代理', '含全部子代理'],
+      );
+      assert.ok(textOf(tree).includes('主会话与分叉子代理共用策略以保缓存'));
+      select.props.onChange({ target: { value: 'all' } });
+      return true;
+    },
+    async tree => {
+      assert.equal(selectOf(tree).props.value, 'all');
+      assert.ok(textOf(tree).includes('主会话与所有子代理共用本页策略'));
+      assert.ok(textOf(tree).includes('策略未保存'));
+      const save = collect(tree, node => node.type === 'button' && textOf(node) === '保存')[0];
+      if (save === undefined) return false;
+      // The host now stores what the UI just sent; the save refresh reads it.
+      state.presets[0].subagents = 'all';
+      await save.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+  const put = requests.find(entry => entry.method === 'PUT' && entry.url.endsWith('/presets/standard'));
+  assert.ok(put !== undefined, 'expected a PUT to /presets/standard');
+  assert.equal(JSON.parse(put.body).subagents, 'all');
+  assert.equal(selectOf(element).props.value, 'all');
+});
+
+test('the subagent scope hides outside on-demand governance and defaults to fork-only', async () => {
+  const selectOf = tree => collect(tree, node => node.type === 'select'
+    && node.props?.['aria-label'] === '子代理范围')[0];
+
+  // `preset-only` already isolates every subagent, so the choice is not offered.
+  const presetOnly = v3State();
+  presetOnly.presets[0].mode = 'preset-only';
+  const poElement = await renderPanel(presetOnly);
+  assert.equal(selectOf(poElement), undefined);
+
+  // Passthrough mode does nothing at all.
+  const passthrough = v3State();
+  passthrough.presets[0].mode = 'passthrough';
+  const passElement = await renderPanel(passthrough);
+  assert.equal(selectOf(passElement), undefined);
+
+  // A governance preset without the field defaults to `fork-only`.
+  const legacy = v3State();
+  const legacyElement = await renderPanel(legacy);
+  const select = selectOf(legacyElement);
+  assert.ok(select !== undefined, 'the subagent scope is missing under governance');
+  assert.equal(select.props.value, 'fork-only');
+  assert.ok(textOf(legacyElement).includes('主会话与分叉子代理共用策略以保缓存'));
+});
+
+test('a governance round trip and 放弃改动 keep the subagent scope draft coherent', async () => {
+  const state = v3State();
+  state.presets[0].subagents = 'fork-only';
+  const selectOf = tree => collect(tree, node => node.type === 'select'
+    && node.props?.['aria-label'] === '子代理范围')[0];
+  const element = await renderPanel(state, [
+    tree => {
+      const select = selectOf(tree);
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'all' } });
+      return true;
+    },
+    tree => {
+      assert.equal(selectOf(tree).props.value, 'all');
+      // Switching to passthrough unmounts the field; the draft keeps `all`.
+      const off = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0];
+      if (off === undefined) return false;
+      off.props.onClick();
+      return true;
+    },
+    tree => {
+      assert.equal(selectOf(tree), undefined);
+      const on = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0];
+      if (on === undefined) return false;
+      on.props.onClick();
+      return true;
+    },
+    tree => {
+      assert.equal(selectOf(tree).props.value, 'all');
+      assert.ok(textOf(tree).includes('策略未保存'));
+      const discard = collect(tree, node => node.type === 'button' && textOf(node) === '撤销')[0];
+      if (discard === undefined) return false;
+      discard.props.onClick();
+      return true;
+    },
+  ]);
+  // Discard restores the saved snapshot, scope included, and hides the floating save bar.
+  assert.equal(selectOf(element).props.value, 'fork-only');
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-float-bar').length, 0);
+});
+
+test('presetCanIsolate and defaultGovStrategy derive capability instead of preset ids', () => {  const { presetCanIsolate, defaultGovStrategy, TOP_MODE_LABELS, MODE_LABELS, STRATEGY_LABELS } =
+    loadClient().factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+  assert.deepEqual(JSON.parse(JSON.stringify(TOP_MODE_LABELS)), { passthrough: '关闭', governance: '开启' });
+  assert.deepEqual(JSON.parse(JSON.stringify(MODE_LABELS)), {
+    passthrough: '关闭',
+    governance: '按需加载',
+    'preset-only': '仅自带工具',
+  });
+  assert.equal(STRATEGY_LABELS['preset-only'], '仅自带工具（禁用其余扩展工具）');
+
+  assert.equal(presetCanIsolate({}), true);
+  assert.equal(presetCanIsolate({ presetUnsupported: true }), false);
+  assert.equal(presetCanIsolate({ view: 'ptc' }), false);
+  assert.equal(presetCanIsolate(undefined), false);
+
+  assert.equal(defaultGovStrategy({ mode: 'governance', id: 'standard' }), 'governance');
+  assert.equal(defaultGovStrategy({ mode: 'preset-only', id: 'minimal' }), 'preset-only');
+  assert.equal(defaultGovStrategy({ mode: 'passthrough', id: 'minimal' }), 'preset-only');
+  assert.equal(defaultGovStrategy({ mode: 'passthrough', id: 'cordis' }), 'governance');
+  assert.equal(defaultGovStrategy(undefined), 'governance');
+});
+
+test('v3 analytics tab compares every active preset and can drill into one', async () => {
+  const element = await renderPanel(v3State(), [
+    // 1. Open 数据统计.
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+  const select = collect(element, node => node.type === 'select'
+    && node.props?.['aria-label'] === '选择统计分析的 Agent 预设')[0];
+  assert.ok(select !== undefined, 'analytics scope selector is missing');
+  const options = collect(select, node => node.type === 'option');
+  assert.equal(options.length, 3);
+  assert.ok(textOf(options[0]).includes('全部预设对比（2）'));
+
+  let text = textOf(element);
+  assert.ok(text.includes('活跃预设总数'));
+  assert.ok(text.includes('已启用裁剪'));
+  assert.ok(text.includes('1 / 2'));
+  assert.ok(text.includes('最高真实净节省（标准模式）'));
+  assert.ok(text.includes('Agent 预设'));
+  assert.ok(text.includes('目录开销'));
+  assert.ok(text.includes('真实净节省'));
+  assert.ok(text.includes('分析'));
+});
+
+test('the analytics comparison uses the 直通 / 治理 · 按需 / 治理 · 仅预设 labels', async () => {
+  const state = v3State();
+  state.presets.push({
+    ...state.presets[1],
+    id: 'minimal',
+    name: 'Minimal',
+    mode: 'preset-only',
+    presetOwn: ['bash'],
+  });
+  const element = await renderPanel(state, [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('按需加载'));
+  assert.ok(text.includes('仅自带工具'));
+  assert.ok(text.includes('关闭'));
+  // The mode selector in the statistics view opts into the same vocabulary.
+  const select = collect(element, node => node.type === 'select'
+    && node.props?.['aria-label'] === '选择统计分析的 Agent 预设')[0];
+  const options = collect(select, node => node.type === 'option');
+  assert.ok(textOf(options[1]).includes('标准模式 · 按需加载'));
+  assert.ok(options.some(option => textOf(option).includes('极简模式 · 仅自带工具')));
+});
+
+test('v3 single-preset analytics shows budget, diagnostics, clusters and Top 10', async () => {
+  const element = await renderPanel(v3State(), [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.props?.['aria-label'] === '分析 标准模式')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('常驻定义字符'));
+  assert.ok(text.includes('目录摘要开销'));
+  assert.ok(text.includes('真实净节省（扣目录）'));
+  assert.ok(text.includes('内置自管 · 200'));
+  const stack = collect(element, node => node.props?.role === 'img'
+    && String(node.props?.['aria-label'] ?? '').includes('占比条'))[0];
+  assert.ok(stack !== undefined, 'stacked budget bar is missing');
+  assert.ok(text.includes('big_legacy'));
+  assert.ok(text.includes('切为按需'));
+  assert.ok(text.includes('read_pdf'));
+  assert.ok(text.includes('切为常驻'));
+  assert.ok(text.includes('按工具簇分布'));
+  assert.ok(text.includes('Top 10 最占字符工具'));
+  assert.ok(text.includes('配置该预设 →'));
+  assert.ok(!text.includes('当前图表基于「策略」中的未保存草稿实时计算'));
+});
+
+test('a diagnostics fix writes a draft and the analytics view says so', async () => {
+  const element = await renderPanel(v3State(), [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.props?.['aria-label'] === '分析 标准模式')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '切为按需')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('当前图表基于「策略」中的未保存草稿实时计算'));
+  // Back on 策略, the top tab must carry the unsaved dot.
+  const dots = collect(element, node => node.props?.['data-top-tab'] === 'config');
+  assert.equal(dots.length, 1);
+});
+
+test('a toast carries a close button that dismisses it', async () => {
+  const element = await renderPanel(v3State(), [
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '扫描工具')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button'
+        && node.props?.['aria-label'] === '关闭提示')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(!text.includes('环境已重新扫描'), 'toast should be gone after closing');
+  assert.equal(collect(element, node => node.props?.['aria-label'] === '关闭提示').length, 0);
+});
+
+
+test('filled primary controls use the host on-color label instead of a hard-coded white', async () => {
+  const element = await renderPanel(v3State());
+  const css = collect(element, node => node.type === 'style').map(node => node.props?.children?.join?.('') ?? '').join('');
+  const primary = css.match(/\.dsh-tg-btn-primary\{[^}]*\}/)?.[0] ?? '';
+  const pressed = css.match(/\.dsh-tg-seg-btn\[aria-pressed="true"\]\{[^}]*\}/)?.[0] ?? '';
+  for (const rule of [primary, pressed]) {
+    assert.ok(rule.includes('--dsw-alias-button-primary-fill'), 'filled control should fill with the button brand token');
+    assert.ok(rule.includes('--dsw-alias-label-primary-foreground'), 'filled control should take the on-color label token');
+    assert.ok(!rule.includes('color:#fff'), 'hard-coded white is invisible when the brand token is near-white');
+  }
+});
+
+test('an unsaved profile says so in the footer instead of claiming parity with a saved policy', async () => {
+  const state = v3State();
+  state.config = { ...state.config, exists: false, updatedAt: null };
+  const element = await renderPanel(state, [
+    tree => {
+      const skip = collect(tree, node => node.type === 'button'
+        && textOf(node).includes('跳过'))[0];
+      if (skip === undefined) return false;
+      skip.props.onClick();
+      return true;
+    },
+  ]);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('尚未保存配置'));
+  assert.ok(!text.includes('与已保存策略一致'));
+});
+
+function renderableClient() {
+  const entry = loadClient();
+  const React = {
+    Fragment: 'fragment',
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
+    },
+    useState(initial) { return [initial, () => {}]; },
+    useEffect() {},
+    useMemo(fn) { return fn(); },
+    useCallback(fn) { return fn; },
+    useRef(value) { return { current: value }; },
+  };
+  const exported = entry.factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  return exported.__test;
+}
+
+const SAMPLE_CATALOG = [
+  '以下工具的完整定义未在本次会话中常驻，需要时再加载。',
+  '',
+  '- 多代理与工作流 [clusters: multi-agent]: subagent（委派任务）；subagent_fork（继承上下文）',
+  '- PDF 解析 [clusters: pdf]: async_parse_pdf（后台提交）',
+].join('\n');
+
+test('catalog preview renders markdown and falls back to raw text', () => {
+  const { CatalogPreview } = renderableClient();
+
+  const raw = CatalogPreview({ text: SAMPLE_CATALOG, mode: 'raw' });
+  assert.equal(raw.type, 'pre');
+  assert.ok(textOf(raw).includes('- 多代理与工作流'));
+
+  const markdown = CatalogPreview({ text: SAMPLE_CATALOG, mode: 'markdown' });
+  assert.equal(markdown.props['data-preview-mode'], 'markdown');
+  assert.equal(collect(markdown, node => node.type === 'ul').length, 1);
+  assert.equal(collect(markdown, node => node.type === 'li').length, 2);
+  assert.equal(collect(markdown, node => node.type === 'code').length, 2, 'cluster tags render as code');
+  const text = textOf(markdown).replace(/\s+/g, ' ');
+  assert.ok(text.includes('多代理与工作流'));
+  assert.ok(text.includes('[clusters: multi-agent]'));
+  assert.ok(!text.includes('- 多代理'), 'bullet marker should be consumed');
+  assert.equal(CatalogPreview({ text: '', mode: 'markdown' }).type, 'p');
+});
+
+test('markdown rendering handles headings, inline spans and paragraphs', () => {
+  const { renderMarkdown } = renderableClient();
+  const blocks = renderMarkdown('## 标题\n\n正文 **加粗** 与 `code`\n\n- 一\n- 二');
+  const flat = blocks.map(block => textOf(block)).join(' ');
+  assert.ok(flat.includes('标题'));
+  assert.ok(flat.includes('加粗'));
+  assert.ok(flat.includes('code'));
+  assert.equal(blocks.filter(block => block.type === 'div').length, 1, 'heading block');
+  assert.equal(blocks.filter(block => block.type === 'p').length, 1, 'paragraph block');
+  assert.equal(blocks.filter(block => block.type === 'ul').length, 1);
+  assert.equal(collect(blocks, node => node.type === 'li').length, 2);
+});
+
+test('tool rows carry a labelled column header, number tooltips and a badge column', async () => {
+  const element = await renderPanel(v3State());
+
+  const header = collect(element, node => String(node.props?.className ?? '').includes('dsh-tg-tool-head'))[0];
+  assert.ok(header !== undefined, 'column header is missing');
+  const heads = collect(header, node => String(node.props?.className ?? '').includes('dsh-tg-col-head'));
+  assert.deepEqual(heads.map(node => textOf(node)), ['工具', '字符', '使用率', '状态', '加载方式']);
+  assert.equal(heads.filter(node => typeof node.props.title === 'string' && node.props.title.length > 0).length, 5);
+  assert.match(source, /\.dsh-tg-tool-head\{[^}]*position:sticky/);
+
+  const numbers = collect(element, node => node.props?.className === 'dsh-tg-num');
+  assert.ok(numbers.some(node => String(node.props.title).includes('工具定义字符数')));
+  assert.ok(numbers.some(node => String(node.props.title).includes('使用率')));
+
+  const nameCell = collect(element, node => node.props?.className === 'dsh-tg-tool-name-cell')[0];
+  assert.equal(collect(nameCell, node => node.props?.className === 'dsh-tg-tool-badges').length, 0,
+    'badges must not sit inside the name cell');
+
+  const upstreamRow = collect(element, node => node.props?.className === 'dsh-tg-tool')
+    .find(row => textOf(row).includes('univer_sheet'));
+  assert.ok(upstreamRow !== undefined);
+  const upstreamBadges = collect(upstreamRow, node => node.props?.className === 'dsh-tg-tool-badges');
+  assert.equal(upstreamBadges.length, 1, 'badge column should still occupy its grid slot');
+  assert.equal(textOf(upstreamBadges[0]), '', 'upstream rows must not duplicate the control label as a badge');
+});
+
+/**
+ * Render the summary editor in isolation. The panel harness stops at child
+ * components, so the editor's own controls need their own hook runtime.
+ */
+async function renderStudio(summariesData, rows) {
+  let cursor = 0;
+  let mounted = false;
+  let dirty = false;
+  const slots = [];
+  const deps = new Map();
+  const memos = new Map();
+  const effects = [];
+  const entry = loadClient({
+    fetch: async url => {
+      const target = String(url)
+      const body = target.endsWith('/summaries') ? summariesData : {};
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+    },
+  });
+  const React = {
+    Fragment: 'fragment',
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
+    },
+    useState(initial) {
+      const index = cursor++;
+      if (!mounted) slots[index] = { value: typeof initial === 'function' ? initial() : initial };
+      const slot = slots[index];
+      return [slot.value, next => {
+        const value = typeof next === 'function' ? next(slot.value) : next;
+        if (!Object.is(value, slot.value)) {
+          slot.value = value;
+          dirty = true;
+        }
+      }];
+    },
+    useEffect(fn, list) {
+      const index = cursor++;
+      const previous = deps.get(index);
+      const changed = previous === undefined || list === undefined || list.length === 0
+        || list.some((item, position) => !Object.is(item, previous[position]));
+      if (changed) {
+        deps.set(index, list ?? []);
+        effects.push(fn);
+      }
+    },
+    useMemo(fn, list) {
+      const index = cursor++;
+      const previous = memos.get(index);
+      const changed = previous === undefined || list === undefined || list.length === 0
+        || list.some((item, position) => !Object.is(item, previous[position]));
+      if (!changed) return previous.value;
+      const value = fn();
+      memos.set(index, { value, list });
+      return value;
+    },
+    useCallback(fn, list) {
+      return React.useMemo(() => fn, list);
+    },
+    useRef(initial) {
+      const index = cursor++;
+      if (!mounted) slots[index] = { current: initial };
+      return slots[index];
+    },
+  };
+  const exported = entry.factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const Studio = exported.__test.SummaryStudio;
+  let element;
+  for (let round = 0; round < 12; round += 1) {
+    cursor = 0;
+    element = Studio({
+      preset: { id: 'standard', catalog: { chars: 120 } },
+      rows,
+      catalog: { chars: 120, text: '' },
+      onDirtyChange() {},
+      onSaved() {},
+      actionsRef: { current: null },
+    });
+    mounted = true;
+    for (const effect of effects.splice(0)) effect();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (!dirty) break;
+    dirty = false;
+  }
+  return element;
+}
+
+test('the summary editor shows the tier switch and a per-row re-draft', async () => {
+  const rows = [{
+    name: 'read_pdf',
+    chars: 500,
+    state: 'deferred',
+    configured: true,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    summary: '按页分块读取 PDF 正文',
+  }];
+  const tiers = [
+    { id: 'compact', label: '紧凑', max: 14, batch: 24, maxTokens: 1200, descriptionChars: 600 },
+    { id: 'standard', label: '标准', max: 30, batch: 24, maxTokens: 1600, descriptionChars: 900 },
+    { id: 'detailed', label: '详细', max: 90, batch: 12, maxTokens: 3200, descriptionChars: 1200 },
+  ];
+  const element = await renderStudio({
+    entries: {},
+    draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'detailed', tiers },
+  }, rows);
+
+  const buttons = collect(element, node => node.type === 'button');
+  const tierButtons = buttons.filter(button => ['紧凑', '标准', '详细'].includes(textOf(button)));
+  assert.deepEqual(tierButtons.map(textOf), ['紧凑', '标准', '详细']);
+  assert.equal(tierButtons[0].props['aria-pressed'], false);
+  assert.equal(tierButtons[2].props['aria-pressed'], true);
+  // The numbers come from the active tier, not from a hardcoded 24.
+  assert.ok(textOf(element).includes('90 字以内 · 12 条/批'));
+
+  const redrafts = buttons.filter(button => textOf(button) === '重起草');
+  assert.equal(redrafts.length, 1);
+  assert.equal(redrafts[0].props.disabled, false);
+  assert.match(String(redrafts[0].props.title), /deepseek/u);
+
+  // Without a usable route the row button is inert instead of failing silently.
+  const inert = await renderStudio({
+    entries: {},
+    draft: { enabled: false, source: 'none', reason: 'llm service unavailable', lengthTier: 'standard', tiers },
+  }, rows);
+  const inertRedraft = collect(inert, node => node.type === 'button' && textOf(node) === '重起草');
+  assert.equal(inertRedraft.length, 1);
+  assert.equal(inertRedraft[0].props.disabled, true);
+});
+
+function initState({ exists = false, scanned = false } = {}) {
+  const row = (name, chars, extra = {}) => ({
+    name,
+    chars,
+    state: 'resident',
+    configured: false,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    active: false,
+    visibleSessions: 4,
+    callSessions: 2,
+    rate: 0.5,
+    ...extra,
+  });
+  const preset = (id, name, extra = {}) => ({
+    id,
+    name,
+    broken: false,
+    configured: exists,
+    stalePreset: false,
+    mode: 'passthrough',
+    keep: [],
+    keepPrefixes: [],
+    presetOwn: [],
+    warnings: [],
+    activeAgents: 0,
+    rows: [],
+    tools: [],
+    catalog: { text: '', chars: 0 },
+    metrics: {
+      toolCount: 0, totalChars: 0, residentChars: 0, deferredChars: 0,
+      disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0,
+    },
+    ...extra,
+  });
+  const standardRows = [
+    row('bash', 900),
+    row('workflow', 1200),
+    row('tiny', 80),
+    row('univer_exec', 700, { upstream: true }),
+    row('agent_own', 500, { exempt: true }),
+    row('gone', 400, { stale: true }),
+  ];
+  return {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { schemaVersion: 1, updatedAt: null, exists, corrupt: false },
+    policy: { schemaVersion: 1, presets: {} },
+    scan: {
+      scanned,
+      at: scanned ? '2026-12-04T00:00:00.000Z' : null,
+      available: true,
+      sessions: scanned ? 400 : 0,
+      toolCount: scanned ? 8 : 0,
+      totalChars: scanned ? 3780 : 0,
+    },
+    warnings: [],
+    presets: [
+      preset('standard', 'Standard', { rows: standardRows }),
+      preset('minimal', 'Minimal', { presetOwn: ['bash'], rows: standardRows }),
+      preset('cordis', 'Cordis', { rows: standardRows }),
+    ],
+  };
+}
+
+test('the wizard recommends governance only for known presets, deferring tools above the baseline', () => {
+  const exported = loadClient().factory(name => {
+    if (name === 'react') return { createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() };
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const { recommendedPolicy, RECOMMENDED_DEFERRED_CHARS, RECOMMENDED_MODES } = exported.__test;
+  const norm = value => JSON.parse(JSON.stringify(value));
+  assert.equal(RECOMMENDED_DEFERRED_CHARS, 300);
+  assert.deepEqual(norm(RECOMMENDED_MODES), { standard: 'governance', 'claude-code': 'governance', ptc: 'governance', minimal: 'preset-only' });
+
+  const state = initState({ scanned: true });
+  const rows = state.presets[0].rows;
+  const governed = recommendedPolicy({ id: 'standard', rows });
+  assert.equal(governed.mode, 'governance');
+  // Only the two ordinary rows at or above 300 characters are deferred:
+  // upstream-managed, exempt, stale and small tools are left alone.
+  assert.deepEqual(norm(governed.tools), { bash: 'deferred', workflow: 'deferred' });
+
+  assert.deepEqual(norm(recommendedPolicy({ id: 'minimal', rows })), { mode: 'preset-only', tools: {} });
+  assert.deepEqual(norm(recommendedPolicy({ id: 'cordis', rows })), { mode: 'passthrough', tools: {} });
+  assert.deepEqual(norm(recommendedPolicy({ id: 'custom-preset', rows })), { mode: 'passthrough', tools: {} });
+  assert.deepEqual(norm(recommendedPolicy(undefined)), { mode: 'passthrough', tools: {} });
+});
+
+test('the wizard payload omits passthrough presets and keeps the recommendation otherwise', () => {
+  const exported = loadClient().factory(name => {
+    if (name === 'react') return { createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() };
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const { initializePayload } = exported.__test;
+  const norm = value => JSON.parse(JSON.stringify(value));
+  const state = initState({ scanned: true });
+  const drafts = {
+    standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+    minimal: { mode: 'preset-only', tools: {} },
+    cordis: { mode: 'passthrough', tools: {} },
+  };
+  assert.deepEqual(norm(initializePayload(state.presets, item => drafts[item.id])), {
+    presets: {
+      standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+      minimal: { mode: 'preset-only' },
+    },
+  });
+  // All-passthrough is the empty object the host reads as "initialized but
+  // cropping nothing", not an omission that leaves the file absent.
+  assert.deepEqual(
+    norm(initializePayload(state.presets, () => ({ mode: 'passthrough', tools: {} }))),
+    { presets: {} },
+  );
+});
+
+test('the preset-only card counts the tools it really blocks, and says so when there are none', async () => {
+  const state = initState({ scanned: true });
+  const step2 = async tree => {
+    const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：选择初始策略 →')[0];
+    if (button === undefined) return false;
+    button.props.onClick();
+    return true;
+  };
+
+  const blocked = textOf(await renderPanel(state, [step2], {}, [])).replace(/\s+/g, ' ');
+  // bash stays (preset own), workflow and tiny are the two blockable rows.
+  assert.ok(blocked.includes('屏蔽其余 2 项全局工具'));
+  assert.ok(blocked.includes('仅保留预设自带 bash'));
+
+  // Everything outside the preset is upstream-managed, so nothing is blocked here.
+  const upstreamOnly = initState({ scanned: true });
+  upstreamOnly.presets[1] = {
+    ...upstreamOnly.presets[1],
+    rows: [
+      { ...upstreamOnly.presets[1].rows[0], name: 'bash', upstream: false },
+      { ...upstreamOnly.presets[1].rows[3], name: 'univer_exec', upstream: true },
+    ],
+  };
+  const none = textOf(await renderPanel(upstreamOnly, [step2], {}, [])).replace(/\s+/g, ' ');
+  assert.ok(none.includes('其余全局工具均由内置自管，本层无需屏蔽'));
+  assert.ok(!none.includes('屏蔽其余'));
+});
+
+test('the initialize payload keeps the saved keep lists so re-entry cannot widen the deny set', () => {
+  const exported = loadClient().factory(name => {
+    if (name === 'react') return { createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() };
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const { initializePayload } = exported.__test;
+  const norm = value => JSON.parse(JSON.stringify(value));
+  const presets = [{ id: 'minimal' }, { id: 'standard' }, { id: 'cordis' }];
+  const payload = initializePayload(presets, item => ({
+    'minimal': { mode: 'preset-only', keep: ['job_list'], keepPrefixes: ['univer_'] },
+    'standard': { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' }, keep: ['web_fetch'], keepPrefixes: [] },
+    'cordis': { mode: 'passthrough', keep: ['x'] },
+  })[item.id]);
+  assert.deepEqual(norm(payload), {
+    presets: {
+      minimal: { mode: 'preset-only', keep: ['job_list'], keepPrefixes: ['univer_'] },
+      standard: { mode: 'governance', tools: { workflow: 'deferred' }, subagents: 'fork-only', keep: ['web_fetch'] },
+    },
+  });
+  // Re-entry must not reset the scope: a saved `all` survives the wizard even
+  // when the draft carries nothing else.
+  const all = initializePayload([{ id: 'standard' }], () => ({ mode: 'governance', subagents: 'all' }));
+  assert.deepEqual(norm(all), { presets: { standard: { mode: 'governance', tools: {}, subagents: 'all' } } });
+  // §2.8 keeps the field on every mode, so a `preset-only` record carries the
+  // scope a later switch back to governance reuses.
+  const isolated = initializePayload([{ id: 'minimal' }], () => ({ mode: 'preset-only', subagents: 'fork-only' }));
+  assert.deepEqual(norm(isolated), { presets: { minimal: { mode: 'preset-only', subagents: 'fork-only' } } });
+});
+
+test('the wizard never offers a stale or broken preset, which the host would reject as a batch', async () => {
+  const state = initState({ scanned: true });
+  state.presets.push({
+    ...state.presets[0],
+    id: 'ghost',
+    name: 'Ghost',
+    stalePreset: true,
+    mode: 'governance',
+    rows: [{ ...state.presets[0].rows[0], name: 'old_tool', state: 'deferred' }],
+  });
+  state.presets.push({ ...state.presets[0], id: 'broken', name: 'Broken', broken: true, mode: 'governance' });
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      const next = collect(tree, node => node.type === 'button' && textOf(node).includes('下一步'))[0];
+      if (next === undefined) return false;
+      next.props.onClick();
+      return true;
+    },
+    tree => {
+      const next = collect(tree, node => node.type === 'button' && textOf(node).includes('下一步'))[0];
+      if (next === undefined) return false;
+      next.props.onClick();
+      return true;
+    },
+    tree => {
+      const save = collect(tree, node => node.type === 'button' && textOf(node).includes('初始化并启用'))[0];
+      if (save === undefined) return false;
+      return save.props.onClick();
+    },
+  ], {}, requests);
+  assert.ok(element !== undefined, 'the panel should render after submitting');
+  const initialize = requests.find(entry => entry.url.endsWith('/initialize'));
+  assert.ok(initialize !== undefined, 'the wizard should submit the initialize request');
+  const body = JSON.parse(initialize.body);
+  assert.equal(Object.hasOwn(body.presets, 'ghost'), false);
+  assert.equal(Object.hasOwn(body.presets, 'broken'), false);
+});
+
+test('an uninitialized profile opens straight into the wizard, with no regular tabs', async () => {
+  const element = await renderPanel(initState());
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('工具治理 · 初始化向导'));
+  assert.ok(text.includes('当前状态：未初始化（零干预）'));
+  assert.ok(text.includes('开始环境扫描'));
+  assert.ok(text.includes('跳过，直接进入高级配置'));
+  assert.equal(collect(element, node => node.props?.['data-top-tab'] !== undefined).length, 0);
+  assert.equal(collect(element, node => node.props?.['data-pane'] !== undefined).length, 0);
+});
+
+test('the wizard walks from inventory to the confirmation step without writing anything', async () => {
+  const state = initState({ scanned: true });
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：选择初始策略 →')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const text = textOf(tree).replace(/\s+/g, ' ');
+      assert.ok(text.includes('推荐：按需加载'));
+      assert.ok(text.includes('推荐：仅自带工具'));
+      assert.ok(text.includes('推荐：关闭'));
+      assert.ok(text.includes('套用保守推荐'));
+      assert.ok(text.includes('全部直通'));
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：确认生效 →')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('第 3 / 3 步') === false, 'footer switches to the previous-step button');
+  assert.ok(text.includes('目标模式'));
+  assert.ok(text.includes('零干预（不写裁剪项）'));
+  assert.ok(text.includes('目录摘要衔接（零等待生效）'));
+  assert.ok(text.includes('启用后自动跳转至「目录摘要」页'));
+  assert.ok(text.includes('查看将通过 POST /initialize 原子写入的策略预览'));
+  assert.ok(text.includes('初始化并启用'));
+  assert.equal(requests.filter(entry => entry.url.endsWith('/initialize')).length, 0);
+});
+
+test('re-entering the wizard and applying recommendations keeps the saved subagent scope', async () => {
+  const state = initState({ exists: true, scanned: true });
+  state.presets[0].mode = 'governance';
+  state.presets[0].subagents = 'fork-only';
+  state.presets.find(preset => preset.id === 'minimal').subagents = 'all';
+  const requests = [];
+  await renderPanel(state, [
+    // 1. Open more menu, then re-open the wizard from the regular panel.
+    tree => {
+      const more = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '更多操作')[0];
+      if (more === undefined) return false;
+      more.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '重新运行初始化向导')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    // 2. A recommendation reset must not drop the saved scope.
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '套用保守推荐')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：确认生效 →')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    async tree => {
+      // A fresh install shows 「初始化并启用」; re-entry over an existing file
+      // shows 「保存并更新配置」.
+      const button = collect(tree, node => node.type === 'button'
+        && ['初始化并启用', '保存并更新配置'].includes(textOf(node)))[0];
+      if (button === undefined) return false;
+      state.config = { ...state.config, exists: true, updatedAt: '2026-12-04T22:40:00.000Z' };
+      await button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+  const initialize = requests.find(entry => entry.url.endsWith('/initialize'));
+  assert.ok(initialize !== undefined, 'expected a POST /initialize');
+  const body = JSON.parse(initialize.body);
+  assert.equal(body.presets.standard.subagents, 'fork-only');
+  // The field is valid on `preset-only` too (§2.8).
+  assert.equal(body.presets.minimal.mode, 'preset-only');
+  assert.equal(body.presets.minimal.subagents, 'all');
+});
+
+test('confirming the wizard posts one initialize request and lands in the regular panel', async () => {
+  const state = initState({ scanned: true });
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：选择初始策略 →')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：确认生效 →')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    async tree => {
+      // A fresh install shows 「初始化并启用」; re-entry over an existing file
+      // shows 「保存并更新配置」.
+      const button = collect(tree, node => node.type === 'button'
+        && ['初始化并启用', '保存并更新配置'].includes(textOf(node)))[0];
+      if (button === undefined) return false;
+      // The host would now report an initialized profile.
+      state.config = { ...state.config, exists: true, updatedAt: '2026-12-04T12:00:00.000Z' };
+      await button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  const initialize = requests.filter(entry => entry.url.endsWith('/initialize'));
+  assert.equal(initialize.length, 1);
+  assert.equal(initialize[0].method, 'POST');
+  const body = JSON.parse(initialize[0].body);
+  assert.deepEqual(Object.keys(body.presets).sort(), ['minimal', 'standard']);
+  assert.equal(body.presets.standard.mode, 'governance');
+  assert.deepEqual(body.presets.standard.tools, { bash: 'deferred', workflow: 'deferred' });
+  assert.deepEqual(body.presets.minimal, { mode: 'preset-only' });
+
+  const text = textOf(element).replace(/\s+/g, ' ');
+  // The toast is a child component, so its text lives on the element's props.
+  const toast = collect(element, node => node.props?.message !== undefined)[0];
+  assert.ok(toast !== undefined, 'success toast is missing');
+  assert.ok(toast.props.message.text.includes('初始化已生效'));
+  assert.equal(collect(element, node => node.props?.['data-top-tab'] !== undefined).length, 2);
+});
+
+test('the wizard uses the two-state top level and nests the governance strategy', async () => {
+  const state = initState({ scanned: true });
+  state.presets.push({
+    ...state.presets[0],
+    id: 'ptc',
+    name: 'PTC 模式',
+    presetUnsupported: true,
+    view: 'ptc',
+    rows: state.presets[0].rows.map(row => ({ ...row })),
+  });
+  const requests = [];
+  const buttonBy = (tree, attribute, value) =>
+    collect(tree, node => node.type === 'button' && node.props?.[attribute] === value)[0];
+
+  const element = await renderPanel(state, [
+    tree => {
+      const next = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：选择初始策略 →')[0];
+      if (next === undefined) return false;
+      next.props.onClick();
+      return true;
+    },
+    tree => {
+      const text = textOf(tree).replace(/\s+/g, ' ');
+      assert.ok(text.includes('推荐：按需加载'));
+      assert.ok(text.includes('推荐：仅自带工具'));
+      assert.ok(text.includes('推荐：关闭'));
+      // Two-state control per card (four cards), not the old three-way picker.
+      assert.equal(collect(tree, node => node.props?.['data-wiz-top'] !== undefined).length, 8);
+      assert.equal(buttonBy(tree, 'data-wiz-strat', 'minimal:preset-only').props['aria-pressed'], true);
+      // A PTC root never offers the preset-only option.
+      assert.equal(buttonBy(tree, 'data-wiz-strat', 'ptc:preset-only'), undefined);
+      assert.ok(text.includes('PTC 预设不支持预设隔离'));
+      buttonBy(tree, 'data-wiz-top', 'minimal:off').props.onClick();
+      return true;
+    },
+    tree => {
+      assert.ok(textOf(tree).includes('保持直通'));
+      buttonBy(tree, 'data-wiz-top', 'minimal:on').props.onClick();
+      return true;
+    },
+    tree => {
+      // The round trip restores the strategy chosen before passthrough.
+      assert.equal(buttonBy(tree, 'data-wiz-strat', 'minimal:preset-only').props['aria-pressed'], true);
+      const next = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：确认生效 →')[0];
+      if (next === undefined) return false;
+      next.props.onClick();
+      return true;
+    },
+    async tree => {
+      const save = collect(tree, node => node.type === 'button' && textOf(node) === '初始化并启用')[0];
+      if (save === undefined) return false;
+      state.config = { ...state.config, exists: true, updatedAt: '2026-12-04T12:00:00.000Z' };
+      await save.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  assert.ok(element !== undefined);
+  const initialize = requests.filter(entry => entry.url.endsWith('/initialize'));
+  assert.equal(initialize.length, 1);
+  const body = JSON.parse(initialize[0].body);
+  // The wire format keeps the same three-value enum as v1.31.
+  assert.equal(body.presets.minimal.mode, 'preset-only');
+  assert.equal(body.presets.ptc.mode, 'governance');
+  assert.equal(body.presets.cordis, undefined);
+});
+
+test('skipping an unscanned wizard runs exactly one scan and still writes nothing', async () => {
+  const state = initState({ scanned: false });
+  const requests = [];
+  const element = await renderPanel(state, [
+    async tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '跳过，直接进入高级配置')[0];
+      if (button === undefined) return false;
+      await button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  // The regular panel needs a scan to draw itself, so skipping triggers one.
+  assert.equal(requests.filter(entry => entry.url.endsWith('/rescan')).length, 1);
+  assert.equal(requests.filter(entry => entry.url.endsWith('/initialize')).length, 0);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('已跳过初始化且尚未保存配置'));
+});
+
+test('checking the summary hand-off opens the summaries pane after initializing', async () => {
+  const state = initState({ scanned: true });
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：选择初始策略 →')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：确认生效 →')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const checkbox = collect(tree, node => node.type === 'input' && node.props?.type === 'checkbox')[0];
+      if (checkbox === undefined) return false;
+      checkbox.props.onChange({ target: { checked: true } });
+      return true;
+    },
+    async tree => {
+      // A fresh install shows 「初始化并启用」; re-entry over an existing file
+      // shows 「保存并更新配置」.
+      const button = collect(tree, node => node.type === 'button'
+        && ['初始化并启用', '保存并更新配置'].includes(textOf(node)))[0];
+      if (button === undefined) return false;
+      // The host would now report an initialized profile whose first preset is governed.
+      state.config = { ...state.config, exists: true, updatedAt: '2026-12-04T12:00:00.000Z' };
+      state.presets = state.presets.map((item, index) => (index === 0 ? { ...item, configured: true, mode: 'governance' } : item));
+      await button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  assert.equal(requests.filter(entry => entry.url.endsWith('/initialize')).length, 1);
+  const panes = collect(element, node => node.props?.['data-pane'] !== undefined);
+  const byPane = Object.fromEntries(panes.map(pane => [pane.props['data-pane'], pane.props.style.display]));
+  assert.equal(byPane.policy, 'none');
+  assert.equal(byPane.summaries, 'flex');
+});
+
+test('re-entering the wizard prefills the saved policy and cancelling changes nothing', async () => {
+  const state = initState({ exists: true, scanned: true });
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      const more = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '更多操作')[0];
+      if (more === undefined) return false;
+      more.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '重新运行初始化向导')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const text = textOf(tree).replace(/\s+/g, ' ');
+      assert.ok(text.includes('工具治理 · 重新运行初始化向导'));
+      assert.ok(text.includes('已按当前保存策略预填'));
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '取消并返回')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  assert.equal(requests.filter(entry => entry.url.endsWith('/initialize')).length, 0);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('策略'));
+  assert.equal(collect(element, node => node.props?.['data-top-tab'] !== undefined).length, 2);
+});
+
+test('skipping the wizard opens the regular panel and writes nothing', async () => {
+  const state = initState({ scanned: true });
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '跳过，直接进入高级配置')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('策略'));
+  assert.ok(text.includes('已跳过初始化且尚未保存配置'));
+  assert.ok(text.includes('启动向导'));
+  assert.equal(requests.filter(entry => entry.url.endsWith('/initialize')).length, 0);
+  assert.equal(requests.filter(entry => entry.url.endsWith('/rescan')).length, 0);
+});
+
+test('cancelling and reopening the wizard clears the remembered governance strategy', async () => {
+  const state = initState({ exists: true, scanned: true });
+  const buttonBy = (tree, attribute, value) =>
+    collect(tree, node => node.type === 'button' && node.props?.[attribute] === value)[0];
+  const clickText = (tree, text) => {
+    const button = collect(tree, node => node.type === 'button' && textOf(node) === text)[0];
+    if (button === undefined) return false;
+    button.props.onClick();
+    return true;
+  };
+  const openMore = tree => {
+    const more = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '更多操作')[0];
+    if (more === undefined) return false;
+    more.props.onClick();
+    return true;
+  };
+
+  const element = await renderPanel(state, [
+    tree => openMore(tree),
+    tree => clickText(tree, '重新运行初始化向导'),
+    tree => clickText(tree, '下一步：选择初始策略 →'),
+    tree => {
+      const on = buttonBy(tree, 'data-wiz-top', 'standard:on');
+      if (on === undefined) return false;
+      on.props.onClick();
+      return true;
+    },
+    tree => {
+      const strategy = buttonBy(tree, 'data-wiz-strat', 'standard:preset-only');
+      if (strategy === undefined) return false;
+      strategy.props.onClick();
+      return true;
+    },
+    tree => clickText(tree, '取消并返回'),
+    tree => openMore(tree),
+    tree => clickText(tree, '重新运行初始化向导'),
+    tree => clickText(tree, '下一步：选择初始策略 →'),
+    tree => {
+      const on = buttonBy(tree, 'data-wiz-top', 'standard:on');
+      if (on === undefined) return false;
+      on.props.onClick();
+      return true;
+    },
+    tree => {
+      // Without the reset, the previous preset-only choice would be restored.
+      const strategy = buttonBy(tree, 'data-wiz-strat', 'standard:preset-only');
+      assert.ok(strategy !== undefined);
+      assert.equal(strategy.props['aria-pressed'], false);
+      const governance = buttonBy(tree, 'data-wiz-strat', 'standard:governance');
+      assert.equal(governance.props['aria-pressed'], true);
+      return true;
+    },
+  ], {}, []);
+
+  assert.ok(element !== undefined);
+});
+
+test('Panel renders safely without crashing when presets list is empty', async () => {
+  const state = v3State();
+  state.presets = [];
+  const element = await renderPanel(state);
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('没有可用的 Preset。'));
+});
+
+test('applying recommended baseline keeps tools sparse and preserves unsaved upstream edits', async () => {
+  const state = v3State();
+  const requests = [];
+  const element = await renderPanel(state, [
+    tree => {
+      // Disable the upstream row in the draft first.
+      const row = collect(tree, node => node.props?.className === 'dsh-tg-tool' && textOf(node).includes('univer_sheet'))[0];
+      if (row === undefined) return false;
+      const seg = collect(row, node => typeof node.props?.onChange === 'function' && Array.isArray(node.props?.options))[0];
+      if (seg === undefined) return false;
+      seg.props.onChange('disabled');
+      return true;
+    },
+    tree => {
+      const btn = collect(tree, node => node.type === 'button' && textOf(node) === '套用推荐')[0];
+      if (btn === undefined) return false;
+      btn.props.onClick();
+      return true;
+    },
+    tree => {
+      const saveBtn = collect(tree, node => node.type === 'button' && textOf(node) === '保存')[0];
+      if (saveBtn === undefined || saveBtn.props.disabled) return false;
+      saveBtn.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  const put = requests.find(entry => entry.method === 'PUT' && entry.url.includes('/presets/standard'));
+  assert.ok(put !== undefined, 'expected PUT /presets/standard');
+  const body = JSON.parse(put.body);
+  assert.equal(body.tools.univer_sheet, 'disabled', 'unsaved upstream disabled choice must survive recommended baseline');
+  for (const [name, value] of Object.entries(body.tools)) {
+    assert.notEqual(value, 'resident', `sparse policy must omit resident tool ${name}`);
+  }
+  assert.ok(element !== undefined);
+});
+
+test('summary drafts survive switching to analytics tab and back', async () => {
+  const state = v3State();
+  const element = await renderPanel(state, [
+    tree => {
+      const studio = collect(tree, node => typeof node.props?.onUpdateDrafts === 'function')[0];
+      if (studio === undefined) return false;
+      studio.props.onUpdateDrafts({ read_pdf: '读取 PDF 文档内容' });
+      studio.props.onUpdateResets({ workflow: true });
+      return true;
+    },
+    tree => {
+      const statsTab = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (statsTab === undefined) return false;
+      statsTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const configTab = collect(tree, node => node.props?.['data-top-tab'] === 'config')[0];
+      if (configTab === undefined) return false;
+      configTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const tab = collect(tree, node => node.type === 'button' && textOf(node).startsWith('按需目录'))[0];
+      if (tab === undefined) return false;
+      tab.props.onClick();
+      return true;
+    },
+    tree => {
+      const studio = collect(tree, node => typeof node.props?.onBusyChange === 'function')[0];
+      if (studio === undefined) return false;
+      studio.props.onDirtyChange(true);
+      studio.props.onBusyChange(true);
+      return true;
+    },
+  ]);
+
+  const studio = collect(element, node => typeof node.props?.onUpdateDrafts === 'function')[0];
+  assert.ok(studio !== undefined);
+  assert.equal(studio.props.drafts.read_pdf, '读取 PDF 文档内容');
+  assert.equal(studio.props.resets.workflow, true);
+  const saveBtn = collect(element, node => node.type === 'button' && textOf(node) === '保存中…')[0];
+  assert.ok(saveBtn !== undefined && saveBtn.props.disabled === true, 'footer save button must reflect SummaryStudio busy state');
+});
+
+test('analytics diagnostics exclude exempt tools from defer suggestions', async () => {
+  const state = v3State();
+  state.presets[0].rows.push({
+    name: 'exempt_heavy',
+    chars: 1800,
+    state: 'resident',
+    reserved: false,
+    exempt: true,
+    upstream: false,
+    stale: false,
+    configured: false,
+    active: false,
+    rate: 0.01,
+  });
+  const element = await renderPanel(state, [
+    tree => {
+      const statsTab = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (statsTab === undefined) return false;
+      statsTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const btn = collect(tree, node => node.props?.['aria-label'] === '分析 标准模式')[0];
+      if (btn === undefined) return false;
+      btn.props.onClick();
+      return true;
+    },
+  ]);
+
+  const deferButtons = collect(element, node => node.type === 'button' && textOf(node) === '切为按需');
+  // Only big_legacy should get a 切为按需 button, never exempt_heavy.
+  assert.equal(deferButtons.length, 1);
+});
+
+test('wizard re-entry applyRecommendations preserves saved keep lists', async () => {
+  const state = initState({ exists: true, scanned: true });
+  const minimal = state.presets.find(item => item.id === 'minimal');
+  minimal.mode = 'preset-only';
+  minimal.keep = ['web_search'];
+  minimal.keepPrefixes = ['mcp__github__'];
+  const requests = [];
+  const clickText = (tree, text) => {
+    const button = collect(tree, node => node.type === 'button' && textOf(node) === text)[0];
+    if (button === undefined) return false;
+    button.props.onClick();
+    return true;
+  };
+
+  await renderPanel(state, [
+    tree => {
+      const more = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '更多操作')[0];
+      if (more === undefined) return false;
+      more.props.onClick();
+      return true;
+    },
+    tree => clickText(tree, '重新运行初始化向导'),
+    tree => clickText(tree, '套用保守推荐'),
+    tree => clickText(tree, '下一步：确认生效 →'),
+    async tree => {
+      const button = collect(tree, node => node.type === 'button'
+        && ['初始化并启用', '保存并更新配置'].includes(textOf(node)))[0];
+      if (button === undefined) return false;
+      await button.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  const initReq = requests.find(entry => entry.url.endsWith('/initialize'));
+  assert.ok(initReq !== undefined);
+  const payload = JSON.parse(initReq.body);
+  assert.deepEqual(payload.presets.minimal.keep, ['web_search']);
+  assert.deepEqual(payload.presets.minimal.keepPrefixes, ['mcp__github__']);
+});
+
+test('formatSavedAt formats valid ISO timestamps and degrades safely on invalid input', () => {
+  const { formatSavedAt } = loadClient().factory(() => ({
+    createElement() {},
+    useState() {},
+    useEffect() {},
+    useMemo: fn => fn(),
+  })).__test;
+  assert.match(formatSavedAt('2026-12-04T15:19:48.844Z'), /^\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(formatSavedAt('not-a-date'), 'not-a-date');
+  assert.equal(formatSavedAt(''), '');
+  assert.equal(formatSavedAt(undefined), '');
+});
+
+test('more menu triggers refresh and conditionally invokes close, closing after each action', async () => {
+  const state = v3State();
+  const requests = [];
+  let closed = 0;
+  const element = await renderPanel(state, [
+    tree => {
+      const more = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '更多操作')[0];
+      if (more === undefined) return false;
+      assert.equal(more.props['aria-haspopup'], 'menu');
+      more.props.onClick();
+      return true;
+    },
+    async tree => {
+      const refresh = collect(tree, node => node.type === 'button' && textOf(node) === '刷新状态')[0];
+      if (refresh === undefined) return false;
+      await refresh.props.onClick();
+      return true;
+    },
+    tree => {
+      // Menu collapses after choosing 刷新状态.
+      assert.equal(collect(tree, node => node.props?.role === 'menu').length, 0);
+      const more = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '更多操作')[0];
+      if (more === undefined) return false;
+      more.props.onClick();
+      return true;
+    },
+    tree => {
+      const closeBtn = collect(tree, node => node.type === 'button' && textOf(node) === '关闭面板')[0];
+      if (closeBtn === undefined) return false;
+      closeBtn.props.onClick();
+      return true;
+    },
+  ], {}, requests, { close: () => { closed++; } });
+
+  assert.ok(requests.filter(r => r.url.endsWith('/state')).length >= 2);
+  assert.equal(closed, 1);
+  assert.equal(collect(element, node => node.props?.role === 'menu').length, 0);
+});
+
+test('floating bar switches to summary actions when the summary sub-view is dirty', async () => {
+  const state = v3State();
+  let savedCalls = 0;
+  let discardedCalls = 0;
+  const element = await renderPanel(state, [
+    tree => {
+      const tab = collect(tree, node => node.type === 'button' && textOf(node).startsWith('按需目录'))[0];
+      if (tab === undefined) return false;
+      tab.props.onClick();
+      return true;
+    },
+    tree => {
+      const studio = collect(tree, node => typeof node.props?.onDirtyChange === 'function')[0];
+      if (studio === undefined) return false;
+      studio.props.actionsRef.current = {
+        save: () => { savedCalls++; },
+        discard: () => { discardedCalls++; },
+      };
+      studio.props.onDirtyChange(true);
+      return true;
+    },
+    tree => {
+      const bar = collect(tree, node => node.props?.className === 'dsh-tg-float-bar')[0];
+      assert.ok(bar !== undefined, 'floating bar should appear when summary sub-view is dirty');
+      assert.ok(textOf(bar).includes('目录未保存'));
+      const saveBtn = collect(bar, node => node.type === 'button' && textOf(node) === '保存目录')[0];
+      const undoBtn = collect(bar, node => node.type === 'button' && textOf(node) === '撤销')[0];
+      assert.ok(saveBtn !== undefined && undoBtn !== undefined);
+      saveBtn.props.onClick();
+      undoBtn.props.onClick();
+      return true;
+    },
+  ]);
+
+  assert.ok(element !== undefined);
+  assert.equal(savedCalls, 1);
+  assert.equal(discardedCalls, 1);
+});
+
+test('clusterHintSavePlan computes per-cluster diffs and removals against the saved table', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { clusterHintSavePlan, clusterHintDirty } = exported.__test;
+  const defaults = id => ({ schedule: '默认定时导语', 'mcp:gh': '' }[id] ?? '');
+  const saved = { schedule: '旧定时导语', 'mcp:gh': '旧 GH 导语' };
+  assert.equal(clusterHintDirty(['schedule', 'mcp:gh'], {}, saved, saved, defaults), false);
+
+  const plan = clusterHintSavePlan(
+    ['schedule', 'mcp:gh'],
+    { schedule: '默认定时导语', 'mcp:gh': '新 GH 导语' },
+    saved,
+    saved,
+    defaults,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(plan.clusters)), { 'mcp:gh': '新 GH 导语' });
+  assert.deepEqual(JSON.parse(JSON.stringify(plan.removeClusters)), ['schedule']);
+  assert.equal(clusterHintDirty(['schedule', 'mcp:gh'], { 'mcp:gh': '新 GH 导语' }, saved, saved, defaults), true);
+
+  // M1 regression: clearing a built-in cluster input that has no saved override on disk is a no-op.
+  const untouched = clusterHintSavePlan(['schedule'], { schedule: '' }, {}, {}, defaults);
+  assert.deepEqual(JSON.parse(JSON.stringify(untouched)), { clusters: {}, removeClusters: [] });
+  assert.equal(clusterHintDirty(['schedule'], { schedule: '' }, {}, {}, defaults), false);
+});
+
+test('summary editor groups deferred tools by cluster, edits cluster hints, and saves clusters via PUT /summaries', async () => {
+  const rows = [{
+    name: 'workflow',
+    chars: 500,
+    state: 'deferred',
+    configured: true,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    summary: '用 JS 编排多代理',
+  }];
+  const preset = {
+    id: 'standard',
+    catalog: { chars: 120, text: '' },
+    // Matches `/state`: the host exposes clusters on `preset.tools`.
+    tools: [{
+      id: 'multi-agent',
+      name: '多代理与工作流',
+      builtin: true,
+      hint: '需要拆分子任务并行执行时加载',
+      tools: [{ name: 'workflow' }],
+    }],
+  };
+  assert.equal(/--dsw-alias-bg-(primary|secondary|hover)\b/.test(source), false, 'must use real DSH --dsw-alias-bg-layer-* tokens');
+  const requests = [];
+  const slots = [];
+  const memos = new Map();
+  const deps = new Map();
+  const effects = [];
+  let cursor = 0;
+  let dirty = false;
+  let mounted = false;
+  const React = {
+    Fragment: 'fragment',
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
+    },
+    useState(initial) {
+      const index = cursor++;
+      if (!mounted) slots[index] = { value: typeof initial === 'function' ? initial() : initial };
+      const slot = slots[index];
+      return [slot.value, next => {
+        const value = typeof next === 'function' ? next(slot.value) : next;
+        if (!Object.is(value, slot.value)) {
+          slot.value = value;
+          dirty = true;
+        }
+      }];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      if (!mounted) slots[index] = { current: initial };
+      return slots[index];
+    },
+    useMemo(fn, list) {
+      const index = cursor++;
+      const previous = memos.get(index);
+      const changed = previous === undefined || list === undefined || list.length === 0
+        || list.some((item, position) => !Object.is(item, previous.list[position]));
+      if (!changed) return previous.value;
+      const value = fn();
+      memos.set(index, { value, list: list ?? [] });
+      return value;
+    },
+    useCallback(fn, list) {
+      return React.useMemo(() => fn, list);
+    },
+    useEffect(fn, list) {
+      const index = cursor++;
+      const previous = deps.get(index);
+      const changed = previous === undefined || list === undefined
+        || (list.length > 0 && list.some((item, position) => !Object.is(item, previous[position])));
+      if (changed) {
+        deps.set(index, list ?? []);
+        effects.push(fn);
+      }
+    },
+  };
+  const jsonRes = payload => ({
+    ok: true,
+    status: 200,
+    headers: { get: name => (String(name).toLowerCase() === 'content-type' ? 'application/json' : null) },
+    text: async () => JSON.stringify(payload),
+    json: async () => payload,
+  });
+  const entry = loadClient({
+    fetch: async (url, init = {}) => {
+      requests.push({ url, method: init.method ?? 'GET', body: init.body });
+      if (url.endsWith('/summaries') && (init.method ?? 'GET') === 'GET') {
+        return jsonRes({
+          entries: {},
+          clusters: {},
+          draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'standard' },
+        });
+      }
+      if (url.endsWith('/summaries') && init.method === 'PUT') {
+        const parsed = JSON.parse(init.body);
+        return jsonRes({ ok: true, entries: parsed.entries ?? {}, clusters: parsed.clusters ?? {} });
+      }
+      return jsonRes({});
+    },
+  });
+  const exported = entry.factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const Studio = exported.__test.SummaryStudio;
+  const actionsRef = { current: null };
+  let reportedDirty = false;
+  let element;
+  const pump = async () => {
+    for (let round = 0; round < 10; round += 1) {
+      cursor = 0;
+      element = Studio({
+        preset,
+        rows,
+        catalog: preset.catalog,
+        onDirtyChange: value => { reportedDirty = value; },
+        onSaved() {},
+        actionsRef,
+      });
+      mounted = true;
+      for (const effect of effects.splice(0)) effect();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!dirty) break;
+      dirty = false;
+    }
+  };
+  await pump();
+  assert.equal(collect(element, node => node.props?.['data-summary-cluster'] === 'multi-agent').length, 1);
+  const input = collect(element, node => node.type === 'input' && node.props?.['aria-label'] === '多代理与工作流 的簇级导语')[0];
+  assert.ok(input !== undefined, 'should render cluster hint input');
+  assert.equal(input.props.value, '需要拆分子任务并行执行时加载');
+
+  input.props.onChange({ target: { value: '自定义多代理簇导语' } });
+  await pump();
+  assert.equal(reportedDirty, true);
+
+  await actionsRef.current.save();
+  await pump();
+  const put = requests.find(r => r.method === 'PUT' && r.url.endsWith('/summaries'));
+  assert.ok(put !== undefined, 'should submit PUT /summaries');
+  assert.deepEqual(JSON.parse(put.body).clusters, { 'multi-agent': '自定义多代理簇导语' });
+});

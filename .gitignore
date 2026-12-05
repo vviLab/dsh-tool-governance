@@ -1,0 +1,18 @@
+# === 凭据与环境 ===
+.env
+.env.*
+!.env.example
+
+# === 系统与编辑器 ===
+.DS_Store
+Thumbs.db
+._*
+.idea/
+.vscode/
+
+# === 运行时噪音与本地构建产物 ===
+*.log
+dist/
+build/
+node_modules/
+.tmp/

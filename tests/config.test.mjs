@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import {
+  SCHEMA_VERSION,
+  emptyPolicy,
+  normalizePolicy,
+  policyPath,
+  presetPolicy,
+  readPolicy,
+  validatePresetBody,
+  withPreset,
+  writePolicy,
+} from '../src/core/config.js';
+
+function tempDir() {
+  return mkdtempSync(join(tmpdir(), 'tg-config-'));
+}
+
+test('normalizePolicy keeps a sparse, valid document', () => {
+  const { policy, warnings, corrupt } = normalizePolicy({
+    schemaVersion: 1,
+    presets: {
+      standard: { mode: 'governance', tools: { workflow: 'deferred', bash: 'disabled', read: 'resident' } },
+      minimal: { mode: 'preset-only', keep: ['read', 'read', 'run_code'], keepPrefixes: ['maid_'] },
+    },
+  });
+  assert.equal(corrupt, false);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(policy.presets.standard.tools, { workflow: 'deferred', bash: 'disabled' });
+  assert.deepEqual(policy.presets.minimal.keep, ['read']);
+  assert.deepEqual(policy.presets.minimal.keepPrefixes, ['maid_']);
+});
+
+test('normalizePolicy drops unknown states and modes with warnings', () => {
+  const { policy, warnings } = normalizePolicy({
+    schemaVersion: 1,
+    presets: { standard: { mode: 'chaos', tools: { bash: 'sleepy' } } },
+  });
+  assert.equal(policy.presets.standard.mode, 'passthrough');
+  assert.deepEqual(policy.presets.standard.tools, {});
+  assert.equal(warnings.length, 2);
+});
+
+test('a newer schema version degrades to zero intervention without rewrite', () => {
+  const { policy, corrupt, warnings } = normalizePolicy({ schemaVersion: 2, presets: { standard: { mode: 'governance' } } });
+  assert.equal(corrupt, true);
+  assert.deepEqual(policy, emptyPolicy());
+  assert.match(warnings[0], /newer than supported/);
+});
+
+test('readPolicy treats a missing file as the empty policy', () => {
+  const result = readPolicy(join(tempDir(), 'missing.json'));
+  assert.equal(result.exists, false);
+  assert.equal(result.corrupt, false);
+  assert.deepEqual(result.policy, emptyPolicy());
+});
+
+test('readPolicy keeps corrupt bytes intact and reports the problem', () => {
+  const path = join(tempDir(), 'tool-governance.json');
+  writeFileSync(path, '{ not json');
+  const result = readPolicy(path);
+  assert.equal(result.corrupt, true);
+  assert.equal(readFileSync(path, 'utf8'), '{ not json');
+});
+
+test('writePolicy writes atomically with schema and timestamp', () => {
+  const path = join(tempDir(), 'nested', 'tool-governance.json');
+  writePolicy(path, { presets: { standard: { mode: 'governance', tools: { bash: 'deferred' }, keep: [], keepPrefixes: [] } } });
+  const parsed = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(parsed.schemaVersion, SCHEMA_VERSION);
+  assert.match(parsed.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(parsed.presets.standard.tools, { bash: 'deferred' });
+  assert.equal(existsSync(`${path}.tmp.${process.pid}`), false);
+});
+
+test('policyPath prefers the profile directory and falls back to the profile name', () => {
+  assert.equal(policyPath('/p/web', 'web', '/home'), '/p/web/tool-governance.json');
+  assert.equal(policyPath(undefined, 'tui', '/home'), '/home/profiles/tui/tool-governance.json');
+  assert.equal(policyPath(undefined, undefined, '/home'), '/home/profiles/web/tool-governance.json');
+});
+
+test('presetPolicy defaults to passthrough and withPreset keeps other presets', () => {
+  const base = withPreset(emptyPolicy(), 'minimal', { mode: 'preset-only', tools: {}, keep: ['read'], keepPrefixes: [] });
+  const next = withPreset(base, 'standard', { mode: 'governance', tools: {}, keep: [], keepPrefixes: [] });
+  assert.equal(presetPolicy(next, 'minimal').mode, 'preset-only');
+  assert.equal(presetPolicy(next, 'standard').mode, 'governance');
+  assert.equal(presetPolicy(next, 'absent').mode, 'passthrough');
+});
+
+test('subagents normalizes to the two supported scopes and defaults to fork-only', () => {
+  const { policy, warnings } = normalizePolicy({
+    schemaVersion: 1,
+    presets: {
+      standard: { mode: 'governance', subagents: 'fork-only', tools: { workflow: 'deferred' } },
+      'claude-code': { mode: 'governance', subagents: 'all' },
+      legacy: { mode: 'governance' },
+    },
+  });
+  assert.deepEqual(warnings, []);
+  assert.equal(policy.presets.standard.subagents, 'fork-only');
+  assert.equal(policy.presets['claude-code'].subagents, 'all');
+  // An older file keeps the field absent; the default is applied at read time
+  // so a save never invents it by itself.
+  assert.equal(Object.hasOwn(policy.presets.legacy, 'subagents'), false);
+  assert.equal(presetPolicy(policy, 'legacy').subagents, 'fork-only');
+  assert.equal(presetPolicy(policy, 'standard').subagents, 'fork-only');
+});
+
+test('an unknown or removed subagents value is dropped with a warning and falls back to fork-only', () => {
+  const { policy, warnings } = normalizePolicy({
+    schemaVersion: 1,
+    presets: {
+      standard: { mode: 'governance', subagents: 'everyone' },
+      legacy: { mode: 'governance', subagents: 'skip' },
+    },
+  });
+  assert.equal(Object.hasOwn(policy.presets.standard, 'subagents'), false);
+  assert.equal(Object.hasOwn(policy.presets.legacy, 'subagents'), false);
+  assert.equal(presetPolicy(policy, 'standard').subagents, 'fork-only');
+  assert.equal(presetPolicy(policy, 'legacy').subagents, 'fork-only');
+  assert.match(warnings.join('\n'), /unknown subagents "everyone"/);
+  assert.match(warnings.join('\n'), /legacy subagents "skip" was removed, fell back to fork-only/);
+});
+
+test('validatePresetBody rejects unknown or removed subagents values and accepts the two scopes', () => {
+  for (const subagents of ['fork-only', 'all']) {
+    assert.deepEqual(validatePresetBody({ mode: 'governance', subagents }), []);
+  }
+  for (const bad of ['skip', 'children']) {
+    const problems = validatePresetBody({ mode: 'governance', subagents: bad });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /subagents must be one of/);
+  }
+  // Omitting the field stays valid.
+  assert.deepEqual(validatePresetBody({ mode: 'governance' }), []);
+});

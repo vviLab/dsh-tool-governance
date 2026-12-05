@@ -1,0 +1,165 @@
+{
+  "project": "dsh-tool-governance",
+  "milestone": "v1.0.0",
+  "status": "archived",
+  "archivedAt": "2026-12-05",
+  "archiveNote": "v1.0.0 public release baseline: all 12 acceptance features (F01-F12 / A01-A12) verified with 216 passing tests.",
+  "features": [
+    {
+      "id": "F01",
+      "category": "cold-start",
+      "description": "未初始化冷启动零干预与轻量状态快照（对应 A01）",
+      "steps": [
+        "在无 tool-governance.json 的 profile 启动插件，确认不触发自动会话扫描与 Preset 预热",
+        "请求 GET /api/plugins/tool-governance/state，确认返回 config.exists=false 且 scan.scanned=false",
+        "核对新会话不注入 tg_load_tools 且不裁剪任何工具"
+      ],
+      "passes": true,
+      "evidence": "tests/plugin.test.mjs 覆盖未初始化短路、轻量快照与零干预断言（216/216 通过）。",
+      "blocker": ""
+    },
+    {
+      "id": "F02",
+      "category": "core-flow",
+      "description": "native 模式三态裁剪（常驻 / 按需 / 禁用）与静态目录注入（对应 A02）",
+      "steps": [
+        "为 Preset 配置 governance 模式与三态工具策略",
+        "核对常驻工具保留、按需工具移出初始工具列表并进入静态目录",
+        "核对禁用工具永久 deny、不进目录且调用 tg_load_tools 时拒绝解锁"
+      ],
+      "passes": true,
+      "evidence": "tests/policy.test.mjs 与 tests/plugin.test.mjs 覆盖三态集合与 deny 掩码校验。",
+      "blocker": ""
+    },
+    {
+      "id": "F03",
+      "category": "core-flow",
+      "description": "PTC 模式程序绑定与 tools:sdk 统一裁剪及按需解锁（对应 A03）",
+      "steps": [
+        "在 PTC 预设下配置 governance 策略并施加 restrict({ deny })",
+        "核对 run_code 永不被 deny，被折叠工具在初始绑定中不可见",
+        "通过 tg_load_tools 解锁后确认下一步程序绑定包含已解锁工具"
+      ],
+      "passes": true,
+      "evidence": "tests/policy.test.mjs 与 tests/plugin.test.mjs 覆盖 PTC 裁剪与解锁恢复链路。",
+      "blocker": ""
+    },
+    {
+      "id": "F04",
+      "category": "core-flow",
+      "description": "preset-only 白名单隔离与 PTC 能力自动收敛（对应 A04）",
+      "steps": [
+        "配置 preset-only 模式及 keep / keepPrefixes 白名单",
+        "核对仅保留 presetOwn ∪ keep ∪ keepPrefixes，不注册 tg_load_tools",
+        "在不可枚举自带绑定的 PTC 预设上验证自动收敛为按需加载"
+      ],
+      "passes": true,
+      "evidence": "tests/policy.test.mjs、tests/plugin.test.mjs 与 tests/client.test.mjs 覆盖。",
+      "blocker": ""
+    },
+    {
+      "id": "F05",
+      "category": "loader",
+      "description": "tg_load_tools 部分成功、相似名建议、大簇豁免上限与失败回滚（对应 A05）",
+      "steps": [
+        "混传合法工具名与拼写错误名称，确认合法项装载且拒绝项返回 suggestions",
+        "全部合法时确认返回 available: []",
+        "按 clusters 传入超过 20 项的大簇确认整簇一次解锁，并在 restrict 失败时回滚状态"
+      ],
+      "passes": true,
+      "evidence": "tests/policy.test.mjs 与 tests/plugin.test.mjs（含 25 工具合成大簇与失败回滚用例）。",
+      "blocker": ""
+    },
+    {
+      "id": "F06",
+      "category": "cache-safety",
+      "description": "Prompt Cache 保护、静态段撤回与首次解锁 guidance 原文投递（对应 A06）",
+      "steps": [
+        "核对会话内已装载工具只增不减，且运行期修改摘要不影响已有会话目录",
+        "分组任一成员处于 disabled ∪ deferred 时撤回对应 tool:* 静态段且解锁后不恢复",
+        "同会话首次解锁该组工具时随回执返回 guidance 原文，二次解锁不重复投递"
+      ],
+      "passes": true,
+      "evidence": "tests/policy.test.mjs 与 tests/plugin.test.mjs 覆盖撤段、冻结与首次投递去重。",
+      "blocker": ""
+    },
+    {
+      "id": "F07",
+      "category": "catalog-summaries",
+      "description": "内置 11 簇默认导语、三级摘要回退与按簇三挡联合起草（对应 A07）",
+      "steps": [
+        "验证目录头声明 names/clusters 策略并渲染簇导语（≤80 码点）",
+        "验证本地覆盖 → 出厂表 → 边界感知截断三级回退及部分更新保存",
+        "验证 POST /summaries/draft 按簇分组与三挡（14/30/90 字）起草及空正文重试"
+      ],
+      "passes": true,
+      "evidence": "tests/clusters.test.mjs、tests/summaries.test.mjs、tests/draft.test.mjs 与 tests/plugin.test.mjs 覆盖。",
+      "blocker": ""
+    },
+    {
+      "id": "F08",
+      "category": "subagents",
+      "description": "governance 子代理两档范围（fork-only / all）与旧 skip 迁移告警（对应 A08）",
+      "steps": [
+        "验证 fork-only 仅治理主会话与 isSeeded=true 的分叉子代理，放行独立子代理",
+        "验证 all 覆盖全部子代理",
+        "验证旧配置 subagents='skip' 读盘自动回落 fork-only 并记录迁移告警"
+      ],
+      "passes": true,
+      "evidence": "tests/config.test.mjs 与 tests/policy.test.mjs 覆盖全部分支。",
+      "blocker": ""
+    },
+    {
+      "id": "F09",
+      "category": "recovery",
+      "description": "会话恢复与分支重放（native 请求头 + PTC 双通道 + 状态文件兜底）（对应 A09）",
+      "steps": [
+        "验证 native 会话从 session.requestHeader().tools 还原已装载集合",
+        "验证 PTC 会话对 tool/call 与 tool/ptc-dispatch 取并集重放并兼容部分成功",
+        "验证事件日志不可读时回退 tool-governance-state.json，可读但零匹配时按未装载处理"
+      ],
+      "passes": true,
+      "evidence": "tests/sessions.test.mjs 与 tests/plugin.test.mjs 覆盖。",
+      "blocker": ""
+    },
+    {
+      "id": "F10",
+      "category": "persistence",
+      "description": "配置原子写入、写前 .bak 备份、损坏降级与运行期不可读保护（对应 A10）",
+      "steps": [
+        "验证保存、初始化与清理前均先备份 .bak 并采用临时文件原子重命名",
+        "验证损坏 JSON 零干预降级且不覆写原文件",
+        "验证运行期策略文件不可读时保留已安装掩码而非 fail-open"
+      ],
+      "passes": true,
+      "evidence": "tests/config.test.mjs 与 tests/plugin.test.mjs 覆盖。",
+      "blocker": ""
+    },
+    {
+      "id": "F11",
+      "category": "web-ui",
+      "description": "零构建 Web 设置面板（向导、单行配置栏、三态/上游/豁免、分簇摘要与统计）（对应 A11）",
+      "steps": [
+        "验证未初始化进入 3 步向导，确认单次 POST /initialize 写盘且跳过不写盘",
+        "验证单行配置栏、上游自管二元控件、豁免行五列对齐禁用控件与悬浮保存条",
+        "验证按簇摘要编辑、统计视图与深色主题宿主 token 防回归断言"
+      ],
+      "passes": true,
+      "evidence": "tests/client.test.mjs 全绿；docs/ui-demo/settings-panel-demo.html 通过 check-html-view.mjs 7/7。",
+      "blocker": ""
+    },
+    {
+      "id": "F12",
+      "category": "packaging-security",
+      "description": "鉴权 HTTP API、零独立依赖与可复现 link 安装回退（对应 A12）",
+      "steps": [
+        "确认 /api/plugins/tool-governance/* 注册 auth: 'required'，无凭据 401、带凭据 200",
+        "确认 package.json exports、cordis.patch.yml 与零独立 node_modules 约束",
+        "核对 docs/install-and-rollback.md 与 npm run measure 脚本可用"
+      ],
+      "passes": true,
+      "evidence": "tests/plugin.test.mjs 与 tests/measure-usage.test.mjs 全绿；docs/install-and-rollback.md 已同步。",
+      "blocker": ""
+    }
+  ]
+}

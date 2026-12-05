@@ -1,0 +1,59 @@
+# dsh-tool-governance AGENTS.md
+
+适用于本项目根目录。若所在工作区存在上层 `AGENTS.md`，遵循其上位约束；本文件只记录本项目特有的入口信息、工程禁区与按任务读取路由。
+
+## 项目目标与边界
+
+- **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（常驻 / 按需披露 / 彻底屏蔽三态 + 静态分簇目录 + `tg_load_tools` 按需解锁）与 `preset-only`（仅保留预设自带工具与白名单），通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
+- **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
+- **当前档位**：L2 标准道（v1.0.0 已闭环，当前无进行中的活跃开发任务）。
+
+## 长期规则与禁区
+
+- 禁止在 `src/index.js` 添加 `export default` —— 后果：Cordis Loader 会退化为仅读取默认导出并丢弃 `inject` 与 `Config`。
+- 禁止将 `inject` 写成 `{ required, optional }` 对象 —— 后果：Cordis 会将键名当作服务名，插件停在 `pending` 不生效。
+- 禁止在未做能力探测的情况下调用 `ctx.tools.*` 的任一方法 —— 后果：DSH alpha 期 API 有增删，硬编码调用会抛 `TypeError` 且可能被上层吞掉导致插件静默失效。
+- 禁止假设 `AgentToolRegistry.set()` 会广播变化或可隐藏全局/父层工具 —— 后果：`set()` 不发 `tools/change` 且仅管辖自身注册的工具；裁剪继承工具须使用 `agent.ctx.tools.restrict()`。
+- 禁止把 `run_code` 或未核验存在的工具名传入 `restrict({ allow })`，或把 `run_code` 放入 `deny` —— 后果：`ToolsService.restrict()` 会直接抛错导致限制挂载失败。
+- 禁止在会话中途卸载已装载工具，或按「已装载集合」增删硬编码 `tool:*` 系统提示段 —— 后果：会破坏 Prompt Cache 前缀；`governance` 撤段只取 `disabled ∪ deferred` 且解锁后不恢复，改为首次解锁随 `tg_load_tools` 回执带回 `guidance` 原文。
+- 禁止向 `src/` 引入独立 `node_modules` 依赖，或在 `src/client.js` 中输出未包装原生 ESM —— 后果：破坏 `dsh plugin add link:` 零构建加载约定（客户端须使用 `require('react')` + `React.createElement`）。
+- 禁止在 `src/client.js` 中把 `--dsw-alias-brand-primary` 当作填充背景色再硬编码白字，或使用宿主不存在的 `--dsw-alias-bg-primary` / `--dsw-alias-bg-secondary` / `--dsw-alias-bg-hover` —— 后果：深色主题下出现白底白字；应使用 `--dsw-alias-button-primary-fill`、`--dsw-alias-label-primary-foreground` 与 `--dsw-alias-bg-layer-1` / `--dsw-alias-bg-layer-2` / `--dsw-alias-interactive-bg-hover`。
+- 禁止在 PTC 模式下依赖 `requestHeader().tools` 恢复装载状态 —— 后果：PTC 请求头仅含 `run_code`，须走 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放。
+- 禁止在 `src/data/summaries.json` 凭记忆改写条目 —— 后果：条目以规范化描述前缀匹配命中，前缀不符会静默失效。
+- 所有链接仅指向真实存在的文件；未实际运行过的命令不写入本文件。
+
+## 常用命令与真实验收
+
+```bash
+# 单元 + 集成 + 客户端渲染测试（216 条）
+npm test
+
+# 测量最近一次 DSH 会话的工具定义字符数与首轮占用
+npm run measure -- --latest
+
+# 以 link 方式安装到目标 profile 并检查组合配置
+dsh plugin --profile <profile> add link:$(pwd)
+dsh --profile <profile> --dump-config
+```
+
+验收底线：无 `tool-governance.json` 时零干预（不扫描、不裁剪、不注册 `tg_load_tools`）；损坏配置文件零干预且不覆写原文件；开启 `governance` 后按需工具初始折叠并注入静态分簇目录，解锁后会话内只增不减。
+
+## 按任务先读什么
+
+| 任务类型 | 先读文件 |
+| --- | --- |
+| 了解项目定位、安装与配置概览 | `README.md` |
+| 核对需求规格、边界与验收条件 | `docs/spec.md` |
+| 核对分层架构、机制细节与排障指引 | `docs/design.md` |
+| 核对安装、隔离试装与回退步骤 | `docs/install-and-rollback.md` |
+| 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html` |
+| 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-05-v1.0.0-public-release.md` |
+
+## 后续文档存放约定（按需生长，不建空目录）
+
+- 需求与规格：`docs/spec.md`（大专题可按需拆至 `docs/product-specs/`）
+- 架构与设计：`docs/design.md`
+- 交互原型：`docs/ui-demo/`
+- 执行计划与验收清单：`docs/exec-plans/active/`（进行中）与 `docs/exec-plans/completed/`（闭环归档）
+- 跨会话交接：`docs/handoffs/YYYY-MM-DD-<主题>.md`

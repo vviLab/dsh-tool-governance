@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import {
+  MAX_LOAD_BATCH,
+  catalogText,
+  expandLoadRequest,
+  governanceSets,
+  hiddenStaticSections,
+  isForkedSubagent,
+  isSubagent,
+  presetOnlySets,
+  shouldGovernAgent,
+  summarize,
+  summaryFor,
+} from '../src/core/policy.js';
+
+const existing = new Set(['bash', 'read', 'workflow', 'mcp__srv__lookup', 'mcp__srv__load_tools']);
+
+test('governanceSets defers only tools absent from the loaded set', () => {
+  const sets = governanceSets({
+    tools: { workflow: 'deferred', read: 'deferred', bash: 'disabled', ghost: 'deferred' },
+    existing,
+    upstreamHidden: new Set(['mcp__srv__lookup']),
+    presetViewReliable: true,
+    loaded: new Set(['read']),
+  });
+  assert.deepEqual(sets.deferred, ['read', 'workflow']);
+  assert.deepEqual(sets.disabled, ['bash']);
+  assert.deepEqual(sets.stale, ['ghost']);
+  assert.deepEqual([...sets.deny].sort(), ['bash', 'workflow']);
+});
+
+test('governanceSets yields to upstream disclosure when asked to defer', () => {
+  const sets = governanceSets({
+    tools: { 'mcp__srv__lookup': 'deferred', 'mcp__srv__load_tools': 'deferred' },
+    existing,
+    upstreamHidden: new Set(['mcp__srv__lookup', 'mcp__srv__load_tools']),
+    presetViewReliable: true,
+    loaded: new Set(),
+  });
+  assert.deepEqual(sets.upstream, ['mcp__srv__load_tools', 'mcp__srv__lookup']);
+  assert.deepEqual([...sets.deny], []);
+});
+
+test('governanceSets still denies disabled tools already hidden upstream', () => {
+  const sets = governanceSets({
+    tools: { 'mcp__srv__lookup': 'disabled' },
+    existing,
+    upstreamHidden: new Set(['mcp__srv__lookup']),
+    presetViewReliable: true,
+    loaded: new Set(),
+  });
+  assert.deepEqual([...sets.deny], ['mcp__srv__lookup']);
+});
+
+test('governanceSets never denies the reserved entry or the loader', () => {
+  const sets = governanceSets({
+    tools: { run_code: 'disabled', tg_load_tools: 'disabled' },
+    existing: new Set(['run_code', 'tg_load_tools', 'bash']),
+    upstreamHidden: new Set(),
+    presetViewReliable: true,
+    loaded: new Set(),
+  });
+  assert.deepEqual([...sets.deny], []);
+});
+
+test('presetOnlySets denies every global tool except kept names and the preset view', () => {
+  const sets = presetOnlySets({
+    globalNames: new Set(['bash', 'read', 'workflow', 'tg_load_tools', 'run_code', 'maid_put']),
+    presetOwn: new Set(['bash']),
+    keep: ['read'],
+    keepPrefixes: ['maid_'],
+  });
+  assert.deepEqual([...sets.deny].sort(), ['workflow']);
+  assert.deepEqual(sets.kept, ['bash', 'maid_put', 'read']);
+});
+
+test('expandLoadRequest is atomic on unknown names', () => {
+  const result = expandLoadRequest({
+    names: ['read', 'nope'],
+    clusters: ['multi-agent'],
+    clusterList: [{ id: 'multi-agent', tools: ['workflow', 'subagent'] }],
+    existing,
+    disabled: new Set(),
+    loaded: new Set(['read']),
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.loaded, []);
+  assert.deepEqual(result.rejected, [
+    { name: 'nope', reason: 'unknown' },
+    { name: 'subagent', reason: 'unknown' },
+  ]);
+});
+
+test('expandLoadRequest rejects disabled and reserved entries', () => {
+  const result = expandLoadRequest({
+    names: ['bash', 'run_code', 'tg_load_tools'],
+    clusterList: [],
+    existing: new Set([...existing, 'run_code', 'tg_load_tools']),
+    disabled: new Set(['bash']),
+    loaded: new Set(),
+  });
+  assert.deepEqual(result.rejected.map(item => item.reason), ['disabled', 'reserved', 'reserved']);
+});
+
+test('expandLoadRequest expands clusters and reports already loaded tools', () => {
+  const result = expandLoadRequest({
+    names: ['read'],
+    clusters: ['multi-agent'],
+    clusterList: [{ id: 'multi-agent', tools: ['workflow', 'read'] }],
+    existing,
+    loadable: new Set(['workflow']),
+    disabled: new Set(),
+    loaded: new Set(['read']),
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.loaded, ['workflow']);
+  assert.deepEqual(result.alreadyLoaded, ['read']);
+  // v1.44: successful calls omit the full remaining available list to save context.
+  assert.deepEqual(result.available, []);
+});
+
+test('expandLoadRequest treats resident tools as already present, never as loaded', () => {
+  const result = expandLoadRequest({
+    names: ['bash', 'apply_patch'],
+    clusterList: [],
+    existing: new Set([...existing, 'apply_patch']),
+    loadable: new Set(['workflow']),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.loaded, []);
+  assert.deepEqual(result.alreadyLoaded, ['apply_patch', 'bash']);
+  assert.deepEqual(result.available, []);
+});
+
+test('expandLoadRequest rejects a tool the Agent cannot reach even when the preset declares it', () => {
+  // `workflow` sits in the cached preset view but not in the Agent's reachable
+  // set: loading it would change nothing, so the batch must be refused.
+  const result = expandLoadRequest({
+    names: ['workflow'],
+    clusterList: [],
+    existing: new Set(['bash', 'read']),
+    loadable: new Set(),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.rejected, [{ name: 'workflow', reason: 'unknown' }]);
+  assert.deepEqual(result.available, []);
+});
+
+test('expandLoadRequest rejects a batch over the ceiling', () => {
+  const many = Array.from({ length: MAX_LOAD_BATCH + 1 }, (_, index) => `tool_${index}`);
+  const result = expandLoadRequest({
+    names: many,
+    clusterList: [],
+    existing: new Set(many),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.loaded.length, 0);
+});
+
+test('expandLoadRequest supports partial success with close-name suggestions', () => {
+  const result = expandLoadRequest({
+    names: ['read_pdf', 'parse_pdf'],
+    clusterList: [{ id: 'pdf', tools: ['read_pdf', 'async_parse_pdf'] }],
+    existing: new Set(['read_pdf', 'async_parse_pdf', 'job_list']),
+    loadable: new Set(['read_pdf', 'async_parse_pdf', 'job_list']),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.loaded, ['read_pdf']);
+  assert.equal(result.rejected.length, 1);
+  assert.equal(result.rejected[0].name, 'parse_pdf');
+  assert.equal(result.rejected[0].reason, 'unknown');
+  assert.equal(result.rejected[0].suggestions?.includes('async_parse_pdf'), true);
+  assert.deepEqual(result.available, ['async_parse_pdf', 'job_list']);
+});
+
+test('expandLoadRequest allows a cluster with more than MAX_LOAD_BATCH tools', () => {
+  const bigClusterTools = Array.from({ length: MAX_LOAD_BATCH + 5 }, (_, index) => `mcp__huge__tool_${index}`);
+  const result = expandLoadRequest({
+    clusters: ['mcp:huge'],
+    clusterList: [{ id: 'mcp:huge', tools: bigClusterTools }],
+    existing: new Set(bigClusterTools),
+    loadable: new Set(bigClusterTools),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.loaded.length, MAX_LOAD_BATCH + 5);
+  assert.deepEqual(result.available, []);
+});
+
+test('catalogText renders cluster hints and names/clusters loading strategy', () => {
+  const text = catalogText({
+    clusters: [
+      { id: 'schedule', name: '定时调度', hint: '需要创建、查看或管理定时提醒任务时加载', tools: ['schedule_create'] },
+      { id: 'mcp:gh', name: 'MCP · gh', hint: '', tools: ['mcp__gh__list'] },
+    ],
+    summaries: { schedule_create: '新建并到期投递', mcp__gh__list: '列举仓库' },
+    clusterHints: { 'mcp:gh': '需要操作 GitHub 仓库时加载' },
+  });
+  assert.match(text, /单批最多 20 项/);
+  assert.match(text, /整簇展开不受 20 项限制/);
+  assert.match(text, /定时调度 \[clusters: schedule\]（需要创建、查看或管理定时提醒任务时加载）：/);
+  assert.match(text, /MCP · gh \[clusters: mcp:gh\]（需要操作 GitHub 仓库时加载）：/);
+});
+
+test('catalogText lists clusters with summaries and never reads the loaded set', () => {
+  const first = catalogText({
+    clusters: [{ id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] }],
+    summaries: { workflow: '运行多代理工作流。' },
+  });
+  assert.match(first, /multi-agent/);
+  assert.match(first, /workflow（运行多代理工作流。）/);
+  assert.match(first, /tg_load_tools/);
+  const second = catalogText({
+    clusters: [{ id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] }],
+    summaries: { workflow: '运行多代理工作流。' },
+  });
+  assert.equal(first, second);
+  assert.equal(catalogText({ clusters: [], summaries: {} }), '');
+});
+
+test('summarize keeps a first sentence that fits the character budget', () => {
+  assert.equal(summarize('First sentence. Second one.'), 'First sentence.');
+  assert.equal(summarize('当用户要创建定时任务、计划任务。不要改用 crontab 或 CI。'), '当用户要创建定时任务、计划任务。');
+  // No sentence terminator at all: the whole text is one sentence and is kept.
+  assert.equal(summarize('Read a file'), 'Read a file');
+  assert.equal(summarize('List files'), 'List files');
+  assert.equal(summarize('读取文件内容'), '读取文件内容');
+  const wide = '中'.repeat(119) + '。';
+  assert.equal(summarize(wide), wide);
+  assert.equal(summarize(undefined), '');
+  assert.equal(summarize('   '), '');
+});
+
+test('summarize cuts long text at a word or clause boundary, never mid-token', () => {
+  const english = summarize('Submit PDF document parsing as a native background job and immediately return job_id.', 45);
+  assert.match(english, /^[A-Za-z].*[A-Za-z]{2}…$/u);
+  assert.ok(!/immediatel/u.test(english), english);
+  assert.ok(!/\b(and|the|of|to)…$/u.test(english), english);
+
+  const chinese = summarize('把内容写进工作区里声明的目录：按 dir 与没命中时的目录两级裁决，原子写入并记账。', 24);
+  assert.ok(chinese.endsWith('…'), chinese);
+  assert.ok(!chinese.endsWith('：…'), chinese);
+});
+
+test('summarize drops an unbalanced parenthesis instead of printing it half-open', () => {
+  const text = summarize('Prompt-cache reconciliation: grand ledger (total input/cached/output, overall hit rate) with every request.', 52);
+  const open = (text.match(/[（(]/gu) ?? []).length;
+  const close = (text.match(/[）)]/gu) ?? []).length;
+  assert.equal(open, close, text);
+});
+
+test('summarize returns nothing when no boundary fits the budget', () => {
+  assert.equal(summarize('x'.repeat(100), 10), '');
+});
+
+test('summaryFor prefers a shipped entry while its description prefix holds', () => {
+  const entries = [{ name: 'job_list', prefix: 'List your background jobs', summary: '列出后台任务的 id、类型与状态' }];
+  assert.equal(summaryFor('job_list', 'List your background jobs (running and finished) with their ids.', entries), '列出后台任务的 id、类型与状态');
+  assert.equal(summaryFor('job_list', 'List scheduled tasks instead.', entries), summarize('List scheduled tasks instead.'));
+  assert.equal(summaryFor('job_kill', 'Request cancellation of a running background job.', entries), summarize('Request cancellation of a running background job.'));
+  assert.equal(summaryFor('job_list', 'List your background jobs', []), summarize('List your background jobs'));
+  assert.equal(summaryFor('job_list', undefined, entries), '');
+});
+
+test('shipped summaries are well formed and match their own prefix', () => {
+  const table = JSON.parse(readFileSync(new URL('../src/data/summaries.json', import.meta.url), 'utf8'));
+  assert.equal(table.schemaVersion, 1);
+  assert.ok(Array.isArray(table.entries) && table.entries.length > 0);
+  const seen = new Set();
+  for (const entry of table.entries) {
+    assert.ok(entry.name.length > 0, 'name');
+    assert.equal(seen.has(entry.name), false, `duplicate ${entry.name}`);
+    seen.add(entry.name);
+    assert.ok(entry.prefix.length >= 10, `${entry.name} prefix too short`);
+    assert.ok(entry.summary.length > 0 && entry.summary.length <= 30, `${entry.name} summary length`);
+    assert.equal(/[（）()]/.test(entry.summary), false, `${entry.name} summary has parentheses`);
+    assert.equal(entry.summary.includes(entry.name), false, `${entry.name} summary repeats the tool name`);
+  }
+});
+
+test('hiddenStaticSections withdraws a group as soon as one member is masked', () => {
+  const hidden = hiddenStaticSections(new Set(['bash']));
+  assert.equal(hidden.has('tool:bash'), true);
+  const jobs = hiddenStaticSections(new Set(['job_output', 'job_kill', 'job_list']));
+  assert.equal(jobs.has('tool:jobs'), true);
+  assert.equal(jobs.has('tool:goal'), false);
+  // A partially masked group is still misleading: the section names tools the
+  // Agent cannot call, so it is withdrawn whole.
+  const partial = hiddenStaticSections(new Set(['job_kill']));
+  assert.equal(partial.has('tool:jobs'), true);
+  assert.equal(partial.has('tool:goal'), false);
+});
+
+test('isSubagent reads the session header without breaking on absence', () => {
+  assert.equal(isSubagent({ session: { header: { origin: 'subagent' } } }), true);
+  assert.equal(isSubagent({ session: { header: {} } }), false);
+  assert.equal(isSubagent({ session: { header: { delegationDepth: 2 } } }), true);
+  assert.equal(isSubagent({}), false);
+});
+
+test('isForkedSubagent requires a seeded subagent, not just a delegated session', () => {
+  const main = { session: { header: {} } };
+  const spawn = { session: { header: { origin: 'subagent', isSeeded: false } } };
+  const fork = { session: { header: { origin: 'subagent', isSeeded: true } } };
+  const legacyFork = { session: { header: { delegationDepth: 1, isSeeded: true } } };
+  assert.equal(isForkedSubagent(main), false);
+  assert.equal(isForkedSubagent(spawn), false);
+  assert.equal(isForkedSubagent(fork), true);
+  // Older headers without `origin` still classify by depth, and the seed flag
+  // decides whether the child is a fork.
+  assert.equal(isForkedSubagent(legacyFork), true);
+});
+
+test('shouldGovernAgent covers the two scopes for main, fork and spawn sessions', () => {
+  const main = { session: { header: {} } };
+  const spawn = { session: { header: { origin: 'subagent' } } };
+  const fork = { session: { header: { origin: 'subagent', isSeeded: true } } };
+  // The default (`fork-only`) covers the main session and seeded forks, skipping independent spawns.
+  assert.equal(shouldGovernAgent(main), true);
+  assert.equal(shouldGovernAgent(fork), true);
+  assert.equal(shouldGovernAgent(spawn), false);
+  assert.equal(shouldGovernAgent(main, 'fork-only'), true);
+  assert.equal(shouldGovernAgent(fork, 'fork-only'), true);
+  assert.equal(shouldGovernAgent(spawn, 'fork-only'), false);
+  // `all` covers every delegated session.
+  assert.equal(shouldGovernAgent(main, 'all'), true);
+  assert.equal(shouldGovernAgent(fork, 'all'), true);
+  assert.equal(shouldGovernAgent(spawn, 'all'), true);
+  // An unknown scope falls back to the default (`fork-only`) rather than silently widening.
+  assert.equal(shouldGovernAgent(spawn, 'chaos'), false);
+  assert.equal(shouldGovernAgent(fork, 'chaos'), true);
+});
