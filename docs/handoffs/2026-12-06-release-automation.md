@@ -1,6 +1,6 @@
 # Handoff · 2026-12-06 · 自动 Release 与安装文档更新
 
-> 当前状态：新增 `.github/workflows/release.yml`（推送 `main` 且 `package.json` 版本高于最新 Release 时自动跑测试、打包并创建 Release）；`.gitignore` 补齐兜底忽略项；`README.md` 全文重写（快速开始、三种安装方式、版本发布、贡献与反馈、已知限制）；`docs/install-and-rollback.md` 与 `AGENTS.md` 同步。`npm test` **241 / 241 通过**；Release 产物与 `github:` 两种安装已在隔离 `DSH_HOME` 实测（见 §6）。本轮变更已提交并推送至 `main`（见 §5）。
+> 当前状态：新增 `.github/workflows/release.yml`（推送 `main` 且 `package.json` 版本高于最新 Release 时自动跑测试、打包并创建 Release）；`.gitignore` 补齐兜底忽略项；`README.md` 全文重写（快速开始、三种安装方式、贡献与反馈、已知限制）；`docs/install-and-rollback.md` 与 `AGENTS.md` 同步。`npm test` **241 / 241 通过**；Release 产物与 `github:` 两种安装已在隔离 `DSH_HOME` 实测（见 §6）。本轮变更已提交并推送至 `main`（见 §5）。
 
 ## 1. 触发与范围
 
@@ -27,7 +27,9 @@
 
 ### 2.3 `README.md`
 
-- 全文重排为「快速开始 → 它解决什么问题 → 功能特性 → 安装 → 使用 → 配置与运行期文件 → 开发 → 版本发布 → 文档 → 贡献与反馈 → 已知限制 → License」，标题层级压到 3 级，新增 12 条目录与 4 枚徽章（License / release 工作流 / Node / DSH）。
+- 全文重排为「快速开始 → 它解决什么问题 → 功能特性 → 安装 → 使用 → 文档 → 贡献与反馈 → 已知限制 → License」，标题层级压到 3 级，新增 9 条目录与 4 枚徽章（License / release 工作流 / Node / DSH）。
+- 维护者向内容不放在 README：「版本发布」、「开发」（本地命令与目录结构树）与「配置与运行期文件」（四个落盘文件表）移入新建的 `CONTRIBUTING.md`；README 安装一节只留 Release 产物与 `github:` 两种方式，本地 `link:`、锁定 commit 的取值方法与 pnpm `allowBuilds` 处理一并移入 `CONTRIBUTING.md`；发布规则以 `.github/workflows/release.yml` 与本交接记录为准。
+- 「三种治理模式」表格补「适用范围」列并加一句说明：每个 Preset 各选其一、未配置默认直通，且并非所有 Preset 都能选全部三种（`preset-only` 仅 native Preset 可用）。
 - 安装由单一 `link:` 方式改为三种：Release 产物（推荐）、`github:` 源码（锁 commit）、本地 checkout + `link:`（开发）；版本号统一占位为 `vX.Y.Z`，避免升版即过期。
 - 语气收敛：删除营销化表述（「零风险接入」「所见即所得」「尴尬问题」「得不偿失」等），「零风险接入」改为可核验的「默认零干预」；三种模式补中英对照（`passthrough` / `governance` / `preset-only`），PTC 首现给出功能性解释。
 - 删除与数据表重复的 mermaid `xychart-beta`；新增「贡献与反馈」与「已知限制」（PTC 预设不支持 `preset-only`、宿主 `snapshotEvents()` / `ownEvents()` 已 deprecated、MCP 静态段映射为 best-effort）。

@@ -16,9 +16,6 @@ DeepSeek Harness（DSH）的工具定义治理插件。它按 Agent Preset 隔�
 - [功能特性](#功能特性)
 - [安装](#安装)
 - [使用](#使用)
-- [配置与运行期文件](#配置与运行期文件)
-- [开发](#开发)
-- [版本发布](#版本发布)
 - [文档](#文档)
 - [贡献与反馈](#贡献与反馈)
 - [已知限制](#已知限制)
@@ -37,7 +34,7 @@ dsh --profile web --dump-config
 
 重启对应 DSH 实例，打开 **设置 → 工具治理**，按 3 步向导确认推荐策略后保存。保存前插件零干预，不会改动任何工具。
 
-其他安装方式（GitHub 源码、本地 `link:`）见 [安装](#安装)。
+其他安装方式（GitHub 源码）见 [安装](#安装)；本地 `link:` 安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 它解决什么问题
 
@@ -61,13 +58,15 @@ DSH 中安装的插件与 MCP 服务越多，每轮请求携带的工具定义�
 
 ## 功能特性
 
-### 三种治理模式，按 Preset 独立配置
+### 三种治理模式（每个 Preset 各选其一）
 
-| 模式 | 行为 |
-| --- | --- |
-| 直通（`passthrough`） | 不干预，保留该 Preset 原有的全部工具 |
-| 治理（`governance`） | 工具分常驻 / 按需 / 禁用三态；按需工具折叠进静态目录，解锁后同一会话内只增不减 |
-| 仅保留预设自带（`preset-only`） | 只保留该 Preset 自带工具与白名单，其余扩展工具一律禁用 |
+每个 Agent Preset 独立选择一种模式，互不影响；未配置时默认直通。并非所有 Preset 都能选全部三种，适用范围见下表最后一列。
+
+| 模式 | 行为 | 适用范围 |
+| --- | --- | --- |
+| 直通（`passthrough`） | 不干预，保留该 Preset 原有的全部工具 | 所有 Preset（native 与 PTC） |
+| 治理（`governance`） | 工具分常驻 / 按需 / 禁用三态；按需工具折叠进静态目录，解锁后同一会话内只增不减 | 所有 Preset（native 与 PTC） |
+| 仅保留预设自带（`preset-only`） | 只保留该 Preset 自带工具与白名单，其余扩展工具一律禁用 | 仅 native Preset；PTC Preset 不支持，界面禁止选择，策略文件被手写为该模式时降级为不裁剪并在状态页告警 |
 
 ### 其他特性
 
@@ -84,13 +83,12 @@ DSH 中安装的插件与 MCP 服务越多，每轮请求携带的工具定义�
 - Node.js `>= 22.15.0`
 - DeepSeek Harness `>= 0.2.3-alpha.3 < 0.3.0`
 
-### 三种安装方式
+### 两种安装方式
 
-| 方式 | 适用场景 | 需要本地 clone | 需要 pnpm 构建授权 |
-| --- | --- | --- | --- |
-| Release 产物（推荐） | 日常使用，锁定版本 | 否 | 否 |
-| GitHub 源码 | 需要锁定 commit | 否 | 一般不需要（无 `prepare` 脚本） |
-| 本地 `link:` | 开发、二次开发、隔离试装 | 是 | 否 |
+| 方式 | 适用场景 | 备注 |
+| --- | --- | --- |
+| Release 产物（推荐） | 日常使用，锁定版本 | 无需 clone，无需 pnpm 构建授权 |
+| GitHub 源码 | 需要锁定 commit | 本插件无 `prepare` 脚本，一般无需构建授权 |
 
 **Release 产物**
 
@@ -106,15 +104,7 @@ dsh plugin --profile web add ./dsh-tool-governance-X.Y.Z.tgz
 dsh plugin --profile web add github:vviLab/dsh-tool-governance#<commit-sha>
 ```
 
-`<commit-sha>` 可在 Releases 页面对应版本的 commit 链接中复制。本插件没有 `prepare` 构建脚本；若 pnpm 仍提示构建授权，把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds`，再重新执行 `add`。
-
-**本地 checkout + link**
-
-```bash
-git clone https://github.com/vviLab/dsh-tool-governance.git
-cd dsh-tool-governance
-dsh plugin --profile web add link:$(pwd)
-```
+本地 `link:` 安装（开发与隔离试装）、锁定 commit 的取值方法与 pnpm 构建授权处理见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ### 验证与启用
 
@@ -146,51 +136,6 @@ dsh plugin --profile web remove dsh-tool-governance
 
 改动先在页面内实时计算字符占用与预计净节省，确认后写盘，可随时放弃。子代理范围默认含分叉子代理（保护前缀缓存，独立子代理不受限），可切换为含全部子代理。
 
-## 配置与运行期文件
-
-设置页的所有操作落盘到 `~/.dsh/profiles/<profile>/` 下的四个文件（除状态文件外均为 `schemaVersion: 1` 的 JSON）。文件不存在时默认全员直通；删除 `tool-governance.json` 即回到未初始化状态。
-
-| 文件 | 作用与生效时机 |
-| --- | --- |
-| `tool-governance.json` | 各 Preset 的治理模式、工具三态、白名单与子代理范围；写入前自动备份为 `.bak` |
-| `tool-governance-summaries.json` | 本地工具摘要与分簇导语覆盖表；仅对新会话生效，运行中会话保持冻结 |
-| `tool-governance-draft.json` | AI 起草摘要时选用的模型与长度挡位（紧凑 / 标准 / 详细）偏好 |
-| `tool-governance-state.json` | 会话恢复的兜底状态缓存；仅在事件日志不可读时回退使用（最多 200 个主会话） |
-
-## 开发
-
-本插件零构建、零外部运行时依赖，基于 Node.js 原生测试运行器：
-
-```bash
-# 全部单元、集成与客户端渲染测试（241 条）
-npm test
-
-# 测量最近一次 DSH 会话的工具定义字符数、目录体积与首轮 token 占用
-npm run measure -- --latest
-```
-
-目录结构：
-
-```text
-.
-├── AGENTS.md                    # 协作入口、项目边界与工程禁区
-├── cordis.patch.yml             # DSH bundle 挂载补丁
-├── scripts/measure-usage.mjs    # 真实会话工具占用测量脚本
-├── src/
-│   ├── index.js                 # Host 端 Cordis 插件与 HTTP API
-│   ├── client.js                # Web 设置页客户端（零构建 React 模块）
-│   ├── core/                    # 策略计算、分簇、摘要、装载器、会话重放与扫描
-│   └── data/summaries.json      # 内置出厂工具摘要表
-├── tests/                       # 单元、集成与客户端渲染测试
-└── docs/                        # 设计文档、规格、原型与交付记录
-```
-
-## 版本发布
-
-推送 `main` 且 `package.json` 的 `version` 高于最新 Release 时，[release 工作流](.github/workflows/release.yml) 会依次执行 `npm test`、`npm pack`，创建带自动生成说明的 GitHub Release 与 `v<version>` 标签，并附上 `dsh-tool-governance-<version>.tgz`。版本号未变化时跳过；低于最新 Release 时报错中止。
-
-发布步骤：修改 `package.json` 的 `version` → 提交并推送到 `main`。
-
 ## 文档
 
 - [docs/design.md](docs/design.md)：分层架构、native / PTC 双模式裁剪、Prompt Cache 保护与排障指引
@@ -206,6 +151,7 @@ npm run measure -- --latest
 - 问题与需求：[Issues](https://github.com/vviLab/dsh-tool-governance/issues)
 - 改动请走 Pull Request；提交前运行 `npm test`，并保持零运行时依赖与零构建约定。
 - 涉及插件加载与工具裁剪的改动，请先读 [AGENTS.md](AGENTS.md) 的「长期规则与禁区」。
+- 开发命令、目录结构与发布流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 已知限制
 

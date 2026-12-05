@@ -1,0 +1,82 @@
+# 贡献指南
+
+本文件面向维护者与贡献者，记录本地开发、安装补充说明、运行期配置文件与发布流程。面向使用者的安装与使用说明见 [README.md](README.md)。
+
+## 开发
+
+本插件零构建、零外部运行时依赖，基于 Node.js 原生测试运行器：
+
+```bash
+# 全部单元、集成与客户端渲染测试（当前 241 条，数量随修复增长，以实际输出为准）
+npm test
+
+# 测量最近一次 DSH 会话的工具定义字符数、目录体积与首轮 token 占用
+npm run measure -- --latest
+```
+
+## 目录结构
+
+```text
+.
+├── AGENTS.md                    # 协作入口、项目边界与工程禁区
+├── cordis.patch.yml             # DSH bundle 挂载补丁
+├── scripts/measure-usage.mjs    # 真实会话工具占用测量脚本
+├── src/
+│   ├── index.js                 # Host 端 Cordis 插件与 HTTP API
+│   ├── client.js                # Web 设置页客户端（零构建 React 模块）
+│   ├── core/                    # 策略计算、分簇、摘要、装载器、会话重放与扫描
+│   └── data/summaries.json      # 内置出厂工具摘要表
+├── tests/                       # 单元、集成与客户端渲染测试
+└── docs/                        # 设计文档、规格、原型与交付记录
+```
+
+## 安装补充说明
+
+- `github:` 方式建议锁定 commit：`<commit-sha>` 可在 Releases 页面对应版本的 commit 链接中复制。
+- 本插件没有 `prepare` 构建脚本；若 pnpm 仍提示构建授权，把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds`，再重新执行 `add`。
+- 本地开发与隔离试装使用 `link:`：
+
+  ```bash
+  git clone https://github.com/vviLab/dsh-tool-governance.git
+  cd dsh-tool-governance
+  dsh plugin --profile <profile> add link:$(pwd)
+  ```
+
+  隔离 `DSH_HOME` 试装与完整回退步骤见 [docs/install-and-rollback.md](docs/install-and-rollback.md)。
+
+## 配置与运行期文件
+
+设置页的所有操作落盘到 `~/.dsh/profiles/<profile>/` 下的四个文件（除状态文件外均为 `schemaVersion: 1` 的 JSON）。文件不存在时默认全员直通；删除 `tool-governance.json` 即回到未初始化状态。
+
+| 文件 | 作用与生效时机 |
+| --- | --- |
+| `tool-governance.json` | 各 Preset 的治理模式、工具三态、白名单与子代理范围；写入前自动备份为 `.bak` |
+| `tool-governance-summaries.json` | 本地工具摘要与分簇导语覆盖表；仅对新会话生效，运行中会话保持冻结 |
+| `tool-governance-draft.json` | AI 起草摘要时选用的模型与长度挡位（紧凑 / 标准 / 详细）偏好 |
+| `tool-governance-state.json` | 会话恢复的兜底状态缓存；仅在事件日志不可读时回退使用（最多 200 个主会话） |
+
+## 提交约定
+
+- 提交前运行 `npm test`，必须全绿。
+- 保持零运行时依赖与零构建约定：不向 `src/` 引入独立 `node_modules`，`src/client.js` 不输出未包装的原生 ESM。
+- 涉及插件加载与工具裁剪的改动，先读 [AGENTS.md](AGENTS.md) 的「长期规则与禁区」。
+- 提交信息沿用本仓库既有风格：Conventional Commits 前缀（`fix:` / `feat:` / `docs:` / `chore:`）加中文摘要。
+
+## 发布流程
+
+发布由 [.github/workflows/release.yml](.github/workflows/release.yml) 自动完成，不需要手动创建 Release。
+
+| 条件 | 行为 |
+| --- | --- |
+| 推送 `main` 且 `package.json` 的 `version` 高于最新 Release | 依次执行 `npm test`、`npm pack`，创建带自动生成说明的 Release 与 `v<version>` 标签，并附上 `dsh-tool-governance-<version>.tgz` |
+| 版本号与最新 Release 相同 | 跳过发布（`npm test` 仍会执行） |
+| 版本号低于最新 Release | 以 `::error::` 中止，工作流失败 |
+| 仓库尚无 Release | 直接发布 |
+
+发布步骤：修改 `package.json` 的 `version` → 提交并推送到 `main`。
+
+补充说明：
+
+- 工作流不执行 `npm ci`：本项目零依赖且无 lockfile。
+- 工作流声明 `permissions: contents: write`，并用 `concurrency: release-main` 避免并发发布。
+- 打包内容以 `package.json` 的 `files` / `exports` 为准，Release 资产即 `npm pack` 产物。
