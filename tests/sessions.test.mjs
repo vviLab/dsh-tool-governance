@@ -34,6 +34,13 @@ test('decodeZstdFrames ignores corrupt bytes and empty input', () => {
   assert.match(decodeZstdFrames(torn), /"s1"/);
 });
 
+test('decodeZstdFrames rejects a magic-byte flood instead of probing it', () => {
+  const magic = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+  const flood = Buffer.alloc(magic.length * 100002);
+  for (let i = 0; i < 100002; i += 1) flood.set(magic, i * magic.length);
+  assert.equal(decodeZstdFrames(flood), '');
+});
+
 test('parseEventLines skips torn lines', () => {
   const events = parseEventLines('{"type":"a"}\nnot json\n{"type":"b"}');
   assert.deepEqual(events.map(event => event.type), ['a', 'b']);
@@ -53,13 +60,18 @@ test('collectSessionTools reads visible header tools and executed calls', () => 
 });
 
 test('replayLoads unions native calls and PTC dispatches, skipping failures', () => {
+  const ptcBody = JSON.stringify({ ok: true, loaded: ['glob'], alreadyLoaded: [], rejected: [], available: [] });
   const events = [
     { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["read"]}' } },
     { type: 'tool/result', data: { message: { source: { callId: 'c1' }, isError: false } } },
     { type: 'tool/call', data: { callId: 'c2', name: 'tg_load_tools', arguments: '{"names":["workflow"]}' } },
     { type: 'tool/result', data: { message: { source: { callId: 'c2' }, isError: true } } },
-    { type: 'tool/ptc-dispatch', data: { name: 'tg_load_tools', isError: false, arguments: { names: ['glob'] } } },
+    // A PTC dispatch stores the loader reply in `content`, exactly like a
+    // `tool/result` message; there is no `result` field in the host event.
+    { type: 'tool/ptc-dispatch', data: { name: 'tg_load_tools', isError: false, arguments: { names: ['glob'] }, content: [{ type: 'text', text: ptcBody }] } },
     { type: 'tool/ptc-dispatch', data: { name: 'tg_load_tools', isError: true, arguments: { names: ['grep'] } } },
+    null,
+    'ignored primitive',
   ];
   const { readable, loaded } = replayLoads(events, argumentsText => {
     const parsed = typeof argumentsText === 'string' ? JSON.parse(argumentsText) : argumentsText;
@@ -93,11 +105,30 @@ test('replayLoads restores the names the loader reported as loaded', () => {
   assert.deepEqual([...loaded].sort(), ['job_list', 'read']);
 });
 
-test('replayLoads reads a PTC dispatch result payload', () => {
+test('replayLoads reads the real PTC dispatch content payload and ignores a refused batch', () => {
+  const events = [
+    { type: 'tool/ptc-dispatch', data: { name: 'tg_load_tools', isError: false, arguments: { names: ['async_parse_pdf'] }, content: [{ type: 'text', text: JSON.stringify({ ok: false, loaded: [] }) }] } },
+    { type: 'tool/ptc-dispatch', data: { name: 'tg_load_tools', isError: false, arguments: { names: ['read_pdf'] }, content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['read_pdf'] }) }] } },
+  ];
+  const { loaded } = replayLoads(events, () => ['async_parse_pdf', 'read_pdf']);
+  assert.deepEqual([...loaded], ['read_pdf']);
+});
+
+test('replayLoads keeps the legacy result payload as a fallback', () => {
   const events = [
     { type: 'tool/ptc-dispatch', data: { name: 'tg_load_tools', isError: false, arguments: { names: ['async_parse_pdf'] }, result: { ok: false, loaded: [] } } },
   ];
   const { loaded } = replayLoads(events, () => ['async_parse_pdf']);
+  assert.deepEqual([...loaded], []);
+});
+
+test('replayLoads tolerates malformed loaded fields instead of throwing', () => {
+  const events = [
+    { type: 'tool/ptc-dispatch', data: { name: 'tg_load_tools', isError: false, arguments: { names: ['read'] }, content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: 'read', alreadyLoaded: 7 }) }] } },
+  ];
+  // Malformed fields are ignored rather than co-opted: a string is not an
+  // array, and a body that reported no valid names restores nothing.
+  const { loaded } = replayLoads(events, () => ['read']);
   assert.deepEqual([...loaded], []);
 });
 
@@ -115,6 +146,25 @@ test('replayLoads restores the valid subset of a partial-success call', () => {
   ];
   const { loaded } = replayLoads(events, () => ['read_pdf', 'parse_pdf']);
   assert.deepEqual([...loaded], ['read_pdf']);
+});
+
+test('scanHistory keeps a __proto__ tool name as data', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  const dir = join(root, '--ws--', 'session-proto');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, 'session.v4.jsonl.zstd'),
+    frame([
+      { type: 'request/header', data: { header: { tools: [{ name: '__proto__' }] } } },
+      { type: 'tool/call', data: { name: '__proto__' } },
+    ]),
+  );
+  const result = await scanHistory({ root, limit: 10 });
+  assert.equal(Object.getPrototypeOf(result.tools), Object.prototype);
+  assert.equal(Object.hasOwn(result.tools, '__proto__'), true);
+  assert.deepEqual(result.tools.__proto__, { visibleSessions: 1, callSessions: 1 });
+  assert.equal(Object.prototype.visibleSessions, undefined);
 });
 
 test('scanHistory aggregates frequency from a workspace of session logs', async () => {

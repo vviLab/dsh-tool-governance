@@ -47,11 +47,11 @@
     {
       "id": "F04",
       "category": "core-flow",
-      "description": "preset-only 白名单隔离与 PTC 能力自动收敛（对应 A04）",
+      "description": "preset-only 白名单隔离与 PTC 预设的禁止选择/运行期降级（对应 A04）",
       "steps": [
         "配置 preset-only 模式及 keep / keepPrefixes 白名单",
         "核对仅保留 presetOwn ∪ keep ∪ keepPrefixes，不注册 tg_load_tools",
-        "在不可枚举自带绑定的 PTC 预设上验证自动收敛为按需加载"
+        "在不可枚举自带绑定的 PTC 预设上验证界面禁止选择 preset-only，且手写配置运行期降级为不裁剪并告警"
       ],
       "passes": true,
       "evidence": "tests/policy.test.mjs、tests/plugin.test.mjs 与 tests/client.test.mjs 覆盖。",

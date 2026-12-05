@@ -11,67 +11,68 @@ export const BASE_CLUSTERS = Object.freeze([
   {
     id: 'core',
     name: '核心高频常驻候选',
-    hint: '读写文件、执行命令或检索网页等核心操作时加载',
+    catalogName: '核心文件与命令',
+    hint: '读写文件、执行命令或检索网页等核心操作',
     tools: ['bash', 'read', 'skill', 'compress', 'edit', 'write', 'ask_user_question', 'web_search', 'read_image', 'web_fetch', 'grep', 'glob'],
   },
   {
     id: 'multi-agent',
     name: '多代理与工作流',
-    hint: '需要拆分子任务并行执行、派生子代理或编排工作流时加载',
+    hint: '拆分子任务并行执行、派生子代理或编排工作流',
     tools: ['workflow', 'subagent', 'subagent_fork', 'list_agents', 'wait_agent', 'list_subagent_models', 'send_message'],
   },
   {
     id: 'visual',
     name: '可视化与展示',
-    hint: '需要渲染可视化图表、打开侧栏或展示产物时加载',
+    hint: '渲染可视化图表、打开侧栏或展示产物',
     tools: ['visualize', 'sidebar_open', 'present'],
   },
   {
     id: 'pdf',
     name: 'PDF 解析',
-    hint: '需要分块读取或后台解析 PDF 文档时加载',
+    hint: '分块读取或后台解析 PDF 文档',
     tools: ['read_pdf', 'async_parse_pdf'],
   },
   {
     id: 'context-ops',
     name: '上下文与缓存运维',
-    hint: '需要排查提示缓存、检索上下文或解压历史内容时加载',
+    hint: '排查提示缓存、检索上下文或解压历史内容',
     tools: ['acp_status', 'decompress', 'acp_cache', 'acp_read_original_image', 'search_context'],
   },
   {
     id: 'schedule',
     name: '定时调度',
-    hint: '需要创建、查看或管理定时提醒任务时加载',
+    hint: '创建、查看或管理定时提醒任务',
     tools: ['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view'],
   },
   {
     id: 'plugin-diag',
     name: '插件与框架诊断',
-    hint: '需要管理插件或排查 Cordis 框架状态时加载',
+    hint: '管理插件或排查 Cordis 框架状态',
     tools: ['plugin_manager', 'cordis_inspect'],
   },
   {
     id: 'goals',
     name: '目标与待办',
-    hint: '需要创建、更新或查询长期目标与待办清单时加载',
+    hint: '创建、更新或查询长期目标与待办清单',
     tools: ['update_goal', 'todo_write', 'create_goal', 'get_goal'],
   },
   {
     id: 'worktree',
     name: 'Worktree 与 Patch',
-    hint: '需要应用补丁或切换 Git worktree 工作目录时加载',
+    hint: '应用补丁或切换 Git worktree 工作目录',
     tools: ['apply_patch', 'enter_worktree', 'exit_worktree'],
   },
   {
     id: 'maid',
     name: '文件落点 Maid',
-    hint: '需要按工作区规范落盘或巡检文件归属时加载',
+    hint: '按工作区规范落盘或巡检文件归属',
     tools: ['maid_put', 'maid_audit', 'maid_opt_out'],
   },
   {
     id: 'jobs',
     name: '后台任务 Jobs',
-    hint: '需要查看输出、列举或取消后台异步任务时加载',
+    hint: '查看输出、列举或取消后台异步任务',
     tools: ['job_output', 'job_kill', 'job_list'],
   },
 ]);
@@ -114,7 +115,7 @@ export function clusterHintOf(id) {
 /**
  * Group tool names into clusters, built-ins first, then automatic ones.
  * @param {readonly string[]} names - current tool names.
- * @returns {Array<{ id: string, name: string, tools: string[], builtin: boolean }>}
+ * @returns {Array<{ id: string, name: string, catalogName?: string, hint: string, tools: string[], builtin: boolean }>}
  */
 export function buildClusters(names) {
   const buckets = new Map();
@@ -131,7 +132,7 @@ export function buildClusters(names) {
   for (const cluster of BASE_CLUSTERS) {
     const tools = buckets.get(cluster.id);
     if (tools === undefined) continue;
-    out.push({ id: cluster.id, name: cluster.name, hint: cluster.hint ?? '', tools: [...tools].sort(), builtin: true });
+    out.push({ id: cluster.id, name: cluster.name, catalogName: cluster.catalogName ?? cluster.name, hint: cluster.hint ?? '', tools: [...tools].sort(), builtin: true });
     buckets.delete(cluster.id);
   }
   const rest = [...buckets.keys()].sort();

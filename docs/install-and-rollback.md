@@ -83,5 +83,5 @@ dsh --profile tgclean --dump-config | grep -c tool-governance   # 应为 0
 ## 6. 注意事项
 
 - **策略备份**：每次保存策略或清理失效 Preset 前，插件会自动将旧文件备份为同目录 `tool-governance.json.bak`（单份覆盖）；如需回退，先停止宿主再还原该文件。
-- **PTC 预设限制**：PTC 预设无法枚举预设自带的程序绑定，因此不支持「仅保留预设自带（`preset-only`）」模式，界面会自动收敛为按需加载。
+- **PTC 预设限制**：PTC 预设无法枚举预设自带的程序绑定，因此不支持「仅保留预设自带（`preset-only`）」模式：界面与向导禁止选择该模式；若策略文件被手工写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
 - **上游 API 演进**：DSH 处于 alpha 阶段，升级 DSH 后建议重新确认插件状态页无降级告警。

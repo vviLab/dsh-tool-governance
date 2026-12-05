@@ -19,6 +19,11 @@ test('unknown tools fall back to mcp, prefix, or singleton clusters', () => {
 test('buildClusters orders built-ins first and never loses a tool', () => {
   const clusters = buildClusters(['bash', 'workflow', 'mcp__github__create_issue', 'oddball']);
   assert.deepEqual(clusters.map(cluster => cluster.id), ['core', 'multi-agent', 'auto:oddball', 'mcp:github']);
+  assert.equal(clusters[0].name, '核心高频常驻候选');
+  assert.equal(clusters[0].catalogName, '核心文件与命令');
+  for (const cluster of clusters) {
+    assert.equal(cluster.hint.endsWith('时加载'), false, `redundant suffix on ${cluster.id}`);
+  }
   const names = clusters.flatMap(cluster => cluster.tools).sort();
   assert.deepEqual(names, ['bash', 'mcp__github__create_issue', 'oddball', 'workflow']);
 });

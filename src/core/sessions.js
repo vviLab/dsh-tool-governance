@@ -9,34 +9,75 @@ import { LOADER_TOOL } from './config.js';
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 
+/** Largest session log this module reads; a bigger file is skipped, not decoded. */
+export const MAX_SESSION_LOG_BYTES = 64 * 1024 * 1024;
+/** Largest single zstd frame output accepted, bounding a decompression bomb. */
+const MAX_FRAME_OUTPUT_BYTES = 32 * 1024 * 1024;
+/** Largest decoded text kept from one log, bounding many-frame expansion. */
+const MAX_TOTAL_OUTPUT_BYTES = 256 * 1024 * 1024;
+/**
+ * Candidate frame ends probed past one magic offset. A real frame boundary is
+ * normally the very next magic offset, so this only absorbs false-positive
+ * magic sequences embedded in a payload.
+ */
+const MAX_FRAME_PROBES = 8;
+/**
+ * Absolute cap on magic offsets and on decompression attempts. Legitimate
+ * frames get one probe each plus a shared false-positive allowance; a file
+ * packed with `ZSTD_MAGIC` bytes is rejected instead of probed.
+ */
+const MAX_MAGIC_OFFSETS = 100000;
+const MAX_TOTAL_PROBES = 200000;
+const FALSE_POSITIVE_BUDGET = 8192;
+
 /**
  * Split a concatenated zstd stream into frames and decode each.
+ *
+ * Both the per-frame probe count and the total attempt count are bounded: an
+ * adversarial log full of `ZSTD_MAGIC` bytes must not turn into an O(K²)
+ * synchronous decompression loop. Oversized input and high-ratio frames are
+ * rejected rather than expanded without limit.
  * @param {Buffer} buffer - whole file.
  * @returns {string} concatenated plain text.
  */
 export function decodeZstdFrames(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) return '';
+  if (buffer.length > MAX_SESSION_LOG_BYTES) return '';
   const offsets = [];
   let index = buffer.indexOf(ZSTD_MAGIC, 0);
   while (index !== -1) {
+    if (offsets.length >= MAX_MAGIC_OFFSETS) return '';
     offsets.push(index);
     index = buffer.indexOf(ZSTD_MAGIC, index + 4);
   }
   if (offsets.length === 0) return '';
   const parts = [];
+  let decodedBytes = 0;
+  let probes = 0;
+  const probeBudget = Math.min(MAX_TOTAL_PROBES, offsets.length + FALSE_POSITIVE_BUDGET);
   for (let i = 0; i < offsets.length; i += 1) {
     const start = offsets[i];
     // Extend past any false-positive magic sequence embedded inside a valid
     // frame's compressed payload before giving up on this frame start.
-    for (let j = i + 1; j <= offsets.length; j += 1) {
+    const probeLimit = Math.min(offsets.length, i + 1 + MAX_FRAME_PROBES);
+    for (let j = i + 1; j <= probeLimit; j += 1) {
+      if (probes >= probeBudget) return parts.join('');
+      probes += 1;
+      // `j === offsets.length` means EOF, the end of the final frame.
       const end = j < offsets.length ? offsets[j] : buffer.length;
       if (end <= start) continue;
       try {
-        parts.push(zstdDecompressSync(buffer.subarray(start, end)).toString('utf8'));
+        const text = zstdDecompressSync(buffer.subarray(start, end), { maxOutputLength: MAX_FRAME_OUTPUT_BYTES }).toString('utf8');
+        decodedBytes += text.length;
+        if (decodedBytes > MAX_TOTAL_OUTPUT_BYTES) return parts.join('');
+        parts.push(text);
         i = j - 1;
         break;
-      } catch {
-        // Either this end cut inside a real frame, or `start` was not a frame.
+      } catch (error) {
+        // An oversized frame is a decompression bomb, not a false positive:
+        // stop instead of probing the rest of the file.
+        if (error?.code === 'ERR_BUFFER_TOO_LARGE') return parts.join('');
+        // Otherwise this end cut inside a real frame, or `start` was no frame.
       }
     }
   }
@@ -76,6 +117,7 @@ export function collectSessionTools(events) {
   const visible = new Set();
   const called = new Set();
   for (const event of events) {
+    if (event === null || typeof event !== 'object') continue;
     const data = payloadOf(event);
     if (event.type === 'request/header') {
       const tools = data?.header?.tools ?? data?.tools;
@@ -120,6 +162,7 @@ export function replayLoads(events, expand) {
   if (!Array.isArray(events)) return { readable: false, loaded: new Set() };
   const results = new Map();
   for (const event of events) {
+    if (event === null || typeof event !== 'object') continue;
     const data = payloadOf(event);
     if (event.type === 'tool/result' && typeof data?.message?.source?.callId === 'string') {
       results.set(data.message.source.callId, {
@@ -134,14 +177,17 @@ export function replayLoads(events, expand) {
     if (body !== undefined) {
       // Partial-success calls report ok:false alongside the valid subset in
       // loaded/alreadyLoaded; fully refused batches leave both arrays empty.
-      for (const name of [...(body.loaded ?? []), ...(body.alreadyLoaded ?? [])]) {
-        if (typeof name === 'string') loaded.add(name);
+      for (const field of ['loaded', 'alreadyLoaded']) {
+        for (const name of Array.isArray(body[field]) ? body[field] : []) {
+          if (typeof name === 'string') loaded.add(name);
+        }
       }
       return;
     }
     for (const name of expand(argumentsText, [])) loaded.add(name);
   };
   for (const event of events) {
+    if (event === null || typeof event !== 'object') continue;
     const data = payloadOf(event);
     if (event.type === 'tool/call') {
       if (data?.name !== LOADER_TOOL || typeof data.callId !== 'string') continue;
@@ -150,7 +196,11 @@ export function replayLoads(events, expand) {
       record(outcome.body, data.arguments);
     } else if (event.type === 'tool/ptc-dispatch') {
       if (data?.name !== LOADER_TOOL || data.isError !== false) continue;
-      record(resultBody(data.result), data.arguments);
+      // `tool/ptc-dispatch` reuses the `tool/result` vocabulary: the loader's
+      // answer is in `content`, and there is no `result` field. The legacy read
+      // stays as a fallback for records written by older plugin versions.
+      const message = data.content !== undefined ? data : data.result;
+      record(resultBody(message), data.arguments);
     }
   }
   return { readable: true, loaded };
@@ -184,7 +234,7 @@ export async function listSessionLogs(root, limit) {
       const path = `${workspacePath}/${session.name}/session.v4.jsonl.zstd`;
       try {
         const info = await stat(path);
-        files.push({ path, mtimeMs: info.mtimeMs });
+        files.push({ path, mtimeMs: info.mtimeMs, size: info.size });
       } catch {
         // Sessions without a v4 log are simply not sampled.
       }
@@ -204,21 +254,30 @@ export async function listSessionLogs(root, limit) {
  */
 export async function scanHistory({ root, limit, onProgress }) {
   const logs = await listSessionLogs(root, limit);
+  // Plain object (so JSON and deepEqual match everywhere), with every write
+  // through `defineProperty`: a session log naming a tool `__proto__` must stay
+  // a data key and never reach `Object.prototype`.
   const tools = {};
+  const bump = (name, field) => {
+    if (!Object.hasOwn(tools, name)) {
+      Object.defineProperty(tools, name, {
+        value: { visibleSessions: 0, callSessions: 0 },
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    tools[name][field] += 1;
+  };
   let sampled = 0;
   let failures = 0;
   for (let index = 0; index < logs.length; index += 1) {
     try {
+      if (logs[index].size > MAX_SESSION_LOG_BYTES) throw new Error('session log exceeds the size limit');
       const buffer = await readFile(logs[index].path);
       const { visible, called } = collectSessionTools(parseEventLines(decodeZstdFrames(buffer)));
-      for (const name of visible) {
-        tools[name] ??= { visibleSessions: 0, callSessions: 0 };
-        tools[name].visibleSessions += 1;
-      }
-      for (const name of called) {
-        tools[name] ??= { visibleSessions: 0, callSessions: 0 };
-        tools[name].callSessions += 1;
-      }
+      for (const name of visible) bump(name, 'visibleSessions');
+      for (const name of called) bump(name, 'callSessions');
       sampled += 1;
     } catch {
       failures += 1;

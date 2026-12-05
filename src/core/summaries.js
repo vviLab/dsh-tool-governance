@@ -8,6 +8,7 @@
  * @module tool-governance/core/summaries
  */
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 /** Supported override schema version. */
@@ -130,7 +131,7 @@ export function summaryDraftPrompt(tier = DEFAULT_LENGTH_TIER, { includeClusterH
   if (!includeClusterHints) return spec.guidance.join('\n');
   const lines = spec.guidance.slice(0, -1);
   lines.push(
-    '同时为输入中每个工具簇起草一句适用场景导语（中文，不超过 35 个字，说明何时需要加载该簇，不含引号与句末标点）。',
+    '同时为输入中每个工具簇起草一句适用场景导语（中文，不超过 35 个字，概括适用场景，不要以"时加载"结尾，不含引号与句末标点）。',
     '只输出一个 JSON 对象，格式为 {"tools":{"<工具名>":"<摘要>"},"clusters":{"<簇id>":"<适用场景导语>"}}，不要任何解释或代码块。',
   );
   return lines.join('\n');
@@ -163,12 +164,28 @@ export function truncateCodePoints(text, max = SUMMARY_MAX_LENGTH) {
 /** Tool names allowed as override keys. */
 const NAME_PATTERN = /^[A-Za-z_][\w.:-]*$/u;
 
+/**
+ * Define an own data property, even for a tool named `__proto__` (which
+ * `NAME_PATTERN` allows). `target[key] = value` would hit the prototype setter.
+ * @param {object} target - object to mutate.
+ * @param {string} key - property name.
+ * @param {unknown} value - property value.
+ */
+function setOwn(target, key, value) {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
 /** Cluster ids allowed as cluster-hint override keys. */
 const CLUSTER_ID_PATTERN = /^[A-Za-z0-9_][\w.:-]*$/u;
 
 /** Whether a string is a valid cluster id key. */
 export function isValidClusterId(id) {
   return typeof id === 'string' && CLUSTER_ID_PATTERN.test(id);
+}
+
+/** Whether a string is a valid tool name key for the override table. */
+export function isValidToolName(name) {
+  return typeof name === 'string' && NAME_PATTERN.test(name);
 }
 
 /**
@@ -235,7 +252,7 @@ export function readSummaries(path) {
       warnings.push(`ignored summary for invalid tool name ${name}`);
       continue;
     }
-    entries[name] = truncateCodePoints(text);
+    setOwn(entries, name, truncateCodePoints(text));
   }
   const clusters = {};
   if (raw.clusters !== undefined) {
@@ -249,7 +266,7 @@ export function readSummaries(path) {
           warnings.push(`ignored cluster hint for invalid cluster id ${clusterId}`);
           continue;
         }
-        clusters[clusterId] = truncateCodePoints(hint, CLUSTER_HINT_MAX_LENGTH);
+        setOwn(clusters, clusterId, truncateCodePoints(hint, CLUSTER_HINT_MAX_LENGTH));
       }
     }
   }
@@ -270,22 +287,25 @@ export function writeSummaries(path, entries, clusters = {}) {
     if (!NAME_PATTERN.test(name)) continue;
     const text = normalizeSummary(value);
     if (text.length === 0) continue;
-    clean[name] = truncateCodePoints(text);
+    setOwn(clean, name, truncateCodePoints(text));
   }
   const cleanClusters = {};
   for (const [clusterId, value] of Object.entries(clusters ?? {})) {
     if (!CLUSTER_ID_PATTERN.test(clusterId)) continue;
     const hint = normalizeSummary(value);
     if (hint.length === 0) continue;
-    cleanClusters[clusterId] = truncateCodePoints(hint, CLUSTER_HINT_MAX_LENGTH);
+    setOwn(cleanClusters, clusterId, truncateCodePoints(hint, CLUSTER_HINT_MAX_LENGTH));
   }
   const count = Object.keys(clean).length;
   const clusterCount = Object.keys(cleanClusters).length;
   if (count === 0 && clusterCount === 0) {
     try {
       rmSync(path, { force: true });
-    } catch {
-      // Removing an already-absent file is the desired state.
+    } catch (error) {
+      // `force` only suppresses ENOENT; a real permission or I/O failure must
+      // surface, otherwise the caller believes the overrides are gone while
+      // the old file is still on disk.
+      throw error;
     }
     return { written: false, count, clusterCount };
   }
@@ -296,9 +316,9 @@ export function writeSummaries(path, entries, clusters = {}) {
     ...(clusterCount > 0 ? { clusters: cleanClusters } : {}),
   };
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp.${process.pid}`;
+  const tmp = `${path}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
   try {
-    const fd = openSync(tmp, 'w', 0o600);
+    const fd = openSync(tmp, 'wx', 0o600);
     try {
       writeSync(fd, `${JSON.stringify(document, null, 2)}\n`);
       fsyncSync(fd);

@@ -6,6 +6,7 @@
  * (keep only the preset's own tools and an explicit allow-list).
  * @module tool-governance
  */
+import { randomBytes } from 'node:crypto';
 import { closeSync, copyFileSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,6 +19,7 @@ import {
   policyPath,
   presetPolicy,
   readPolicy,
+  setOwn,
   validatePresetBody,
   withPreset,
   writePolicy,
@@ -33,6 +35,7 @@ import {
   truncateCodePoints,
   isLengthTier,
   isValidClusterId,
+  isValidToolName,
   lengthTierList,
   normalizeSummary,
   readSummaries,
@@ -72,6 +75,8 @@ function loadCatalogSummaries() {
 const CATALOG_SUMMARIES = loadCatalogSummaries();
 const MAX_BODY = 1 << 20;
 const DEFAULT_SESSION_LIMIT = 400;
+/** Cap on the persisted loaded-set fallback, one entry per main Session. */
+const MAX_STATE_SESSIONS = 200;
 
 /** Resolve a Cordis service without throwing when it is absent. */
 function service(ctx, key) {
@@ -250,7 +255,6 @@ export function apply(ctx, config = {}) {
   /** Cache one preset's unscoped and preset-scope views. */
   function ensureWarm(presetId) {
     if (!canPresets || typeof agentPresets.acquireScope !== 'function') return Promise.resolve();
-    const known = warm.get(presetId);
     const pending = warming.get(presetId);
     if (pending !== undefined) return pending;
     const task = (async () => {
@@ -271,19 +275,23 @@ export function apply(ctx, config = {}) {
             }
           }
           const global = globalNames() ?? new Set();
-          const presetNames = new Set([...(known?.presetNames ?? []), ...global, ...(scoped ?? [])]);
+          // Re-read after the await: `seedWarmFromAgent` may have written an
+          // authoritative Agent view while the lease was being acquired, and
+          // that entry must not be replaced by this narrower scope result.
+          const latest = warm.get(presetId);
+          const presetNames = new Set([...(latest?.presetNames ?? []), ...global, ...(scoped ?? [])]);
           const own = new Set([...presetNames].filter(item => !global.has(item)));
           const scopedReliable = !(scoped !== undefined && scoped.size === 1 && scoped.has(RESERVED_TOOL));
           // A cached entry that already holds an Agent view stays reliable even
           // when this narrower lease no longer shows the tools.
-          const reliable = known?.reliable === true || scopedReliable;
-          const mergedMap = new Map([...(known?.toolMap ?? []), ...toolMap]);
+          const reliable = latest?.reliable === true || scopedReliable;
+          const mergedMap = new Map([...(latest?.toolMap ?? []), ...toolMap]);
           // The lease view is the only account of what the *preset scope* owns;
           // an Agent view also carries that Agent's own-layer registrations.
           // Keep it apart so the panel can tell an own-layer exemption from a
           // preset-provided tool.
-          const scopeNames = new Set([...(known?.scopeNames ?? []), ...(scoped ?? global)]);
-          warm.set(presetId, { presetNames, globalNames: global, own, reliable, toolMap: mergedMap, scopeNames, scopeComplete: known?.scopeComplete === true || scopeComplete, source: known?.source === 'agent' ? 'agent' : 'scope' });
+          const scopeNames = new Set([...(latest?.scopeNames ?? []), ...(scoped ?? global)]);
+          warm.set(presetId, { presetNames, globalNames: global, own, reliable, toolMap: mergedMap, scopeNames, scopeComplete: latest?.scopeComplete === true || scopeComplete, source: latest?.source === 'agent' ? 'agent' : 'scope' });
         } finally {
           await lease?.[Symbol.asyncDispose]?.();
         }
@@ -291,7 +299,7 @@ export function apply(ctx, config = {}) {
         // No declarative preset (a single-agent deployment): the global view
         // is the whole preset view. An entry seeded from an Agent already
         // describes the preset better than the unscoped view does.
-        if (known !== undefined) return;
+        if (warm.get(presetId) !== undefined) return;
         const global = globalNames() ?? new Set();
         const toolMap = new Map();
         try {
@@ -355,8 +363,22 @@ export function apply(ctx, config = {}) {
   }
 
   function policyFileReadable() {
+    return fileReadable(policyFile);
+  }
+
+  /** Whether `path` currently names a regular file. */
+  function fileExists(path) {
     try {
-      const fd = openSync(policyFile, 'r');
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether `path` can be opened for reading (ENOENT counts as readable). */
+  function fileReadable(path) {
+    try {
+      const fd = openSync(path, 'r');
       closeSync(fd);
       return true;
     } catch (error) {
@@ -400,11 +422,7 @@ export function apply(ctx, config = {}) {
   }
 
   function policyFileExists() {
-    try {
-      return statSync(policyFile).isFile();
-    } catch {
-      return false;
-    }
+    return fileExists(policyFile);
   }
 
   function backupPolicyFile() {
@@ -425,7 +443,11 @@ export function apply(ctx, config = {}) {
   /** Keep the previous override bytes beside the file before a write. */
   function backupSummariesFile() {
     try {
-      if (summaryState.exists !== true) return false;
+      // Use the live file state, never the startup snapshot: the file may have
+      // been created or removed since then, and a stale `exists` either skipped
+      // a required backup or reported one that never happened.
+      if (!fileExists(summariesFile)) return false;
+      if (!fileReadable(summariesFile)) return false;
       copyFileSync(summariesFile, `${summariesFile}.bak`);
       return true;
     } catch (error) {
@@ -437,7 +459,8 @@ export function apply(ctx, config = {}) {
   /** Keep the previous drafting route beside the file before a write. */
   function backupDraftFile() {
     try {
-      if (draftState.exists !== true) return false;
+      if (!fileExists(draftFile)) return false;
+      if (!fileReadable(draftFile)) return false;
       copyFileSync(draftFile, `${draftFile}.bak`);
       return true;
     } catch (error) {
@@ -541,7 +564,7 @@ export function apply(ctx, config = {}) {
     const clusters = buildClusters(items.map(item => item.name));
     const payload = clusters.map(cluster => ({
       clusterId: cluster.id,
-      clusterName: cluster.name,
+      clusterName: cluster.catalogName ?? cluster.name,
       clusterHint: clusterHints[cluster.id] ?? cluster.hint ?? '',
       tools: cluster.tools.map(name => ({
         name,
@@ -675,14 +698,16 @@ export function apply(ctx, config = {}) {
   }
 
   /** Expand one replayed loader call to the tool names that existed then. */
-  function replayExpand(argumentsText) {
+  function replayExpand(presetId, argumentsText) {
     let parsed;
     try {
       parsed = typeof argumentsText === 'string' ? JSON.parse(argumentsText) : argumentsText;
     } catch {
       return [];
     }
-    const existing = globalNames() ?? new Set();
+    // Existence comes from the preset cache: a preset-scope tool never appears
+    // in the global view, and dropping it would leave the tool folded forever.
+    const existing = knownNamesFor(presetId) ?? new Set();
     const clusters = buildClusters([...existing].filter(item => item !== LOADER_TOOL));
     const wanted = new Set();
     for (const value of Array.isArray(parsed?.names) ? parsed.names : []) {
@@ -723,12 +748,20 @@ export function apply(ctx, config = {}) {
   }
 
   function writeLoadedStoreNow(sessionId, snapshot) {
-    const tmp = `${stateFile}.tmp.${process.pid}`;
+    const tmp = `${stateFile}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
     try {
       const all = readLoadedStore();
-      all[sessionId] = snapshot;
+      // Bound the fallback: only main sessions are recorded and the file is
+      // rewritten on every unlock, so an unbounded map would grow forever.
+      // Insertion order is oldest-first, and a rewritten entry keeps its slot,
+      // so dropping the leading keys evicts the least recently touched session.
+      setOwn(all, sessionId, snapshot);
+      const keys = Object.keys(all);
+      if (keys.length > MAX_STATE_SESSIONS) {
+        for (const key of keys.slice(0, keys.length - MAX_STATE_SESSIONS)) delete all[key];
+      }
       mkdirSync(dirname(stateFile), { recursive: true });
-      const fd = openSync(tmp, 'w', 0o600);
+      const fd = openSync(tmp, 'wx', 0o600);
       try {
         writeSync(fd, `${JSON.stringify(all, null, 2)}\n`);
         fsyncSync(fd);
@@ -774,6 +807,7 @@ export function apply(ctx, config = {}) {
     }
     state.view = viewNames.has(RESERVED_TOOL) && viewNames.size === 1 ? 'ptc' : viewNames.size > 0 ? 'native' : 'unknown';
 
+    let restoredByHeader = false;
     if (state.view !== 'ptc') {
       let declared;
       try {
@@ -785,26 +819,33 @@ export function apply(ctx, config = {}) {
         for (const tool of declared) {
           if (configuredDeferred.has(tool?.name)) state.loaded.add(tool.name);
         }
-        state.restored = 'header';
-        return;
+        restoredByHeader = true;
       }
     }
 
-    const replayed = replayLoads(sessionEvents(session), replayExpand);
+    // The header is a snapshot of the last request: a tool loaded after it is
+    // not there yet, so the event replay is unioned on top instead of skipped.
+    const replayed = replayLoads(sessionEvents(session), text => replayExpand(state.preset, text));
     if (replayed.readable) {
       for (const loadedName of replayed.loaded) state.loaded.add(loadedName);
-      state.restored = 'events';
+      state.restored = restoredByHeader ? 'header+events' : 'events';
+      return;
+    }
+    if (restoredByHeader) {
+      state.restored = 'header';
       return;
     }
 
-    const sessionId = String(session?.id ?? '');
-    const stored = readLoadedStore()[sessionId];
-    if (Array.isArray(stored)) {
-      for (const loadedName of stored) {
-        if (typeof loadedName === 'string') state.loaded.add(loadedName);
+    const sessionId = typeof session?.id === 'string' ? session.id : '';
+    if (sessionId.length > 0) {
+      const stored = readLoadedStore()[sessionId];
+      if (Array.isArray(stored)) {
+        for (const loadedName of stored) {
+          if (typeof loadedName === 'string') state.loaded.add(loadedName);
+        }
+        state.restored = 'store';
+        return;
       }
-      state.restored = 'store';
-      return;
     }
     state.restored = 'none';
   }
@@ -831,11 +872,12 @@ export function apply(ctx, config = {}) {
       const description = cached?.toolMap?.get(toolName)?.description;
       const row = scanCache?.descriptions?.[toolName];
       const summary = summaryFor(toolName, description ?? row ?? '', CATALOG_SUMMARIES, overrides);
-      if (summary.length > 0) summaries[toolName] = summary;
+      if (summary.length > 0) setOwn(summaries, toolName, summary);
     }
     const clusters = buildClusters(state.deferred).map(cluster => ({
       id: cluster.id,
       name: cluster.name,
+      catalogName: cluster.catalogName,
       hint: cluster.hint,
       tools: cluster.tools,
     }));
@@ -1144,7 +1186,7 @@ export function apply(ctx, config = {}) {
         state.disposeSection = prompt.section({
           name: 'tool-governance:catalog',
           order: 4900,
-          retirement: '工具治理已停止，按需工具目录不再适用。',
+          retirement: '工具治理已停止，按需工具目录不再适用；请以当前工具列表为准，不再调用 tg_load_tools。',
           text: context => {
             if (context?.agent !== undefined && context.agent.id !== agent.id) return '';
             return catalogFor(state);
@@ -1301,7 +1343,10 @@ export function apply(ctx, config = {}) {
       },
       record: state => {
         if (isSubagent(state.agent)) return;
-        writeLoadedStore(String(state.agent?.session?.id ?? ''), state.loaded);
+        // An empty id would collide every Agent into one `""` entry.
+        const sessionId = typeof state.agent?.session?.id === 'string' ? state.agent.session.id : '';
+        if (sessionId.length === 0) return;
+        writeLoadedStore(sessionId, state.loaded);
       },
       collectGuidance: (state, targets) => {
         const out = [];
@@ -1358,9 +1403,9 @@ export function apply(ctx, config = {}) {
     const rows = [...byName.values()].sort((left, right) => left.name.localeCompare(right.name));
     const names = new Set(rows.map(row => row.name));
     const descriptions = {};
-    for (const row of rows) descriptions[row.name] = row.description;
+    for (const row of rows) setOwn(descriptions, row.name, row.description);
     const frequency = {};
-    for (const [toolName, row] of Object.entries(history.tools ?? {})) frequency[toolName] = row;
+    for (const [toolName, row] of Object.entries(history.tools ?? {})) setOwn(frequency, toolName, row);
     scanCache = {
       at: new Date().toISOString(), tools: rows, names, descriptions, history, frequency,
     };
@@ -1378,6 +1423,9 @@ export function apply(ctx, config = {}) {
 
   // ── state snapshot for the Web UI ──────────────────────────────────────────
   async function presetList() {
+    // The service is injected as required, but a host without declarative
+    // presets must not turn `list()` into a runtime TypeError.
+    if (!canPresets) return [];
     try {
       const list = await agentPresets.list();
       return list.map(preset => ({ id: preset.id, name: preset.name ?? preset.id, broken: preset.broken === true, order: preset.order ?? 0 }));
@@ -1541,9 +1589,12 @@ export function apply(ctx, config = {}) {
         if (toolName === LOADER_TOOL) continue;
         const state = pp.tools[toolName] ?? 'resident';
         const row = scan.tools.find(item => item.name === toolName);
-        const freq = scan.frequency?.[toolName];
+        const freq = scan.frequency !== undefined && Object.hasOwn(scan.frequency, toolName) ? scan.frequency[toolName] : undefined;
         const description = cached?.toolMap?.get(toolName)?.description ?? scan.descriptions?.[toolName] ?? '';
-        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && liveGlobal.has(toolName) && scopeGoverns;
+        // Existence must come from the preset cache, not the current Agent
+        // view: a preset-scope tool is absent from `liveGlobal`, so the old
+        // `liveGlobal.has` test reported its fold as never effective.
+        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns;
         rows.push({
           name: toolName,
           chars: row?.chars ?? 0,
@@ -1557,7 +1608,11 @@ export function apply(ctx, config = {}) {
           upstream: upstream.has(toolName),
           stale: stale.has(toolName) || (!knownNames.has(toolName) && cached?.scopeComplete !== false),
           configured: configured.has(toolName),
+          // `active` is the fold being effective in this preset; `loaded` is
+          // the session having unlocked the tool. The panel badge needs the
+          // latter — a loaded deferred tool is still folded for new sessions.
           active: deferredActive,
+          loaded: active.some(item => item.loaded.has(toolName)),
           visibleSessions: freq?.visibleSessions ?? null,
           callSessions: freq?.callSessions ?? null,
           rate: freq !== undefined && freq.visibleSessions > 0 ? freq.callSessions / freq.visibleSessions : null,
@@ -1568,7 +1623,7 @@ export function apply(ctx, config = {}) {
         hint: clusterHintOf(cluster.id),
         tools: cluster.tools.map(item => {
           const row = rows.find(entry => entry.name === item.name);
-          return { ...item, state: row?.state ?? 'resident', reserved: row?.reserved ?? false, exempt: row?.exempt ?? false, upstream: row?.upstream ?? false, stale: row?.stale ?? false, chars: row?.chars ?? 0, configured: row?.configured ?? false, active: row?.active ?? false };
+          return { ...item, state: row?.state ?? 'resident', reserved: row?.reserved ?? false, exempt: row?.exempt ?? false, upstream: row?.upstream ?? false, stale: row?.stale ?? false, chars: row?.chars ?? 0, configured: row?.configured ?? false, active: row?.active ?? false, loaded: row?.loaded ?? false };
         }),
       }));
       // Upstream-managed rows are not resident: they enter the request only
@@ -1677,6 +1732,13 @@ export function apply(ctx, config = {}) {
     return found;
   }
 
+  /** An error carrying the HTTP status the route should report. */
+  function httpError(status, message) {
+    const error = new Error(message);
+    error.httpStatus = status;
+    return error;
+  }
+
   /** Persist one preset policy after validation and reapply its Agents. */
   function savePreset(presetId, body) {
     refreshPolicyIfNeeded();
@@ -1685,13 +1747,22 @@ export function apply(ctx, config = {}) {
     const normalized = normalizePolicy({ schemaVersion: 1, presets: { [presetId]: body } });
     if (normalized.corrupt) throw new Error('invalid preset policy');
     const next = withPreset(policy, presetId, normalized.policy.presets[presetId]);
+    // An unreadable file is a conflict with the outside world, not a bad
+    // request: report 409 so the client does not invite a retry of the body.
+    if (policyState.exists === true && policyState.readable === false) {
+      throw httpError(409, 'policy file exists but is not readable; refusing to overwrite');
+    }
     // A save may overwrite a damaged or higher-schema document the plugin
     // refused to interpret; keep the previous bytes recoverable.
     const backup = backupPolicyFile();
     if (backup !== true && policyFileExists()) {
-      throw new Error('policy file exists but cannot be backed up; refusing to overwrite');
+      throw httpError(500, 'policy file exists but cannot be backed up; refusing to overwrite');
     }
-    policy = writePolicy(policyFile, next);
+    try {
+      policy = writePolicy(policyFile, next);
+    } catch (error) {
+      throw httpError(500, `policy write failed: ${error?.message ?? error}`);
+    }
     policyStamp = policyFileStamp();
     policyState = { policy, warnings: normalized.warnings, corrupt: false, exists: true, readable: true };
     for (const state of agentStates.values()) syncAgentLoader(state);
@@ -1710,9 +1781,13 @@ export function apply(ctx, config = {}) {
       const next = { ...policy, presets };
       const backup = backupPolicyFile();
       if (backup !== true && policyFileExists()) {
-        throw new Error('policy file exists but cannot be backed up; refusing to overwrite');
+        throw httpError(500, 'policy file exists but cannot be backed up; refusing to overwrite');
       }
-      policy = writePolicy(policyFile, next);
+      try {
+        policy = writePolicy(policyFile, next);
+      } catch (error) {
+        throw httpError(500, `policy write failed: ${error?.message ?? error}`);
+      }
       policyStamp = policyFileStamp();
       policyState = { policy, warnings: [], corrupt: false, exists: true, readable: true };
       for (const state of agentStates.values()) syncAgentLoader(state);
@@ -1730,16 +1805,20 @@ export function apply(ctx, config = {}) {
     const pp = presetPolicy(policy, presetId);
     const toolsNext = {};
     for (const [toolName, value] of Object.entries(pp.tools)) {
-      if (knownNames.has(toolName)) toolsNext[toolName] = value;
+      if (knownNames.has(toolName)) setOwn(toolsNext, toolName, value);
     }
     const removed = Object.keys(pp.tools).length - Object.keys(toolsNext).length;
     if (removed === 0) return { removed: 0, backup: false };
     const next = withPreset(policy, presetId, { ...pp, tools: toolsNext });
     const backup = backupPolicyFile();
     if (backup !== true && policyFileExists()) {
-      throw new Error('policy file exists but cannot be backed up; refusing to overwrite');
+      throw httpError(500, 'policy file exists but cannot be backed up; refusing to overwrite');
     }
-    policy = writePolicy(policyFile, next);
+    try {
+      policy = writePolicy(policyFile, next);
+    } catch (error) {
+      throw httpError(500, `policy write failed: ${error?.message ?? error}`);
+    }
     policyStamp = policyFileStamp();
     policyState = { policy, warnings: [], corrupt: false, exists: true, readable: true };
     for (const state of agentStates.values()) syncAgentLoader(state);
@@ -1793,6 +1872,7 @@ export function apply(ctx, config = {}) {
           return sendError(res, 400, 'removeClusters must be an array of cluster ids');
         }
         for (const [name, value] of Object.entries(submitted ?? {})) {
+          if (!isValidToolName(name)) return sendError(res, 400, `invalid tool name ${name}`);
           if (typeof value !== 'string') return sendError(res, 400, `summary for ${name} must be a string`);
           if (codePointLength(value) > SUMMARY_MAX_LENGTH) return sendError(res, 400, `summary for ${name} exceeds ${SUMMARY_MAX_LENGTH} characters`);
         }
@@ -1807,17 +1887,22 @@ export function apply(ctx, config = {}) {
         for (const [name, value] of Object.entries(submitted ?? {})) {
           const text = value.trim();
           if (text.length === 0) delete nextEntries[name];
-          else nextEntries[name] = value;
+          else setOwn(nextEntries, name, value);
         }
         for (const name of remove ?? []) delete nextEntries[name];
         const nextClusters = { ...summaryState.clusters };
         for (const [clusterId, value] of Object.entries(submittedClusters ?? {})) {
           const text = value.trim();
           if (text.length === 0) delete nextClusters[clusterId];
-          else nextClusters[clusterId] = value;
+          else setOwn(nextClusters, clusterId, value);
         }
         for (const clusterId of removeClusters ?? []) delete nextClusters[clusterId];
         const backup = backupSummariesFile();
+        // `force`-style skip is wrong here: an existing file that could not be
+        // copied must block the overwrite, otherwise the old bytes are gone.
+        if (backup !== true && fileExists(summariesFile)) {
+          return sendError(res, 500, 'summaries file exists but cannot be backed up; refusing to overwrite');
+        }
         const result = writeSummaries(summariesFile, nextEntries, nextClusters);
         summaryState = readSummaries(summariesFile);
         // Deliberately do not touch live Agents. Their catalog text is frozen
@@ -1846,6 +1931,9 @@ export function apply(ctx, config = {}) {
           return sendError(res, 400, `lengthTier must be one of ${lengthTierList().map(spec => spec.id).join(', ')}`);
         }
         const backup = backupDraftFile();
+        if (backup !== true && fileExists(draftFile)) {
+          return sendError(res, 500, 'draft route file exists but cannot be backed up; refusing to overwrite');
+        }
         // Writing keeps the saved route: the tier is an addition to the same
         // file, not a replacement for the model choice.
         writeDraftRoute(draftFile, draftState.route, tier);
@@ -1868,6 +1956,9 @@ export function apply(ctx, config = {}) {
         }
         if (body?.reset === true) {
           const backup = backupDraftFile();
+          if (backup !== true && fileExists(draftFile)) {
+            return sendError(res, 500, 'draft route file exists but cannot be backed up; refusing to overwrite');
+          }
           // Resetting the model keeps the saved tier: the two preferences are
           // independent even though they share a file.
           writeDraftRoute(draftFile, null, draftState.lengthTier);
@@ -1898,6 +1989,9 @@ export function apply(ctx, config = {}) {
           }
         }
         const backup = backupDraftFile();
+        if (backup !== true && fileExists(draftFile)) {
+          return sendError(res, 500, 'draft route file exists but cannot be backed up; refusing to overwrite');
+        }
         writeDraftRoute(draftFile, route, draftState.lengthTier);
         draftState = readDraftRoute(draftFile);
         return sendJson(res, 200, { ok: true, route, backup, draft: draftPlan() });
@@ -1931,13 +2025,16 @@ export function apply(ctx, config = {}) {
           return sendError(res, 400, `at most ${spec.batch} tools can be drafted per request in the ${spec.id} tier`);
         }
         if (plan.enabled !== true) return sendJson(res, 501, { ok: false, reason: plan.reason, draft: plan });
+        // Cold start: `/state` has not populated the preset cache or the scan
+        // snapshot yet, so every requested tool would look description-less.
+        // Warm them here instead of returning "no description" for valid tools.
+        if (presetId !== undefined && canPresets) await ensureWarm(presetId).catch(() => {});
+        if (scanCache === undefined && canScan) await ensureScan().catch(() => {});
         const items = [];
         for (const name of requested) {
-          const description = (presetId === undefined || !canPresets
-            ? undefined
-            : warmOf(presetId)?.toolMap?.get(name)?.description)
-            ?? scanCache?.descriptions?.[name]
-            ?? '';
+          const cached = presetId === undefined || !canPresets ? undefined : warmOf(presetId)?.toolMap?.get(name)?.description;
+          const scanned = scanCache?.descriptions !== undefined && Object.hasOwn(scanCache.descriptions, name) ? scanCache.descriptions[name] : undefined;
+          const description = cached ?? scanned ?? '';
           if (typeof description === 'string' && description.length > 0) items.push({ name, description });
         }
         if (items.length === 0) return sendError(res, 400, 'no description is available for the requested tools');
@@ -2023,9 +2120,10 @@ export function apply(ctx, config = {}) {
         });
       }
       if (tail === '/rescan' && req.method === 'POST') {
-        scanCache = undefined;
-        await ensureScan(true);
-        return sendJson(res, 200, { ok: true, scan: { at: scanCache.at, available: scanCache.history?.available ?? false, sessions: scanCache.history?.sessions ?? 0 } });
+        // Never clear the cache before the new scan is stored: a concurrent
+        // GET /state or a second click would dereference `undefined`.
+        const scan = await ensureScan(true);
+        return sendJson(res, 200, { ok: true, scan: { at: scan.at, available: scan.history?.available ?? false, sessions: scan.history?.sessions ?? 0 } });
       }
       const match = /^\/presets\/([^/]+)(?:\/(clean-stale))?$/.exec(tail);
       if (match !== null) {
@@ -2056,7 +2154,7 @@ export function apply(ctx, config = {}) {
           try {
             return sendJson(res, 200, { ok: true, ...savePreset(presetId, body) });
           } catch (error) {
-            return sendError(res, 400, error?.message ?? String(error));
+            return sendError(res, error?.httpStatus ?? 400, error?.message ?? String(error));
           }
         }
         return sendError(res, 405, 'method not allowed');

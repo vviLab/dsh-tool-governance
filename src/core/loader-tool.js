@@ -5,7 +5,7 @@
  * @module tool-governance/core/loader-tool
  */
 import { LOADER_TOOL, RESERVED_TOOL } from './config.js';
-import { expandLoadRequest } from './policy.js';
+import { capAvailable, expandLoadRequest } from './policy.js';
 
 const RESULT_SCHEMA = Object.freeze({
   type: 'object',
@@ -19,7 +19,8 @@ const RESULT_SCHEMA = Object.freeze({
         type: 'object',
         properties: {
           name: { type: 'string' },
-          reason: { type: 'string', enum: ['unknown', 'disabled', 'reserved'] },
+          reason: { type: 'string', enum: ['unknown', 'disabled', 'reserved', 'batch_limit', 'empty_request', 'failed'] },
+          message: { type: 'string' },
           suggestions: { type: 'array', items: { type: 'string' } },
         },
         required: ['name', 'reason'],
@@ -27,6 +28,8 @@ const RESULT_SCHEMA = Object.freeze({
       },
     },
     available: { type: 'array', items: { type: 'string' } },
+    availableClusters: { type: 'array', items: { type: 'string' } },
+    availableTruncated: { type: 'boolean' },
     guidance: {
       type: 'array',
       items: {
@@ -64,19 +67,19 @@ function render(_args, value) {
 export function createLoaderTool({ agentState, applyAgent, environment, record, collectGuidance }) {
   return {
     name: LOADER_TOOL,
-    description: '按需加载已折叠的工具：传入单个工具名（names，单批最多 20 项）或工具簇（clusters，整簇展开不受 20 项限制），把它们的完整定义加入当前会话。支持部分成功，已加载项幂等跳过。',
+    description: '按需加载系统提示「按需加载工具目录」中列出的已折叠工具：传入工具名（names，单批最多 20 项）或工具簇标识（clusters，整簇展开不受 20 项限制），至少提供一项。加载成功后即可直接调用对应工具；若回执包含 guidance，表示该工具的使用规范，后续调用须遵循。',
     parameters: {
       type: 'object',
       properties: {
         names: {
           type: 'array',
           items: { type: 'string' },
-          description: '要解锁的工具名（可选，单批最多 20 项，去重后与 clusters 取并集）',
+          description: '要解锁的工具名（单批最多 20 项，与 clusters 至少提供一项）',
         },
         clusters: {
           type: 'array',
           items: { type: 'string' },
-          description: '要解锁的工具簇标识（可选，整簇展开不受 20 项限制）',
+          description: '要解锁的工具簇标识（整簇展开不受 20 项限制，与 names 至少提供一项）',
         },
       },
       additionalProperties: false,
@@ -108,29 +111,45 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         loaded: state.loaded,
       });
       if (result.targets.length === 0) {
-        return {
+        const emptyResp = {
           ok: result.ok,
           loaded: [],
           alreadyLoaded: result.alreadyLoaded,
           rejected: result.rejected,
           available: result.available,
         };
+        if (result.availableClusters !== undefined) emptyResp.availableClusters = result.availableClusters;
+        if (result.availableTruncated === true) emptyResp.availableTruncated = true;
+        return emptyResp;
       }
       for (const name of result.targets) state.loaded.add(name);
-      const applied = applyAgent(state);
-      if (applied === false) {
+      /** Undo the optimistic load and describe what is still available. */
+      const rollback = () => {
         for (const name of result.targets) state.loaded.delete(name);
         const fallbackAvailable = [...(env.loadable ?? [])]
           .filter(name => name !== RESERVED_TOOL && name !== LOADER_TOOL && !env.disabled.has(name) && !state.loaded.has(name))
           .sort();
-        return {
+        const capped = capAvailable(fallbackAvailable, env.clusters);
+        const failedResp = {
           ok: false,
           loaded: [],
           alreadyLoaded: result.alreadyLoaded,
-          rejected: [...result.rejected, ...result.targets.map(name => ({ name, reason: 'disabled' }))],
-          available: fallbackAvailable,
+          rejected: [...result.rejected, ...result.targets.map(name => ({ name, reason: 'failed' }))],
+          available: capped.available,
         };
+        if (capped.availableClusters !== undefined) failedResp.availableClusters = capped.availableClusters;
+        if (capped.availableTruncated === true) failedResp.availableTruncated = true;
+        return failedResp;
+      };
+      let applied;
+      try {
+        applied = applyAgent(state);
+      } catch {
+        // A throw is a failed mask just like `false`: roll back the optimistic
+        // `loaded` mutation so a retry can apply the batch again.
+        return rollback();
       }
+      if (applied === false) return rollback();
       record(state, result.targets);
       const guidance = typeof collectGuidance === 'function' ? collectGuidance(state, result.targets) : [];
       const response = {
@@ -140,6 +159,8 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         rejected: result.rejected,
         available: result.ok ? [] : result.available.filter(name => !state.loaded.has(name)),
       };
+      if (!result.ok && result.availableClusters !== undefined) response.availableClusters = result.availableClusters;
+      if (!result.ok && result.availableTruncated === true) response.availableTruncated = true;
       if (Array.isArray(guidance) && guidance.length > 0) response.guidance = guidance;
       return response;
     },

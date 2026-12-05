@@ -53,7 +53,9 @@ export function clustersWithFrequency(names, frequency) {
   return buildClusters(names).map(cluster => ({
     ...cluster,
     tools: cluster.tools.map(name => {
-      const row = frequency?.[name];
+      // `Object.hasOwn`: a tool named `constructor`/`toString` must not read a
+      // native function off the prototype and yield a NaN rate.
+      const row = frequency !== undefined && Object.hasOwn(frequency, name) ? frequency[name] : undefined;
       if (row === undefined || row.visibleSessions === 0) {
         return { name, visibleSessions: row?.visibleSessions ?? null, callSessions: row?.callSessions ?? null, rate: null };
       }

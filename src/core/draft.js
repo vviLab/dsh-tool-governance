@@ -8,6 +8,7 @@
  * @module tool-governance/core/draft
  */
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { DEFAULT_LENGTH_TIER, isLengthTier, resolveLengthTier } from './summaries.js';
 
@@ -107,8 +108,9 @@ export function writeDraftRoute(path, route, lengthTier) {
   if (clean === undefined && tier === DEFAULT_LENGTH_TIER) {
     try {
       rmSync(path, { force: true });
-    } catch {
-      // Removing an already-absent file is the desired state.
+    } catch (error) {
+      // `force` only suppresses ENOENT; surface real filesystem failures.
+      throw error;
     }
     return { written: false, lengthTier: tier };
   }
@@ -119,9 +121,9 @@ export function writeDraftRoute(path, route, lengthTier) {
     lengthTier: tier,
   };
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp.${process.pid}`;
+  const tmp = `${path}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
   try {
-    const fd = openSync(tmp, 'w', 0o600);
+    const fd = openSync(tmp, 'wx', 0o600);
     try {
       writeSync(fd, `${JSON.stringify(document, null, 2)}\n`);
       fsyncSync(fd);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
+  MAX_AVAILABLE_HINT,
   MAX_LOAD_BATCH,
   catalogText,
   expandLoadRequest,
@@ -10,6 +11,7 @@ import {
   isForkedSubagent,
   isSubagent,
   presetOnlySets,
+  sectionsForTools,
   shouldGovernAgent,
   summarize,
   summaryFor,
@@ -76,20 +78,24 @@ test('presetOnlySets denies every global tool except kept names and the preset v
   assert.deepEqual(sets.kept, ['bash', 'maid_put', 'read']);
 });
 
-test('expandLoadRequest is atomic on unknown names', () => {
+test('expandLoadRequest applies the valid subset of a partially unknown request', () => {
   const result = expandLoadRequest({
     names: ['read', 'nope'],
     clusters: ['multi-agent'],
     clusterList: [{ id: 'multi-agent', tools: ['workflow', 'subagent'] }],
     existing,
+    loadable: new Set(['read', 'workflow']),
     disabled: new Set(),
     loaded: new Set(['read']),
   });
+  // Partial success, not all-or-nothing: `read` was already loaded, `workflow`
+  // is loadable, and only `nope` / `subagent` are rejected.
   assert.equal(result.ok, false);
-  assert.deepEqual(result.loaded, []);
+  assert.deepEqual(result.loaded, ['workflow']);
+  assert.deepEqual(result.alreadyLoaded, ['read']);
   assert.deepEqual(result.rejected, [
     { name: 'nope', reason: 'unknown' },
-    { name: 'subagent', reason: 'unknown' },
+    { name: 'subagent', reason: 'unknown', suggestions: ['multi-agent'] },
   ]);
 });
 
@@ -152,17 +158,54 @@ test('expandLoadRequest rejects a tool the Agent cannot reach even when the pres
   assert.deepEqual(result.available, []);
 });
 
-test('expandLoadRequest rejects a batch over the ceiling', () => {
+test('expandLoadRequest rejects a batch over the ceiling with batch_limit', () => {
   const many = Array.from({ length: MAX_LOAD_BATCH + 1 }, (_, index) => `tool_${index}`);
   const result = expandLoadRequest({
     names: many,
     clusterList: [],
     existing: new Set(many),
+    loadable: new Set(many),
     disabled: new Set(),
     loaded: new Set(),
   });
   assert.equal(result.ok, false);
   assert.equal(result.loaded.length, 0);
+  assert.equal(result.rejected.length, 1);
+  assert.equal(result.rejected[0].name, 'names');
+  assert.equal(result.rejected[0].reason, 'batch_limit');
+  assert.match(result.rejected[0].message, /clusters/);
+});
+
+test('expandLoadRequest rejects an empty request with empty_request', () => {
+  const result = expandLoadRequest({
+    names: [],
+    clusters: [],
+    clusterList: [{ id: 'pdf', tools: ['read_pdf'] }],
+    existing: new Set(['read_pdf']),
+    loadable: new Set(['read_pdf']),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.rejected.length, 1);
+  assert.equal(result.rejected[0].reason, 'empty_request');
+  assert.deepEqual(result.available, ['read_pdf']);
+});
+
+test('expandLoadRequest caps available list and exposes availableClusters when loadable exceeds ceiling', () => {
+  const many = Array.from({ length: MAX_AVAILABLE_HINT + 10 }, (_, i) => `mcp__big__t_${String(i).padStart(2, '0')}`);
+  const result = expandLoadRequest({
+    names: ['ghost'],
+    clusterList: [{ id: 'mcp:big', tools: many }],
+    existing: new Set(many),
+    loadable: new Set(many),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.available.length, MAX_AVAILABLE_HINT);
+  assert.equal(result.availableTruncated, true);
+  assert.deepEqual(result.availableClusters, ['mcp:big']);
 });
 
 test('expandLoadRequest supports partial success with close-name suggestions', () => {
@@ -215,18 +258,49 @@ test('catalogText renders cluster hints and names/clusters loading strategy', ()
 
 test('catalogText lists clusters with summaries and never reads the loaded set', () => {
   const first = catalogText({
-    clusters: [{ id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] }],
-    summaries: { workflow: '运行多代理工作流。' },
+    clusters: [
+      { id: 'core', name: '核心高频常驻候选', catalogName: '核心文件与命令', hint: '读写文件、执行命令或检索网页等核心操作', tools: ['bash'] },
+      { id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] },
+      { id: 'auto:solo', name: '自动归簇 · solo', tools: ['solo'] },
+    ],
+    summaries: {
+      bash: '执行 shell 命令（返回 stdout）',
+      workflow: '运行多代理工作流。',
+      solo: '独立工具能力',
+    },
   });
+  assert.match(first, /^## 按需加载工具目录\n/);
+  assert.match(first, /未解锁前不可调用/);
+  assert.match(first, /加载成功后可直接调用/);
+  assert.match(first, /核心文件与命令 \[clusters: core\]/);
+  assert.doesNotMatch(first, /核心高频常驻候选/);
+  assert.match(first, /bash — 执行 shell 命令（返回 stdout）/);
   assert.match(first, /multi-agent/);
-  assert.match(first, /workflow（运行多代理工作流。）/);
+  assert.match(first, /workflow — 运行多代理工作流。/);
+  assert.match(first, /\n- solo — 独立工具能力$/);
+  assert.doesNotMatch(first, /自动归簇 · solo/);
   assert.match(first, /tg_load_tools/);
   const second = catalogText({
-    clusters: [{ id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] }],
-    summaries: { workflow: '运行多代理工作流。' },
+    clusters: [
+      { id: 'core', name: '核心高频常驻候选', catalogName: '核心文件与命令', hint: '读写文件、执行命令或检索网页等核心操作', tools: ['bash'] },
+      { id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] },
+      { id: 'auto:solo', name: '自动归簇 · solo', tools: ['solo'] },
+    ],
+    summaries: {
+      bash: '执行 shell 命令（返回 stdout）',
+      workflow: '运行多代理工作流。',
+      solo: '独立工具能力',
+    },
   });
   assert.equal(first, second);
   assert.equal(catalogText({ clusters: [], summaries: {} }), '');
+  // Explicit null clusterHints must not throw, and custom hint on a singleton auto cluster avoids adjacent parentheses.
+  const withNullHints = catalogText({
+    clusters: [{ id: 'auto:solo', name: '自动归簇 · solo', hint: '独立场景', tools: ['solo'] }],
+    summaries: { solo: '执行任务（支持参数）' },
+    clusterHints: null,
+  });
+  assert.match(withNullHints, /\n- solo — 执行任务（支持参数）；适用场景：独立场景$/);
 });
 
 test('summarize keeps a first sentence that fits the character budget', () => {
@@ -300,6 +374,11 @@ test('hiddenStaticSections withdraws a group as soon as one member is masked', (
   const partial = hiddenStaticSections(new Set(['job_kill']));
   assert.equal(partial.has('tool:jobs'), true);
   assert.equal(partial.has('tool:goal'), false);
+  // One MCP server's tools live in a static section keyed by server name.
+  const mcp = hiddenStaticSections(new Set(['mcp__srv__lookup']));
+  assert.equal(mcp.has('mcp:srv:tools'), true);
+  const loadedMcp = sectionsForTools(['mcp__srv__lookup']);
+  assert.equal(loadedMcp.includes('mcp:srv:tools'), true);
 });
 
 test('isSubagent reads the session header without breaking on absence', () => {

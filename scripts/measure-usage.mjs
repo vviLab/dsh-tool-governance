@@ -13,38 +13,11 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { zstdDecompressSync } from 'node:zlib';
+import { decodeZstdFrames } from '../src/core/sessions.js';
 
-const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+const CATALOG_HEADING_RE = /(?:^|\n)(## 按需加载工具目录)(?:\n|$)/u;
 const CATALOG_MARKER = '以下工具的完整定义未在本次会话中常驻';
 const SDK_MARKER = 'declare const tools';
-
-/** Decode concatenated zstd frames. */
-function decode(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return '';
-  const offsets = [];
-  let index = buffer.indexOf(ZSTD_MAGIC, 0);
-  while (index !== -1) {
-    offsets.push(index);
-    index = buffer.indexOf(ZSTD_MAGIC, index + 4);
-  }
-  const parts = [];
-  for (let i = 0; i < offsets.length; i += 1) {
-    const start = offsets[i];
-    for (let j = i + 1; j <= offsets.length; j += 1) {
-      const end = j < offsets.length ? offsets[j] : buffer.length;
-      if (end <= start) continue;
-      try {
-        parts.push(zstdDecompressSync(buffer.subarray(start, end)).toString('utf8'));
-        i = j - 1;
-        break;
-      } catch {
-        // Either this end cut inside a real frame, or `start` was not a frame.
-      }
-    }
-  }
-  return parts.join('');
-}
 
 function payloadOf(event) {
   return event?.data !== undefined && event.data !== null && typeof event.data === 'object' ? event.data : event;
@@ -71,7 +44,10 @@ function messageBlocks(message) {
  * markdown/XML block) instead of reading to the end of the prompt.
  */
 function measureCatalogInBlock(block) {
-  const start = block.indexOf(CATALOG_MARKER);
+  const headingMatch = CATALOG_HEADING_RE.exec(block);
+  const start = headingMatch !== null
+    ? headingMatch.index + (headingMatch[0].startsWith('\n') ? 1 : 0)
+    : block.indexOf(CATALOG_MARKER);
   if (start === -1) return null;
   const tail = block.slice(start);
   const lines = tail.split('\n');
@@ -250,7 +226,7 @@ async function main() {
     return;
   }
   const buffer = await readFile(path);
-  const events = decode(buffer)
+  const events = decodeZstdFrames(buffer)
     .split('\n')
     .filter(line => line.length > 0)
     .flatMap(line => {

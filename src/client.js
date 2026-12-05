@@ -1137,12 +1137,14 @@ window.__ModuleLoader__.load({
             method: 'PUT',
             body: JSON.stringify(draft),
           })
+          if (!alive.current) return
           const ok = await load(preset.id)
           if (ok) setMessage({ tone: 'ok', text: '已保存，活动会话将在下一步生效。' })
         } catch (error) {
+          if (!alive.current) return
           setMessage({ tone: 'error', text: `保存失败：${String(error?.message ?? error)}` })
         } finally {
-          setBusy(false)
+          if (alive.current) setBusy(false)
         }
       }, [draft, load, preset])
 
@@ -1157,12 +1159,14 @@ window.__ModuleLoader__.load({
         setMessage(undefined)
         try {
           await request('/rescan', { method: 'POST' })
+          if (!alive.current) return
           const ok = await load()
           if (ok) setMessage({ tone: 'ok', text: '环境已重新扫描。' })
         } catch (error) {
+          if (!alive.current) return
           setMessage({ tone: 'error', text: `重扫失败：${String(error?.message ?? error)}` })
         } finally {
-          setBusy(false)
+          if (alive.current) setBusy(false)
         }
       }, [load])
 
@@ -1171,6 +1175,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           const result = await request(`/presets/${encodeURIComponent(preset.id)}/clean-stale`, { method: 'POST' })
+          if (!alive.current) return
           const ok = await load(preset.id)
           if (ok) {
             setMessage({
@@ -1181,9 +1186,10 @@ window.__ModuleLoader__.load({
             })
           }
         } catch (error) {
+          if (!alive.current) return
           setMessage({ tone: 'error', text: `清理失败：${String(error?.message ?? error)}` })
         } finally {
-          setBusy(false)
+          if (alive.current) setBusy(false)
         }
       }, [load, preset])
 
@@ -1225,15 +1231,18 @@ window.__ModuleLoader__.load({
         setMessage(undefined)
         try {
           await request('/rescan', { method: 'POST' })
+          if (!alive.current) return false
           const ok = await load()
           if (!ok) return false
+          if (!alive.current) return false
           if (nextStep !== undefined) setWizardStep(nextStep)
           return true
         } catch (error) {
+          if (!alive.current) return false
           setMessage({ tone: 'error', text: `环境扫描失败：${String(error?.message ?? error)}` })
           return false
         } finally {
-          setInitBusy(false)
+          if (alive.current) setInitBusy(false)
         }
       }
 
@@ -1242,7 +1251,7 @@ window.__ModuleLoader__.load({
         // regular view, and the next open lands back in the wizard.
         if (!scanned) {
           const ok = await initScan()
-          if (!ok) return
+          if (!ok || !alive.current) return
         }
         setWizardOpen(false)
         setMessage({ tone: 'warn', text: '已跳过初始化：未写入配置，所有预设保持直通零干预。' })
@@ -1335,6 +1344,7 @@ window.__ModuleLoader__.load({
         try {
           const payload = initializePayload(initTargets, initDraftOf)
           const result = await request('/initialize', { method: 'POST', body: JSON.stringify(payload) })
+          if (!alive.current) return
           const firstGoverned = initTargets.find(item => initDraftOf(item).mode === 'governance')
           const suffix = result?.backup ? '（原配置已备份为 tool-governance.json.bak）' : ''
           const ok = await load('*')
@@ -1354,9 +1364,10 @@ window.__ModuleLoader__.load({
           })
           setJumpSummary(false)
         } catch (error) {
+          if (!alive.current) return
           setMessage({ tone: 'error', text: `初始化失败：${String(error?.message ?? error)}` })
         } finally {
-          setInitBusy(false)
+          if (alive.current) setInitBusy(false)
         }
       }
 
@@ -1623,7 +1634,11 @@ window.__ModuleLoader__.load({
                       isCollapsed ? null : cluster.tools.map(item => {
                         const current = draftStateOf(item)
                         const badges = []
-                        if (current === 'deferred' && item.active) badges.push(h('span', { key: 'active', style: styles.badge(TOKEN.brand) }, '已加载'))
+                        // `active` means the fold is effective; only `loaded`
+                        // means this session unlocked the tool. Showing 已加载
+                        // for every effectively folded row was wrong for all
+                        // deferred tools that no session had unlocked.
+                        if (current === 'deferred' && item.loaded) badges.push(h('span', { key: 'active', style: styles.badge(TOKEN.brand) }, '已加载'))
                         if (item.exempt) badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: '豁免：注册在 agent 自有层，不受本插件治理' }, '豁免'))
                         if (item.stale) badges.push(h('span', { key: 'stale', style: styles.badge(TOKEN.warn) }, '已失效'))
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
@@ -1684,7 +1699,11 @@ window.__ModuleLoader__.load({
           ? h('div', { style: styles.alert(TOKEN.warn) },
               `当前展示已保存的 ${deferredSaved.length} 项；「工具列表」改动保存后同步。`)
           : null,
+        // Remount on preset switch: the studio owns per-preset busy/progress
+        // state and an unmount cancels its in-flight writers instead of
+        // letting one preset's result land under another preset's tab.
         h(SummaryStudio, {
+          key: preset?.id ?? 'none',
           preset,
           rows,
           catalog: preset?.catalog,
@@ -1765,6 +1784,11 @@ window.__ModuleLoader__.load({
             className: 'dsh-tg-ghost-select is-preset',
             value: preset?.id ?? '',
             'aria-label': '选择要配置的 Agent 预设',
+            // Switching while a summary save/draft is in flight would mix the
+            // old preset's progress into the new tab; the studio is remounted
+            // on switch, so block the switch instead of losing that work.
+            disabled: summaryBusy,
+            title: summaryBusy ? '摘要保存或起草进行中，完成后可切换预设' : undefined,
             onChange: event => {
               setActiveId(event.target.value)
               setMessage(undefined)
@@ -2089,10 +2113,11 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Initialization wizard (spec v1.29 §2.7.1 item 10, prototype
-       * `docs/ui-demo/init-wizard-demo.html`). Three steps: inventory the
-       * environment, pick a conservative per-preset policy, then confirm and
-       * write the whole document through one atomic request.
+       * Initialization wizard (spec v1.29 §2.7.1 item 10; the interactive
+       * prototype lives at `docs/ui-demo/settings-panel-demo.html`). Three
+       * steps: inventory the environment, pick a conservative per-preset
+       * policy, then confirm and write the whole document through one atomic
+       * request.
        */
       const renderWizard = () => {
         const reentry = configExists
@@ -2755,6 +2780,9 @@ window.__ModuleLoader__.load({
       const [routing, setRouting] = useState(false)
       const [plan, setPlan] = useState({ enabled: false, reason: '' })
       const [previewMode, setPreviewMode] = useState('raw')
+      // A corrupt or partially invalid override file must be visible: silently
+      // showing an empty table made the user think their summaries vanished.
+      const [loadWarnings, setLoadWarnings] = useState([])
       const alive = useRef(true)
 
       const drafts = controlledDrafts ?? (localDraftsByPreset[preset?.id] ?? {})
@@ -2832,6 +2860,12 @@ window.__ModuleLoader__.load({
           setSaved(entries)
           setSavedClusters(data?.clusters ?? {})
           setPlan(data?.draft ?? { enabled: false, reason: '' })
+          const warnings = []
+          if (data?.corrupt === true) warnings.push('摘要覆盖表损坏或版本不兼容，当前未加载任何覆盖。')
+          for (const warning of Array.isArray(data?.warnings) ? data.warnings : []) {
+            if (typeof warning === 'string' && warning.length > 0) warnings.push(warning)
+          }
+          setLoadWarnings(warnings)
           setStatus('ready')
         } catch (error) {
           if (alive.current) {
@@ -3127,9 +3161,13 @@ window.__ModuleLoader__.load({
       }, [actionsRef, save, discard, dirty])
 
       if (status === 'loading') return h('p', { style: styles.hint }, '正在读取摘要覆盖表…')
-      if (deferred.length === 0) return h('p', { style: styles.hint }, '当前 Preset 没有已保存的按需披露工具，目录为空。')
+      const warningBanner = loadWarnings.length === 0
+        ? null
+        : h('div', { style: styles.alert(TOKEN.warn) }, loadWarnings.join(' '))
+      if (deferred.length === 0) return h('div', null, warningBanner, h('p', { style: styles.hint }, '当前 Preset 没有已保存的按需披露工具，目录为空。'))
 
       return h('div', { style: styles.card },
+        warningBanner,
         h('div', { className: 'dsh-tg-scope-hint' },
           h('span', { style: { fontWeight: 600 } }, '摘要挡位'),
           h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '摘要挡位' },

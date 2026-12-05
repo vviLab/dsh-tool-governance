@@ -7,6 +7,7 @@
  * @module tool-governance/core/config
  */
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 /** Supported policy schema version. */
@@ -36,6 +37,23 @@ export function emptyPolicy() {
 }
 
 /**
+ * Define an own enumerable data property, even for `__proto__`.
+ *
+ * `target[key] = value` routes `__proto__` through the prototype setter, which
+ * either silently drops the entry or pollutes the prototype. A plain-object
+ * result (not `Object.create(null)`) keeps `deepStrictEqual` and JSON output
+ * identical for every normal key.
+ * @param {object} target - object to mutate.
+ * @param {string} key - property name.
+ * @param {unknown} value - property value.
+ * @returns {object} `target`.
+ */
+export function setOwn(target, key, value) {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+  return target;
+}
+
+/**
  * Resolve the policy file for one profile directory.
  * @param {string | undefined} profileDir - `ctx.profileContext.dir` when available.
  * @param {string | undefined} profileName - `ctx.profileContext.name`.
@@ -46,7 +64,8 @@ export function policyPath(profileDir, profileName, home) {
   if (typeof profileDir === 'string' && profileDir.length > 0) {
     return join(profileDir, 'tool-governance.json');
   }
-  return join(home, 'profiles', profileName ?? 'web', 'tool-governance.json');
+  const name = typeof profileName === 'string' && profileName.length > 0 ? profileName : 'web';
+  return join(home, 'profiles', name, 'tool-governance.json');
 }
 
 /** One string array cleaned of empty strings, duplicates, and reserved names. */
@@ -71,6 +90,7 @@ function stringList(value) {
  */
 function normalizePreset(raw, presetId, warnings) {
   const source = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  if (source !== raw) warnings.push(`preset "${presetId}" is not an object, treated as passthrough`);
   let mode = source.mode;
   if (!MODES.includes(mode)) {
     if (mode !== undefined) warnings.push(`preset "${presetId}": unknown mode ${JSON.stringify(mode)}, fell back to passthrough`);
@@ -90,6 +110,8 @@ function normalizePreset(raw, presetId, warnings) {
     if (source.tools === null || typeof source.tools !== 'object' || Array.isArray(source.tools)) {
       warnings.push(`preset "${presetId}": "tools" is not an object, ignored`);
     } else {
+      // `setOwn` (not `tools[name] = state`): a configured tool named
+      // `__proto__` must become data, not a prototype assignment.
       const tools = {};
       for (const [name, state] of Object.entries(source.tools)) {
         if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
@@ -97,7 +119,7 @@ function normalizePreset(raw, presetId, warnings) {
           warnings.push(`preset "${presetId}": tool "${name}" has unknown state ${JSON.stringify(state)}, treated as resident`);
           continue;
         }
-        if (state !== 'resident') tools[name] = state;
+        if (state !== 'resident') setOwn(tools, name, state);
       }
       out.tools = tools;
     }
@@ -138,6 +160,9 @@ export function validatePresetBody(body) {
     const value = body[key];
     if (value !== undefined && (!Array.isArray(value) || value.some(item => typeof item !== 'string'))) {
       problems.push(`${key} must be an array of strings`);
+    } else if (Array.isArray(value) && value.some(item => item.trim().length === 0)) {
+      // An empty prefix would match every tool name, so it is not a harmless typo.
+      problems.push(`${key} must not contain an empty entry`);
     }
   }
   return problems;
@@ -164,6 +189,8 @@ export function normalizePolicy(raw) {
     warnings.push(`policy schemaVersion ${JSON.stringify(raw.schemaVersion)} is not ${SCHEMA_VERSION}; running with zero intervention`);
     return { policy: emptyPolicy(), warnings, corrupt: true };
   }
+  // `setOwn` below: a preset literally named `__proto__` must be a data
+  // entry, never an assignment into `Object.prototype`.
   const presets = {};
   if (raw.presets !== undefined) {
     if (raw.presets === null || typeof raw.presets !== 'object' || Array.isArray(raw.presets)) {
@@ -172,7 +199,7 @@ export function normalizePolicy(raw) {
     }
     for (const [presetId, preset] of Object.entries(raw.presets)) {
       if (presetId.trim().length === 0) continue;
-      presets[presetId] = normalizePreset(preset, presetId, warnings);
+      setOwn(presets, presetId, normalizePreset(preset, presetId, warnings));
     }
   }
   const policy = { schemaVersion: SCHEMA_VERSION, presets };
@@ -233,9 +260,11 @@ export function writePolicy(path, policy) {
     presets: policy.presets ?? {},
   };
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp.${process.pid}`;
+  // Unpredictable name + O_EXCL: two writers (or a pre-created symlink) can
+  // never share or hijack the temporary file.
+  const tmp = `${path}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
   try {
-    const fd = openSync(tmp, 'w', 0o600);
+    const fd = openSync(tmp, 'wx', 0o600);
     try {
       writeSync(fd, `${JSON.stringify(document, null, 2)}\n`);
       fsyncSync(fd);

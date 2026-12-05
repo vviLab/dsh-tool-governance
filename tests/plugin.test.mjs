@@ -1605,7 +1605,7 @@ test('a PTC resume replays tg_load_tools dispatches and skips failed ones', asyn
             name: 'tg_load_tools',
             isError: false,
             arguments: { names: ['async_parse_pdf'] },
-            result: { ok: true, loaded: ['async_parse_pdf'], alreadyLoaded: [] },
+            content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['async_parse_pdf'], alreadyLoaded: [] }) }],
           },
         },
         {
@@ -1614,7 +1614,7 @@ test('a PTC resume replays tg_load_tools dispatches and skips failed ones', asyn
             name: 'tg_load_tools',
             isError: true,
             arguments: { names: ['plugin_manager'] },
-            result: { ok: true, loaded: ['plugin_manager'] },
+            content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['plugin_manager'] }) }],
           },
         },
       ],
@@ -1648,7 +1648,7 @@ test('restore falls back to snapshotEvents when session.events throws', async ()
             name: 'tg_load_tools',
             isError: false,
             arguments: { names: ['async_parse_pdf'] },
-            result: { ok: true, loaded: ['async_parse_pdf'], alreadyLoaded: [] },
+            content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['async_parse_pdf'], alreadyLoaded: [] }) }],
           },
         },
       ],
@@ -1784,8 +1784,10 @@ test('a deferred tool group loses its static section and keeps it withdrawn afte
     assert.equal(first.sections.find(section => section.name === 'tool:jobs').text, '');
 
     const catalog = host.catalog(agent);
-    assert.match(catalog, /unknown tool/);
+    assert.match(catalog, /^## 按需加载工具目录\n/);
+    assert.match(catalog, /未解锁前不可调用/);
     assert.match(catalog, /job_kill/);
+    assert.match(host.sections[0].retirement, /不再调用 tg_load_tools/);
 
     const loaded = await loader(host, agent).execute({ clusters: ['jobs'] }, { agent });
     assert.deepEqual(loaded.loaded.sort(), ['job_kill', 'job_list', 'job_output']);
@@ -2516,7 +2518,7 @@ test('tg_load_tools rolls back state.loaded and returns ok:false when restrict f
     const result = await loader.execute({ names: ['workflow'] }, { agent });
     assert.equal(result.ok, false);
     assert.deepEqual(result.loaded, []);
-    assert.deepEqual(result.rejected, [{ name: 'workflow', reason: 'disabled' }]);
+    assert.deepEqual(result.rejected, [{ name: 'workflow', reason: 'failed' }]);
     assert.equal(result.available.includes('workflow'), true);
     // Subsequent call after restrict recovers must actually load workflow, not report alreadyLoaded.
     const retry = await loader.execute({ names: ['workflow'] }, { agent });
@@ -2700,6 +2702,60 @@ test('native session restores loaded tools from session.requestHeader().tools', 
   }
 });
 
+test('native session unions the request header with later loader events', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1', {
+      requestHeader: { tools: [{ name: 'bash' }, { name: 'workflow' }] },
+      events: [
+        { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["web_fetch"]}' } },
+        { type: 'tool/result', data: { message: { source: { callId: 'c1' }, isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['web_fetch'] }) }] } } },
+      ],
+    });
+    // workflow came from the header, web_fetch from a load after that request:
+    // neither may stay masked just because the other source is present.
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a preset-scope deferred tool reports an effective fold and a separate loaded flag', async () => {
+  const host = makeHost({
+    presetScoped: true,
+    tools: [...CORE_TOOLS, 'preset_only_tool'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { preset_only_tool: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const read = async () => {
+      const response = fakeResponse();
+      await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+      return JSON.parse(response.body).presets.find(preset => preset.id === 'standard');
+    };
+    // The tool exists only in the preset scope, never in the global view. The
+    // old `liveGlobal.has` test called this fold ineffective.
+    const before = await read();
+    const rowBefore = before.rows.find(row => row.name === 'preset_only_tool');
+    assert.equal(rowBefore.active, true);
+    assert.equal(rowBefore.loaded, false);
+    await loader(host, agent).execute({ names: ['preset_only_tool'] }, { agent });
+    const after = await read();
+    const rowAfter = after.rows.find(row => row.name === 'preset_only_tool');
+    assert.equal(rowAfter.active, true);
+    assert.equal(rowAfter.loaded, true);
+  } finally {
+    host.dispose();
+  }
+});
+
 test('backup failure refuses to overwrite an existing policy on save and initialize', async () => {
   const host = makeHost({
     policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
@@ -2716,7 +2772,7 @@ test('backup failure refuses to overwrite an existing policy on save and initial
       fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'passthrough', tools: {} }),
       put,
     );
-    assert.equal(put.status, 400);
+    assert.equal(put.status, 500, 'a filesystem failure to back up is a server error, not a bad request');
     assert.equal(readFileSync(file, 'utf8'), beforeBytes);
 
     const init = fakeResponse();
@@ -2739,7 +2795,7 @@ test('cluster hints persist via PUT /summaries, stay frozen per session, and app
     apply(host.ctx, {});
     const liveAgent = await host.createAgentAsync('a1');
     const beforeText = host.sections[0].text({ agent: liveAgent });
-    assert.match(beforeText, /多代理与工作流 \[clusters: multi-agent\]（需要拆分子任务并行执行、派生子代理或编排工作流时加载）/);
+    assert.match(beforeText, /多代理与工作流 \[clusters: multi-agent\]（拆分子任务并行执行、派生子代理或编排工作流）/);
 
     const put = fakeResponse();
     await host.routes[0].handler(

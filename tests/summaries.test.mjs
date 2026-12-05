@@ -39,6 +39,21 @@ test('normalizeSummary collapses whitespace, drops control characters and trims'
   assert.equal(normalizeSummary(42), '');
 });
 
+test('a __proto__ tool name stays a data key in the override table', () => {
+  const { dir, file } = tempFile();
+  try {
+    const entries = JSON.parse('{"__proto__":"原型键摘要"}');
+    writeSummaries(file, entries);
+    const read = readSummaries(file);
+    assert.equal(Object.getPrototypeOf(read.entries), Object.prototype);
+    assert.equal(Object.hasOwn(read.entries, '__proto__'), true);
+    assert.equal(read.entries.__proto__, '原型键摘要');
+    assert.equal(Object.prototype['原型键摘要'], undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('writeSummaries round trips and removes the file when the map is empty', () => {
   const { dir, file } = tempFile();
   try {

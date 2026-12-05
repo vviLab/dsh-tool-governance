@@ -8,6 +8,9 @@ import { RESERVED_TOOL, LOADER_TOOL } from './config.js';
 /** Loader batch ceiling from the §2.5.1 contract. */
 export const MAX_LOAD_BATCH = 20;
 
+/** Maximum number of tool names returned in `available` on a rejected load. */
+export const MAX_AVAILABLE_HINT = 30;
+
 /**
  * Whether an Agent is a subagent (not the main conversation).
  * @param {{ session?: { header?: object } }} agent - Agent handle.
@@ -165,15 +168,19 @@ function lastClauseCut(text, max) {
 
 /** Cut a prefix back to its last balanced point, dropping a dangling opener. */
 function trimToBalanced(text) {
+  const openers = { '(': ')', '（': '）', '[': ']', '【': '】' };
+  const closers = new Set([')', '）', ']', '】']);
   let out = text;
   for (let guard = 0; guard < 4; guard += 1) {
     const stack = [];
     let closed = false;
     for (let i = 0; i < out.length; i += 1) {
       const char = out[i];
-      if (char === '(' || char === '（' || char === '[' || char === '【') stack.push(i);
-      else if (char === ')' || char === '）' || char === ']' || char === '】') {
-        if (stack.length === 0) {
+      if (Object.hasOwn(openers, char)) stack.push({ index: i, closer: openers[char] });
+      else if (closers.has(char)) {
+        // A closer must match the innermost opener; `(]` is not balanced.
+        const top = stack[stack.length - 1];
+        if (top === undefined || top.closer !== char) {
           out = out.slice(0, i).replace(TRAILING_NOISE, '');
           closed = true;
           break;
@@ -183,7 +190,7 @@ function trimToBalanced(text) {
     }
     if (closed) continue;
     if (stack.length === 0) return out;
-    out = out.slice(0, stack[0]).replace(TRAILING_NOISE, '');
+    out = out.slice(0, stack[0].index).replace(TRAILING_NOISE, '');
   }
   return out;
 }
@@ -275,44 +282,55 @@ export function catalogText({ clusters, summaries, clusterHints = {} }) {
   for (const cluster of clusters) {
     if (cluster.tools.length === 0) continue;
     const items = cluster.tools.map(name => {
-      const summary = summaries[name];
-      return summary !== undefined && summary.length > 0 ? `${name}（${summary}）` : name;
+      // `Object.hasOwn`: a tool named `constructor` or `toString` must not
+      // pick up a native function from the prototype instead of its summary.
+      const summary = Object.hasOwn(summaries, name) ? summaries[name] : undefined;
+      return summary !== undefined && summary.length > 0 ? `${name} — ${summary}` : name;
     });
-    const override = clusterHints?.[cluster.id];
+    const override = clusterHints != null && Object.hasOwn(clusterHints, cluster.id) ? clusterHints[cluster.id] : undefined;
     const hint = typeof override === 'string' && override.trim().length > 0
       ? override.trim()
       : (typeof cluster.hint === 'string' ? cluster.hint.trim() : '');
+    if (typeof cluster.id === 'string' && cluster.id.startsWith('auto:') && cluster.tools.length === 1) {
+      rows.push(hint.length > 0 ? `- ${items[0]}；适用场景：${hint}` : `- ${items[0]}`);
+      continue;
+    }
+    const label = typeof cluster.catalogName === 'string' && cluster.catalogName.trim().length > 0
+      ? cluster.catalogName.trim()
+      : cluster.name;
     const head = hint.length > 0
-      ? `- ${cluster.name} [clusters: ${cluster.id}]（${hint}）`
-      : `- ${cluster.name} [clusters: ${cluster.id}]`;
+      ? `- ${label} [clusters: ${cluster.id}]（${hint}）`
+      : `- ${label} [clusters: ${cluster.id}]`;
     rows.push(`${head}：${items.join('；')}`);
   }
   if (rows.length === 0) return '';
   return [
-    '以下工具的完整定义未在本次会话中常驻，需要时再加载。',
-    `直接调用本目录中的工具会返回 unknown tool；必须先调用 ${LOADER_TOOL} 解锁。`,
-    `加载方式：调用 ${LOADER_TOOL}，明确只需单个工具传 names（单批最多 ${MAX_LOAD_BATCH} 项），涉及配套多步操作或整套扩展能力传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制）。`,
-    '已经出现在当前工具列表中的工具不要重复加载；重复加载会幂等返回已装载项，不会改变工具集。',
+    '## 按需加载工具目录',
+    '以下工具的完整定义未在本次会话中常驻，未解锁前不可调用；需要时再加载。',
+    `加载方式：调用 ${LOADER_TOOL}，明确只需单个工具传 names（单批最多 ${MAX_LOAD_BATCH} 项），涉及配套多步操作或整套扩展能力传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制）。加载成功后可直接调用。`,
+    '已在当前工具列表中的工具无需重复加载。',
     '',
     ...rows,
   ].join('\n');
 }
 
-/** Levenshtein edit distance between two ASCII/Unicode strings. */
+/** Levenshtein edit distance between two strings, counted in code points. */
 function editDistance(a, b) {
   if (a === b) return 0;
-  if (a.length === 0) return b.length;
-  if (b.length === 0) return a.length;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  if (left.length === 0) return right.length;
+  if (right.length === 0) return left.length;
+  let prev = Array.from({ length: right.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= left.length; i += 1) {
     const curr = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+    for (let j = 1; j <= right.length; j += 1) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
       curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
     }
     prev = curr;
   }
-  return prev[b.length];
+  return prev[right.length];
 }
 
 /** Split an identifier into lowercase semantic tokens. */
@@ -362,6 +380,28 @@ export function suggestNames(raw, candidates, limit = 3) {
 }
 
 /**
+ * Cap the `available` hint list on rejected loads so large MCP catalogs do not
+ * flood the tool result. When truncated, also return the loadable cluster ids.
+ * @param {string[]} names - sorted remaining loadable tool names.
+ * @param {Array<{ id: string, tools: string[] }> | undefined} clusterList - current clusters.
+ * @param {number} [limit] - maximum tool names to include.
+ * @returns {{ available: string[], availableClusters?: string[], availableTruncated?: boolean }} bounded hint.
+ */
+export function capAvailable(names, clusterList, limit = MAX_AVAILABLE_HINT) {
+  if (names.length <= limit) return { available: names };
+  const nameSet = new Set(names);
+  const availableClusters = (clusterList ?? [])
+    .filter(cluster => cluster.tools.some(name => nameSet.has(name)))
+    .map(cluster => cluster.id);
+  const out = {
+    available: names.slice(0, limit),
+    availableTruncated: true,
+  };
+  if (availableClusters.length > 0) out.availableClusters = availableClusters;
+  return out;
+}
+
+/**
  * Expand one loader request against the current environment.
  *
  * Supports partial success (v1.44): valid targets still load even when another
@@ -375,7 +415,7 @@ export function suggestNames(raw, candidates, limit = 3) {
  * @param {Set<string>} input.loadable - names whose definitions are folded away and can be unlocked.
  * @param {Set<string>} input.disabled - permanently denied names.
  * @param {Set<string>} input.loaded - names already unlocked.
- * @returns {{ ok: boolean, loaded: string[], alreadyLoaded: string[], rejected: Array<{ name: string, reason: string, suggestions?: string[] }>, available: string[], targets: string[] }}
+ * @returns {{ ok: boolean, loaded: string[], alreadyLoaded: string[], rejected: Array<{ name: string, reason: string, message?: string, suggestions?: string[] }>, available: string[], availableClusters?: string[], availableTruncated?: boolean, targets: string[] }}
  */
 export function expandLoadRequest({ names, clusters, clusterList, existing, loadable = new Set(), disabled, loaded }) {
   const rejected = [];
@@ -406,7 +446,11 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
   const suggestionPool = [...available, ...availableClusters];
 
   if (explicitNames.length > MAX_LOAD_BATCH) {
-    rejected.push({ name: `names (${explicitNames.length})`, reason: 'unknown' });
+    rejected.push({
+      name: 'names',
+      reason: 'batch_limit',
+      message: `单批最多传入 ${MAX_LOAD_BATCH} 个工具名（本次 ${explicitNames.length} 项），请分批调用或改传 clusters`,
+    });
   } else {
     for (const name of explicitNames) pushName(name);
   }
@@ -424,6 +468,13 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
       for (const name of cluster.tools) pushName(name);
     }
   }
+  if (requested.length === 0 && rejected.length === 0) {
+    rejected.push({
+      name: LOADER_TOOL,
+      reason: 'empty_request',
+      message: '请至少提供一个有效的工具名（names）或工具簇标识（clusters）',
+    });
+  }
   const targets = [];
   const alreadyLoaded = [];
   for (const name of requested) {
@@ -439,7 +490,7 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
     }
     if (!existing.has(name)) {
       const suggestions = suggestNames(name, suggestionPool);
-      rejected.push(suggestions.length > 0 ? { name, reason: 'unknown', suggestions } : { name, reason: 'unknown' });
+      rejected.push(suggestions.length > 0 ? { name: name, reason: 'unknown', suggestions } : { name: name, reason: 'unknown' });
       continue;
     }
     if (loaded.has(name) || !loadable.has(name)) {
@@ -450,14 +501,36 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
   }
   const ok = rejected.length === 0;
   const remainingAvailable = ok ? [] : available.filter(name => !targets.includes(name));
-  return {
+  const capped = ok ? { available: [] } : capAvailable(remainingAvailable, clusterList);
+  const out = {
     ok,
     loaded: targets,
     alreadyLoaded: alreadyLoaded.sort(),
     rejected,
-    available: remainingAvailable,
+    available: capped.available,
     targets,
   };
+  if (capped.availableClusters !== undefined) out.availableClusters = capped.availableClusters;
+  if (capped.availableTruncated === true) out.availableTruncated = true;
+  return out;
+}
+
+/**
+ * Best-effort static section for one MCP tool.
+ *
+ * The host discloses a server's tools in `mcp:<server>:tools` and names each
+ * tool `mcp__<server>__<raw>`. Parsing this back is explicitly outside the
+ * host's contract (normalization/truncation is lossy), so a miss is harmless:
+ * the candidate simply matches no section.
+ * @param {string} name - tool name.
+ * @returns {string | undefined} candidate section name.
+ */
+function mcpSectionOf(name) {
+  if (typeof name !== 'string' || !name.startsWith('mcp__')) return undefined;
+  const rest = name.slice('mcp__'.length);
+  const separator = rest.indexOf('__');
+  if (separator <= 0) return undefined;
+  return `mcp:${rest.slice(0, separator)}:tools`;
 }
 
 /** Prompt sections that exist independently of tool registration. */
@@ -470,6 +543,7 @@ const STATIC_SECTION_GROUPS = Object.freeze({
   'tool:pty-panel': ['pty_panel'],
   'tool:ralph': ['ralph'],
   'tool:session-query': ['session_query'],
+  'tool:schedule': ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit'],
 });
 
 /**
@@ -487,6 +561,8 @@ export function hiddenStaticSections(masked) {
   }
   for (const name of masked) {
     if (name === RESERVED_TOOL) continue;
+    const mcp = mcpSectionOf(name);
+    if (mcp !== undefined) out.add(mcp);
     out.add(`tool:${name}`);
   }
   return out;
@@ -505,6 +581,8 @@ export function sectionsForTools(toolNames) {
   }
   for (const name of set) {
     if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
+    const mcp = mcpSectionOf(name);
+    if (mcp !== undefined) out.add(mcp);
     out.add(`tool:${name}`);
   }
   return [...out].sort();

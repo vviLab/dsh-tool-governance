@@ -27,7 +27,7 @@ DeepSeek Harness（DSH）工具定义治理插件：按 Agent Preset 提供作�
 ## 快速开始
 
 ```bash
-git clone <your-repo-url> dsh-tool-governance
+# 在已检出的仓库根目录执行（未检出时先从发布页获取仓库地址）
 cd dsh-tool-governance
 
 # 以 link 方式安装到目标 profile（例如 web）
@@ -41,14 +41,14 @@ dsh --profile web --dump-config
 
 ## 配置文件说明
 
-配置文件存放在目标 profile 目录 `~/.dsh/profiles/<profile>/` 下，均为标准 JSON（`schemaVersion: 1`），损坏时自动降级零干预且不覆写原文件：
+配置文件存放在目标 profile 目录 `~/.dsh/profiles/<profile>/` 下，除状态文件外均为标准 JSON（`schemaVersion: 1`），损坏时自动降级零干预且不覆写原文件：
 
 | 文件 | 用途 |
 | --- | --- |
 | `tool-governance.json` | 各 Preset 的治理模式、工具三态、白名单与子代理范围策略（保存前自动留 `.bak`） |
 | `tool-governance-summaries.json` | 可选的本地目录摘要与分簇导语覆盖表（新会话生效，会话内冻结） |
 | `tool-governance-draft.json` | 可选的摘要起草模型与长度挡位偏好 |
-| `tool-governance-state.json` | 会话恢复兜底状态文件（事件日志不可读时回退使用） |
+| `tool-governance-state.json` | 会话恢复兜底状态文件（事件日志不可读时回退使用，最多保留 200 个主会话） |
 
 文件不存在时插件默认全员 `passthrough` 零干预；运行期删除 `tool-governance.json` 会自动回到未初始化状态。
 
@@ -57,7 +57,7 @@ dsh --profile web --dump-config
 本插件无独立 `node_modules` 运行时依赖，使用 Node.js 内置测试运行器：
 
 ```bash
-# 运行全部单元与集成测试（216 条）
+# 运行全部单元与集成测试（228 条）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义体积与首轮占用
@@ -72,7 +72,7 @@ npm run measure -- --latest
 - [docs/install-and-rollback.md](docs/install-and-rollback.md)：安装、隔离试装验证与完整回退步骤
 - [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html)：单文件可交互设置面板原型（零外链，浏览器直接打开即可预览策略配置、按簇目录摘要、数据统计与初始化向导，支持浅深主题切换）
 - [docs/exec-plans/completed/feature_list.json](docs/exec-plans/completed/feature_list.json)：v1.0.0 归档功能验收清单（F01–F12 全部通过）
-- [docs/handoffs/2026-12-05-v1.0.0-public-release.md](docs/handoffs/2026-12-05-v1.0.0-public-release.md)：v1.0.0 开源发布基线交接记录
+- [docs/handoffs/2026-12-05-v1.0.0-public-release.md](docs/handoffs/2026-12-05-v1.0.0-public-release.md)：v1.0.0 发布基线 + 独立审核报告 v2.0 修正交接记录
 
 ## 目录结构
 
@@ -85,7 +85,7 @@ npm run measure -- --latest
 │   ├── spec.md                                    # 产品与技术规格说明书
 │   ├── install-and-rollback.md                    # 安装、验证与回退指南
 │   ├── exec-plans/completed/feature_list.json     # v1.0.0 归档功能清单
-│   ├── handoffs/2026-12-05-v1.0.0-public-release.md # 发布基线交接记录
+│   ├── handoffs/2026-12-05-v1.0.0-public-release.md # 发布与审核修正交接记录
 │   └── ui-demo/settings-panel-demo.html           # 单文件可交互设置面板原型
 ├── scripts/
 │   └── measure-usage.mjs                          # 真实会话工具占用测量脚本

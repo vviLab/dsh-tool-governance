@@ -66,6 +66,23 @@ test('readPolicy keeps corrupt bytes intact and reports the problem', () => {
   assert.equal(readFileSync(path, 'utf8'), '{ not json');
 });
 
+test('a __proto__ preset or tool key stays data and never pollutes prototypes', () => {
+  const raw = JSON.parse('{"schemaVersion":1,"presets":{"__proto__":{"mode":"governance","tools":{"__proto__":"deferred","constructor":"disabled"}}}}');
+  const { policy } = normalizePolicy(raw);
+  assert.equal(Object.getPrototypeOf(policy.presets), Object.prototype);
+  assert.equal(Object.hasOwn(policy.presets, '__proto__'), true);
+  assert.equal(policy.presets.__proto__.mode, 'governance');
+  assert.equal(Object.hasOwn(policy.presets.__proto__.tools, '__proto__'), true);
+  assert.equal(policy.presets.__proto__.tools.__proto__, 'deferred');
+  assert.equal(Object.hasOwn(policy.presets.__proto__.tools, 'constructor'), true);
+  assert.equal(Object.prototype.mode, undefined);
+  assert.equal({}.deferred, undefined);
+  const path = join(tempDir(), 'proto.json');
+  writePolicy(path, policy);
+  const parsed = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(parsed.presets.__proto__.tools.__proto__, 'deferred');
+});
+
 test('writePolicy writes atomically with schema and timestamp', () => {
   const path = join(tempDir(), 'nested', 'tool-governance.json');
   writePolicy(path, { presets: { standard: { mode: 'governance', tools: { bash: 'deferred' }, keep: [], keepPrefixes: [] } } });

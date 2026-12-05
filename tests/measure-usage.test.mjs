@@ -82,6 +82,11 @@ test('loader-tool handles missing agent, non-governance mode, render and present
     record: () => {},
   });
 
+  assert.equal(loader.parameters.properties.names.minItems, undefined);
+  assert.equal(loader.parameters.properties.clusters.minItems, undefined);
+  assert.match(loader.description, /按需加载工具目录/);
+  assert.match(loader.description, /guidance/);
+
   const noAgent = await loader.execute({ names: ['workflow'] }, {});
   assert.equal(noAgent.ok, false);
 
@@ -98,6 +103,81 @@ test('loader-tool handles missing agent, non-governance mode, render and present
 
   const card = loader.presentCall({ names: ['workflow'], clusters: ['jobs'] });
   assert.equal(card.card.subtitle, 'workflow, jobs');
+});
+
+test('measure recognizes the new ## 按需加载工具目录 heading format', () => {
+  const catalogBlock = [
+    '## 按需加载工具目录',
+    '以下工具的完整定义未在本次会话中常驻，未解锁前不可调用；需要时再加载。',
+    '加载方式：调用 tg_load_tools，明确只需单个工具传 names（单批最多 20 项），涉及配套多步操作或整套扩展能力传 clusters（整簇展开不受 20 项限制）。加载成功后可直接调用。',
+    '已在当前工具列表中的工具无需重复加载。',
+    '',
+    '- 后台任务 Jobs [clusters: jobs]：job_list — 列出后台任务',
+  ].join('\n');
+  const events = [
+    { type: 'request/header', data: { header: { tools: [{ name: 'run_code' }] } } },
+    { type: 'system/message', data: { message: { content: `## Persona\nHi.\n\n${catalogBlock}\n\n## Next\nOther.` } } },
+  ];
+  const result = measure(events, '/tmp/new-heading.v4.jsonl.zstd');
+  assert.equal(result.catalogChars, catalogBlock.length);
+});
+
+test('loader-tool outputs conform to RESULT_SCHEMA across empty, partial-truncated, and rollback paths', async () => {
+  const many = Array.from({ length: 35 }, (_, i) => `mcp__big__t_${String(i).padStart(2, '0')}`);
+  const state = { mode: 'governance', skipped: false, loaded: new Set() };
+  let failApply = false;
+  const loader = createLoaderTool({
+    agentState: () => state,
+    applyAgent: () => !failApply,
+    environment: () => ({
+      existing: new Set(['solo', ...many]),
+      loadable: new Set(['solo', ...many]),
+      disabled: new Set(),
+      clusters: [
+        { id: 'auto:solo', tools: ['solo'] },
+        { id: 'mcp:big', tools: many },
+      ],
+    }),
+    record: () => {},
+    collectGuidance: () => [{ section: 'tool:solo', text: 'use solo carefully' }],
+  });
+  const schema = loader.output.schema;
+  const allowedTop = new Set(Object.keys(schema.properties));
+  const allowedReasons = new Set(schema.properties.rejected.items.properties.reason.enum);
+  const checkSchema = resp => {
+    for (const key of Object.keys(resp)) assert.equal(allowedTop.has(key), true, `unexpected key ${key}`);
+    for (const req of schema.required) assert.equal(Object.hasOwn(resp, req), true, `missing required ${req}`);
+    for (const item of resp.rejected) assert.equal(allowedReasons.has(item.reason), true, `unexpected reason ${item.reason}`);
+  };
+
+  // Empty request
+  const empty = await loader.execute({ names: [], clusters: [] }, { agent: { id: 'a' } });
+  checkSchema(empty);
+  assert.equal(empty.ok, false);
+  assert.equal(empty.rejected[0].reason, 'empty_request');
+  assert.equal(empty.available.length, 30);
+  assert.equal(empty.availableTruncated, true);
+  assert.deepEqual(empty.availableClusters, ['auto:solo', 'mcp:big']);
+
+  // Partial success + truncation: `solo` loads and `auto:solo` drops from `availableClusters`
+  const partial = await loader.execute({ names: ['solo', 'ghost'], clusters: [] }, { agent: { id: 'a' } });
+  checkSchema(partial);
+  assert.equal(partial.ok, false);
+  assert.deepEqual(partial.loaded, ['solo']);
+  assert.equal(partial.available.length, 30);
+  assert.equal(partial.availableTruncated, true);
+  assert.deepEqual(partial.availableClusters, ['mcp:big']);
+  assert.deepEqual(partial.guidance, [{ section: 'tool:solo', text: 'use solo carefully' }]);
+
+  // Rollback failure + truncation
+  failApply = true;
+  const rolledBack = await loader.execute({ names: [many[0]] }, { agent: { id: 'a' } });
+  checkSchema(rolledBack);
+  assert.equal(rolledBack.ok, false);
+  assert.deepEqual(rolledBack.rejected, [{ name: many[0], reason: 'failed' }]);
+  assert.equal(rolledBack.available.length, 30);
+  assert.equal(rolledBack.availableTruncated, true);
+  assert.deepEqual(rolledBack.availableClusters, ['mcp:big']);
 });
 
 test('scan helpers tolerate circular parameters and zero visibleSessions', () => {
