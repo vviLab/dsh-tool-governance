@@ -6,11 +6,41 @@
 
 - Node.js `>= 22.15.0`
 - DeepSeek Harness `>= 0.2.3-alpha.3 < 0.3.0`
-- 本插件零独立 `node_modules` 依赖，直接以本地 `link:` 方式安装，不修改 DSH 上游源码。
+- 本插件零独立 `node_modules` 依赖、零构建，不修改 DSH 上游源码；支持 Release 产物、`github:` 源码与本地 `link:` 三种安装方式。
 
 ## 2. 安装步骤
 
-假设本仓库克隆在 `<repo>`（绝对路径），目标 profile 为 `<profile>`（例如 `web`）：
+目标 profile 为 `<profile>`（例如 `web`），三种方式任选其一。
+
+### 2.1 从 Release 产物安装（推荐）
+
+每次发布都会在 GitHub Releases 附上 `dsh-tool-governance-<version>.tgz`，无需本地 clone，也无需 pnpm 构建授权：
+
+```bash
+# 1. 下载指定版本产物（版本号见 Releases 页面，也可在页面直接下载）
+gh release download vX.Y.Z --repo vviLab/dsh-tool-governance --pattern '*.tgz'
+
+# 2. 安装到目标 profile
+dsh plugin --profile <profile> add ./dsh-tool-governance-X.Y.Z.tgz
+
+# 3. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance）
+dsh --profile <profile> --dump-config
+```
+
+### 2.2 从 GitHub 源码安装
+
+```bash
+# 锁定 commit，避免后续推送改变实际运行的内容
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha>
+```
+
+本插件没有 `prepare` 构建脚本，git 安装不需要构建产物；若 pnpm 仍提示构建授权，按提示把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds` 后重新执行 `add`。
+
+> 2.1 与 2.2 已在隔离 `DSH_HOME`（`tgclean` profile，流程同第 4 节）中实测：`add` 退出码 0、未触发 pnpm 构建授权提示、`--dump-config` 中出现 `id: tool-governance`，`remove` 后命中数回到 0。2.3 为本项目长期使用的安装方式。
+
+### 2.3 本地 checkout + link（开发与隔离试装）
+
+假设本仓库克隆在 `<repo>`（绝对路径）：
 
 ```bash
 # 1. 以 link 方式安装到目标 profile（自动写入依赖与 dsh.profile.bundles）
@@ -68,6 +98,8 @@ dsh --profile tgclean --dump-config | grep -c tool-governance   # 应为 0
 
 ## 5. 回退与卸载
 
+升级到新版本时重新执行第 2 节对应方式即可（同名依赖会被更新），无需先卸载。
+
 1. 移除插件依赖与挂载条目：
    ```bash
    dsh plugin --profile <profile> remove dsh-tool-governance
@@ -82,6 +114,7 @@ dsh --profile tgclean --dump-config | grep -c tool-governance   # 应为 0
 
 ## 6. 注意事项
 
-- **策略备份**：每次保存策略或清理失效 Preset 前，插件会自动将旧文件备份为同目录 `tool-governance.json.bak`（单份覆盖）；如需回退，先停止宿主再还原该文件。
+- **策略备份**：每次保存策略或清理失效 Preset 前，插件会自动将旧文件备份为同目录 `tool-governance.json.bak`（单份覆盖，原子复制）；如需回退，先停止宿主再还原该文件。
+- **运行中配置损坏**：宿主运行期间若 `tool-governance.json` 被外部改坏、失去读权限或 `schemaVersion` 高于插件支持版本，插件保持**已生效的策略与掩码**不变（不会放开为直通），并在状态页显示告警；修复或还原文件后自动重新采纳。冷启动时遇到同样情况则按零干预（直通）启动且不覆写原文件。
 - **PTC 预设限制**：PTC 预设无法枚举预设自带的程序绑定，因此不支持「仅保留预设自带（`preset-only`）」模式：界面与向导禁止选择该模式；若策略文件被手工写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
 - **上游 API 演进**：DSH 处于 alpha 阶段，升级 DSH 后建议重新确认插件状态页无降级告警。

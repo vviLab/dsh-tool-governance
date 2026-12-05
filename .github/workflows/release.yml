@@ -1,0 +1,94 @@
+name: release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 测试并发布 Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 准备 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # 本项目零依赖、无 lockfile，因此不执行 npm ci。
+      - name: 测试门禁（npm test）
+        run: npm test
+
+      - name: 判断版本号是否需要发布
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; console.log(JSON.parse(readFileSync("package.json", "utf8")).version)')"
+          latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/dev/null || true)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$latest" ]; then
+            echo "仓库尚无 Release，创建 v$version"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          compare="$(node -e '
+            const [latest, version] = process.argv.slice(1);
+            const parse = (v) => v.replace(/^v/, "").split("-")[0].split(".").map((n) => Number(n) || 0);
+            const a = parse(latest);
+            const b = parse(version);
+            for (let i = 0; i < 3; i += 1) {
+              if ((b[i] || 0) > (a[i] || 0)) { console.log("newer"); process.exit(0); }
+              if ((b[i] || 0) < (a[i] || 0)) { console.log("older"); process.exit(0); }
+            }
+            console.log("same");
+          ' "$latest" "$version")"
+
+          case "$compare" in
+            newer)
+              echo "版本 $version 高于最新 Release $latest，创建 v$version"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              ;;
+            older)
+              echo "::error::package.json 版本 $version 低于最新 Release $latest，已中止发布"
+              exit 1
+              ;;
+            *)
+              echo "最新 Release 已是 $latest，跳过发布"
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: 打包 tarball
+        id: pack
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          npm pack
+          tarball="$(ls -1t ./*.tgz | head -n 1)"
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+          echo "已生成 $tarball，内容如下："
+          tar -tzf "$tarball" | sort
+
+      - name: 创建 GitHub Release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ steps.version.outputs.version }}" \
+            "${{ steps.pack.outputs.tarball }}" \
+            --target "${GITHUB_SHA}" \
+            --title "v${{ steps.version.outputs.version }}" \
+            --generate-notes

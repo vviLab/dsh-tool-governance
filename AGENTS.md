@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（常驻 / 按需披露 / 彻底屏蔽三态 + 静态分簇目录 + `tg_load_tools` 按需解锁）与 `preset-only`（仅保留预设自带工具与白名单），通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（v1.0.0 已闭环，当前无进行中的活跃开发任务）。
+- **当前档位**：L2 标准道。v1.0.0 已闭环；本轮新增自动 Release 工作流与安装文档更新，**变更尚未提交**，最新交接见 `docs/handoffs/2026-12-06-release-automation.md`。
 
 ## 长期规则与禁区
 
@@ -25,7 +25,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（216 条）
+# 单元 + 集成 + 客户端渲染测试（241 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数与首轮占用
@@ -34,6 +34,8 @@ npm run measure -- --latest
 # 以 link 方式安装到目标 profile 并检查组合配置
 dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
+
+# 其余安装方式（Release 产物、`github:` 源码）与自动 Release 触发规则见 `README.md` 与 `.github/workflows/release.yml`；本节只列已实测命令。
 ```
 
 验收底线：无 `tool-governance.json` 时零干预（不扫描、不裁剪、不注册 `tg_load_tools`）；损坏配置文件零干预且不覆写原文件；开启 `governance` 后按需工具初始折叠并注入静态分簇目录，解锁后会话内只增不减。
@@ -46,9 +48,12 @@ dsh --profile <profile> --dump-config
 | 核对需求规格、边界与验收条件 | `docs/spec.md` |
 | 核对分层架构、机制细节与排障指引 | `docs/design.md` |
 | 核对安装、隔离试装与回退步骤 | `docs/install-and-rollback.md` |
+| 核对三种安装方式（Release 产物 / `github:` / `link:`）与升级卸载 | `README.md` |
+| 核对自动 Release 触发规则、门禁与打包内容 | `.github/workflows/release.yml` |
 | 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-05-v1.0.0-public-release.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-06-release-automation.md` |
+| 上一轮独立审核修复交接（已由上一行接棒） | `docs/handoffs/2026-12-06-independent-review-fixes.md` |
 
 ## 后续文档存放约定（按需生长，不建空目录）
 

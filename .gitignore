@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# 本地 registry 配置可能含 token，禁止入库
+.npmrc
 
 # === 系统与编辑器 ===
 .DS_Store
@@ -16,3 +18,16 @@ dist/
 build/
 node_modules/
 .tmp/
+
+# === 打包产物（npm pack / 归档临时件） ===
+*.tgz
+*.tar.gz
+
+# === 本插件运行时策略与状态文件（兜底） ===
+# 正常落在 ~/.dsh/profiles/<name>/，不会进仓库；仅防本地误把 profileDir 指向仓库根。
+# 锚定仓库根，避免误伤 docs/ 下可能新增的示例配置与 src/data/summaries.json。
+/tool-governance.json
+/tool-governance-state.json
+/tool-governance-draft.json
+/tool-governance-summaries.json
+*.bak
