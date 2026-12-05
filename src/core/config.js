@@ -251,7 +251,7 @@ export function readPolicy(path) {
  * Write one policy atomically: temp file, fsync, rename.
  * @param {string} path - target path.
  * @param {object} policy - policy document.
- * @returns {void}
+ * @returns {{ schemaVersion: number, updatedAt: string, presets: object }} the document written.
  */
 export function writePolicy(path, policy) {
   const document = {

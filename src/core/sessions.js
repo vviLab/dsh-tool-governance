@@ -67,10 +67,14 @@ export function decodeZstdFrames(buffer) {
       const end = j < offsets.length ? offsets[j] : buffer.length;
       if (end <= start) continue;
       try {
-        const text = zstdDecompressSync(buffer.subarray(start, end), { maxOutputLength: MAX_FRAME_OUTPUT_BYTES }).toString('utf8');
-        decodedBytes += text.length;
+        const out = zstdDecompressSync(buffer.subarray(start, end), { maxOutputLength: MAX_FRAME_OUTPUT_BYTES });
+        // Count the decoded *bytes*, not UTF-16 code units: `text.length`
+        // under-counts CJK text by a third and four-byte emoji by four, so a
+        // log of Chinese tool descriptions could pass the total cap at 1.3x
+        // the intended size.
+        decodedBytes += out.length;
         if (decodedBytes > MAX_TOTAL_OUTPUT_BYTES) return parts.join('');
-        parts.push(text);
+        parts.push(out.toString('utf8'));
         i = j - 1;
         break;
       } catch (error) {
@@ -91,14 +95,25 @@ export function decodeZstdFrames(buffer) {
  */
 export function parseEventLines(text) {
   const events = [];
-  for (const line of text.split('\n')) {
-    if (line.length === 0) continue;
-    try {
-      const value = JSON.parse(line);
-      if (value !== null && typeof value === 'object') events.push(value);
-    } catch {
-      // A torn final frame or a non-JSON line is skipped.
+  // Walk the string with indexOf instead of `split('\n')`: split materialises
+  // every line as a separate string before the loop starts, roughly doubling
+  // the peak memory of a large log. Each slice here is handed to JSON.parse and
+  // released immediately.
+  let cursor = 0;
+  const length = text.length;
+  while (cursor < length) {
+    let stop = text.indexOf('\n', cursor);
+    if (stop === -1) stop = length;
+    if (stop > cursor) {
+      const line = text.slice(cursor, stop);
+      try {
+        const value = JSON.parse(line);
+        if (value !== null && typeof value === 'object') events.push(value);
+      } catch {
+        // A torn final frame or a non-JSON line is skipped.
+      }
     }
+    cursor = stop + 1;
   }
   return events;
 }
@@ -275,7 +290,12 @@ export async function scanHistory({ root, limit, onProgress }) {
     try {
       if (logs[index].size > MAX_SESSION_LOG_BYTES) throw new Error('session log exceeds the size limit');
       const buffer = await readFile(logs[index].path);
-      const { visible, called } = collectSessionTools(parseEventLines(decodeZstdFrames(buffer)));
+      const text = decodeZstdFrames(buffer);
+      // A log that could not be decoded (oversized, magic flood, bomb) is a
+      // failed sample, not an empty one: counting it as sampled diluted the
+      // frequency table with sessions that contributed nothing.
+      if (text.length === 0 && buffer.length > 0) throw new Error('session log could not be decoded');
+      const { visible, called } = collectSessionTools(parseEventLines(text));
       for (const name of visible) bump(name, 'visibleSessions');
       for (const name of called) bump(name, 'callSessions');
       sampled += 1;
@@ -283,7 +303,9 @@ export async function scanHistory({ root, limit, onProgress }) {
       failures += 1;
     }
     onProgress?.(index + 1, logs.length);
-    if (index % 16 === 15) await new Promise(resolve => setImmediate(resolve));
+    // Yield every 4 files instead of 16: a batch of large logs decoded
+    // synchronously held the event loop for hundreds of milliseconds.
+    if (index % 4 === 3) await new Promise(resolve => setImmediate(resolve));
   }
   return {
     available: logs.length > 0,

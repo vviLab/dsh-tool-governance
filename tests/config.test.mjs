@@ -154,3 +154,23 @@ test('validatePresetBody rejects unknown or removed subagents values and accepts
   // Omitting the field stays valid.
   assert.deepEqual(validatePresetBody({ mode: 'governance' }), []);
 });
+
+test('package exports the locale meta and icon the host Plugin Manager reads', () => {
+  // M7: Plugin Manager and Settings fill a plugin row from `<name>/locale/*.json`
+  // (`meta.title`, `meta.description`) and `<name>/icon`. A root plugin without
+  // these exports shows an untitled row with the generic icon.
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
+  assert.equal(pkg.exports['./icon'], './icon.svg');
+  assert.equal(pkg.files.includes('locale/*.json'), true);
+  assert.equal(pkg.files.includes('icon.svg'), true);
+  for (const locale of ['en', 'zh']) {
+    const meta = JSON.parse(readFileSync(new URL(`../locale/${locale}.json`, import.meta.url), 'utf8')).meta;
+    assert.equal(typeof meta.title, 'string');
+    assert.ok(meta.title.length > 0);
+    assert.equal(typeof meta.description, 'string');
+    assert.ok(meta.description.length > 0);
+  }
+  const icon = readFileSync(new URL('../icon.svg', import.meta.url), 'utf8');
+  assert.match(icon, /^<svg[^>]+viewBox="0 0 24 24"/u);
+});

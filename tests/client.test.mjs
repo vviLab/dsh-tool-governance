@@ -773,8 +773,13 @@ test('presetStats covers governance, preset-only and passthrough and charges the
     keep: ['read_pdf'],
     keepPrefixes: [],
   });
+  // Upstream-managed rows are denied like any other global name outside the
+  // preset view and keep-list (M4): the host's `presetOnlySets` has no upstream
+  // exemption, so the preview must not leave them out of the blocked total.
   assert.equal(poi.residentChars, 1500, 'presetOwn ∪ keep stays resident');
-  assert.equal(poi.disabledChars, 300);
+  assert.equal(poi.disabledChars, 500, 'workflow (300) + upstream univer_sheet (200)');
+  assert.equal(poi.disabledCount, 2);
+  assert.equal(poi.upstreamChars, 0, 'preset-only has no upstream bucket');
   assert.equal(poi.catalogChars, 0);
   assert.equal(poi.trueSaving, poi.netSaving);
 
@@ -1663,11 +1668,29 @@ test('the preset-only card counts the tools it really blocks, and says so when t
   };
 
   const blocked = textOf(await renderPanel(state, [step2], {}, [])).replace(/\s+/g, ' ');
-  // bash stays (preset own), workflow and tiny are the two blockable rows.
-  assert.ok(blocked.includes('屏蔽其余 2 项全局工具'));
+  // bash stays (preset own); workflow, tiny and the upstream-managed univer_exec
+  // are the three blockable rows — the host denies an upstream global name like
+  // any other (M4). agent_own is exempt and gone is stale, so neither counts.
+  assert.ok(blocked.includes('屏蔽其余 3 项全局工具'));
   assert.ok(blocked.includes('仅保留预设自带 bash'));
 
-  // Everything outside the preset is upstream-managed, so nothing is blocked here.
+  // Nothing outside the preset view at all: the card says so instead of
+  // claiming a block. (An upstream-managed row *is* denied by `presetOnlySets`
+  // — M4 — so it no longer qualifies for this branch; see the next case.)
+  const nothingOutside = initState({ scanned: true });
+  nothingOutside.presets[1] = {
+    ...nothingOutside.presets[1],
+    rows: [
+      { ...nothingOutside.presets[1].rows[0], name: 'bash', upstream: false },
+    ],
+  };
+  const none = textOf(await renderPanel(nothingOutside, [step2], {}, [])).replace(/\s+/g, ' ');
+  assert.ok(none.includes('其余全局工具均由内置自管，本层无需屏蔽'));
+  assert.ok(!none.includes('屏蔽其余'));
+
+  // M4: an upstream-managed global row is blocked by the host like any other
+  // name outside the preset view; the preview counts it so the number matches
+  // the applied mask.
   const upstreamOnly = initState({ scanned: true });
   upstreamOnly.presets[1] = {
     ...upstreamOnly.presets[1],
@@ -1676,9 +1699,8 @@ test('the preset-only card counts the tools it really blocks, and says so when t
       { ...upstreamOnly.presets[1].rows[3], name: 'univer_exec', upstream: true },
     ],
   };
-  const none = textOf(await renderPanel(upstreamOnly, [step2], {}, [])).replace(/\s+/g, ' ');
-  assert.ok(none.includes('其余全局工具均由内置自管，本层无需屏蔽'));
-  assert.ok(!none.includes('屏蔽其余'));
+  const upstreamText = textOf(await renderPanel(upstreamOnly, [step2], {}, [])).replace(/\s+/g, ' ');
+  assert.ok(upstreamText.includes('屏蔽其余 1 项全局工具'));
 });
 
 test('the initialize payload keeps the saved keep lists so re-entry cannot widen the deny set', () => {

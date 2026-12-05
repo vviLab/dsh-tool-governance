@@ -24,9 +24,10 @@
       --data-3: #005d5d;
       --data-4: #9f1853;
       --data-context: #8d8d8d;
-      --positive: #198038;
+      /* Text tokens carry a 4.5:1 contrast floor against --positive-bg/--warning-bg. */
+      --positive: #0e6027;
       --positive-bg: #defbe6;
-      --warning: #b28600;
+      --warning: #8e6a00;
       --warning-bg: #fcf4d6;
       --error: #da1e28;
       --error-bg: #fff1f1;
@@ -85,9 +86,9 @@
       --data-3: #3ddbd9;
       --data-4: #ff7eb6;
       --data-context: #8d8d8d;
-      --positive: #42be65;
+      --positive: #6ee799;
       --positive-bg: #0e2b1a;
-      --warning: #f1c21b;
+      --warning: #facc15;
       --warning-bg: #2b2109;
       --error: #ff8389;
       --error-bg: #2d0b10;
@@ -1087,14 +1088,18 @@
         }
         var resident = 0, deferred = 0, disabled = 0, upstream = 0;
         var defCount = 0, disCount = 0, upCount = 0;
+        // preset-only has no tri-state: the host denies every global name outside
+        // the preset view and the keep-list, and an upstream-gated tool is such a
+        // name. Count it as blocked so the KPI matches the deny set that is applied.
+        var presetOnly = preset.mode === "preset-only";
         preset.tools.forEach(function (t) {
-          if (t.kind === "upstream" && t.state !== "disabled") {
+          if (t.kind === "upstream" && t.state !== "disabled" && !presetOnly) {
             upstream += t.chars;
             upCount += 1;
-          } else if (t.state === "deferred") {
+          } else if (t.state === "deferred" && !presetOnly) {
             deferred += t.chars;
             defCount += 1;
-          } else if (t.state === "disabled") {
+          } else if (t.state === "disabled" || (presetOnly && t.kind !== "exempt")) {
             disabled += t.chars;
             disCount += 1;
           } else {
@@ -1165,8 +1170,11 @@
 
         rows.forEach(function (t) {
           var tr = document.createElement("tr");
-          var tagClass = t.state === "deferred" ? "tag-deferred" : t.state === "disabled" ? "tag-disabled" : t.kind === "upstream" ? "tag-upstream" : "tag-resident";
-          var tagText = t.kind === "exempt" ? "豁免" : t.kind === "upstream" && t.state !== "disabled" ? "内置自管" : t.state === "deferred" ? "按需" : t.state === "disabled" ? "禁用" : "常驻";
+          // In preset-only the mask denies upstream-gated rows too, so the badge
+          // follows the applied state rather than the row's own tri-state.
+          var upstreamKept = t.kind === "upstream" && t.state !== "disabled" && preset.mode !== "preset-only";
+          var tagClass = upstreamKept ? "tag-upstream" : t.state === "deferred" && preset.mode !== "preset-only" ? "tag-deferred" : (t.state === "disabled" || (preset.mode === "preset-only" && t.kind !== "exempt")) ? "tag-disabled" : "tag-resident";
+          var tagText = t.kind === "exempt" ? "豁免" : upstreamKept ? "内置自管" : tagClass === "tag-deferred" ? "按需" : tagClass === "tag-disabled" ? "禁用" : "常驻";
 
           var td1 = document.createElement("td");
           td1.innerHTML = "<strong>" + t.name + "</strong> <span class=\"mono-label\">" + t.clusterName + "</span>";
@@ -1374,7 +1382,7 @@
           elGovSection.classList.add("is-hidden");
         } else if (preset.mode === "preset-only") {
           elNotice.className = "callout-strip";
-          elNotice.textContent = "仅自带工具（preset-only）模式：保留预设自带工具与白名单，屏蔽其余全局工具且不注入加载器。";
+          elNotice.textContent = "仅自带工具（preset-only）模式：保留预设自带工具与白名单，屏蔽其余全局工具（含上游自管工具）且不注入加载器。";
           elGovSection.classList.add("is-hidden");
         } else {
           if (!preset.canIsolate) {

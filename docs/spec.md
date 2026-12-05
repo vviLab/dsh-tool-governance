@@ -10,7 +10,7 @@
 
 - **核心范围**：
   - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（三态按需披露）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L17]。
-  - 通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native（工具数组）与 PTC（程序绑定及 `tools:sdk` 段）两种模式 [src/core/policy.js#L64-L115]。
+  - 通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native（工具数组）与 PTC（程序绑定及 `tools:sdk` 段）两种模式 [src/core/policy.js#L73-L133]。
   - 提供零构建 Web 设置页（3 步初始化向导、单行紧凑配置栏、三态工具表、按簇目录摘要编辑与数据统计视图）[src/client.js]。
   - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L163] [src/core/sessions.js#L156-L208]。
 - **非目标**：
@@ -27,25 +27,25 @@
 ### 2.1 Preset 作用域与三态裁剪
 
 - **三态定义**：`governance` 模式下每个工具可选 `resident`（常驻，默认不写盘）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L20]。
-- **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L28-L31]；Agent 自有层注册的工具标为豁免且不可经 `restrict()` 裁剪；上游自管工具在 `deferred` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny` [src/core/policy.js#L64-L101]。
-- **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes` 的差集施加 `deny`，不注册 `tg_load_tools` [src/core/policy.js#L103-L115]。PTC 等不可枚举预设无法枚举自带绑定，面板禁止选择该模式；若手工把文件写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
+- **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L73-L108] [src/index.js#L1139-L1175]；上游自管工具在 `deferred` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。
+- **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes ∪ 自有层豁免` 的差集施加 `deny`，不注册 `tg_load_tools`；上游自管工具与普通全局工具同属差集，面板「屏蔽」计数包含它们 [src/core/policy.js#L113-L133]。PTC 等不可枚举预设无法枚举自带绑定，面板禁止选择该模式；若手工把文件写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
 
 ### 2.2 静态分簇目录、摘要挡位与缓存保护
 
-- **内置分簇与导语**：内置 11 个工具簇及默认场景导语 [src/core/clusters.js#L10-L118]；目录头声明 `names`（≤ 20 项）与 `clusters`（整簇展开不限项）选用策略，簇头渲染对应导语 [src/core/policy.js#L277-L342]。
-- **三级摘要回退**：按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验）→ 边界感知截断（`summarize()`，≤ 120 码点）」解析 [src/core/policy.js#L224-L276]。
+- **内置分簇与导语**：内置 11 个工具簇及默认场景导语 [src/core/clusters.js#L10-L113]；目录头声明 `names`（≤ 20 项）与 `clusters`（整簇展开不限项）选用策略，簇头渲染对应导语 [src/core/policy.js#L289-L334]。
+- **三级摘要回退**：按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验）→ 边界感知截断（`summarize()`，≤ 120 码点）」解析 [src/core/policy.js#L236-L289]。
 - **会话内冻结**：`attachAgent` 时快照摘要与簇导语表，运行中修改摘要仅对新会话生效，不重写当前会话目录段 [src/index.js#L854-L902]。
 - **模型联合起草**：支持 `compact`（14 字内）/ `standard`（30 字内）/ `detailed`（90 字内）三挡长度控制 [src/core/summaries.js#L33-L77]，按簇分组起草并可选回填候选簇导语（≤ 80 码点）；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次 [src/index.js#L560-L674]。
 
 ### 2.3 `tg_load_tools` 装载器与静态段撤回
 
-- **展开契约**：`names` 单批上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L9]，`clusters` 整簇展开豁免上限；合法项部分成功装载，未知项附带最多 3 条相似名建议 `suggestions`，全成功时 `available: []` [src/core/policy.js#L343-L471]。
-- **静态段撤回与首次指南回执**：分组任一成员落入 `disabled ∪ deferred` 即以空文本撤回对应 `tool:*`（含 `tool:schedule`）与 MCP 服务器段 `mcp:<server>:tools` 静态段且解锁后不恢复 [src/core/policy.js#L510-L526]；同会话首次解锁该组工具时随 `tool_result.guidance` 一次性带回原文指南，掩码施加失败时回滚并不标记已投递 [src/core/loader-tool.js#L64-L163]。
+- **展开契约**：`names` 单批上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L9]，单项名称/簇标识长度上限 `MAX_NAME_LENGTH = 128`（超长项以 `reason: 'invalid'` 拒绝，不进入相似名扫描）[src/core/policy.js#L14-L16]，`clusters` 整簇展开豁免上限；合法项部分成功装载，未知项附带最多 3 条相似名建议 `suggestions`，全成功时 `available: []` [src/core/policy.js#L362-L555]。
+- **静态段撤回与首次指南回执**：分组任一成员落入 `disabled ∪ deferred`，或工具定义的 `guidance.section` 指向被折叠工具的共享段，即以空文本撤回对应 `tool:*`（含 `tool:schedule`）与 MCP 服务器段 `mcp:<server>:tools` 静态段且解锁后不恢复 [src/core/policy.js#L565-L602]；原文指南在施加 `deny` 之前直接从工具定义捕获（宿主对已拒绝的工具返回空 `guidance`，不能在撤段后再取），同会话首次解锁该组工具时随 `tool_result.guidance` 一次性带回，掩码施加失败时回滚并不标记已投递 [src/core/loader-tool.js#L64-L163] [src/index.js#L248-L292]。
 
 ### 2.4 子代理分级与会话恢复
 
-- **子代理范围**：`governance` 支持 `fork-only`（默认，覆盖主会话与 `isSeeded === true` 的分叉子代理）与 `all`（覆盖全部子代理）[src/core/config.js#L23-L26] [src/core/policy.js#L48-L63]；旧配置 `"skip"` 读盘时自动迁移回落至 `fork-only` 并输出告警 [src/core/config.js#L103-L104]。
-- **恢复与分支重放**：native 从 `session.requestHeader().tools` 还原；PTC 由 `replayLoads()` 对 `tool/call` 与 `tool/ptc-dispatch` 双通道取并集重放（兼容部分成功、过滤失败调用）[src/core/sessions.js#L156-L208]；仅事件不可读时回退本地状态文件 `tool-governance-state.json` [src/index.js#L795-L853]。
+- **子代理范围**：`governance` 支持 `fork-only`（默认，覆盖主会话与 `isSeeded === true` 的分叉子代理）与 `all`（覆盖全部子代理）[src/core/config.js#L22-L23] [src/core/policy.js#L57-L72]；旧配置 `"skip"` 读盘时自动迁移回落至 `fork-only` 并输出告警 [src/core/config.js#L100-L106]。
+- **恢复与分支重放**：native 从 `session.requestHeader().tools` 还原；PTC 由 `replayLoads()` 对 `tool/call` 与 `tool/ptc-dispatch` 双通道取并集重放（兼容部分成功、过滤失败调用）[src/core/sessions.js#L156-L208]；仅事件不可读时回退本地状态文件 `tool-governance-state.json` [src/index.js#L821-L870]。
 
 ### 2.5 Web UI 设置面板与初始化向导
 
@@ -69,7 +69,7 @@
 | A07 | 分簇目录与联合起草 | 11 个内置簇导语与覆盖表生效；`POST /summaries/draft` 按簇分组与三挡长度起草，空正文自动降推理重试 | F07 |
 | A08 | 子代理分级治理 | `fork-only` 覆盖分叉子代理并放行独立子代理，`all` 覆盖全部子代理；旧 `"skip"` 自动迁移并告警 | F08 |
 | A09 | 会话恢复与分支重放 | native 读请求头、PTC 双通道重放还原已装载集合；事件不可读时安全回退状态文件 | F09 |
-| A10 | 配置事务与损坏降级 | 写前生成 `.bak` 并原子重命名；JSON 损坏零干预不覆写；运行期不可读保留旧掩码不 fail-open | F10 |
+| A10 | 配置事务与损坏降级 | 写前生成 `.bak` 并原子重命名；JSON 损坏零干预不覆写；运行期不可读、损坏或 `schemaVersion` 过新时保留已采纳的旧掩码不 fail-open | F10 |
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 

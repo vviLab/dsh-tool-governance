@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   MAX_AVAILABLE_HINT,
   MAX_LOAD_BATCH,
+  MAX_NAME_LENGTH,
   catalogText,
   expandLoadRequest,
   governanceSets,
@@ -419,4 +420,67 @@ test('shouldGovernAgent covers the two scopes for main, fork and spawn sessions'
   // An unknown scope falls back to the default (`fork-only`) rather than silently widening.
   assert.equal(shouldGovernAgent(spawn, 'chaos'), false);
   assert.equal(shouldGovernAgent(fork, 'chaos'), true);
+});
+
+test('expandLoadRequest refuses an over-long name before the suggestion scan and bounds the work', () => {
+  // Regression: a 20 KB unknown name used to be compared against every
+  // candidate with an O(|query| x |candidate|) edit distance; twenty of them
+  // took seconds. Such a name cannot be a real identifier, so it is refused
+  // with reason `invalid` and never reaches the scan.
+  const loadable = new Set(Array.from({ length: 60 }, (_, i) => `tool_${String(i).padStart(2, '0')}`));
+  const existing = new Set([...loadable, 'resident_a']);
+  const longName = 'x'.repeat(MAX_NAME_LENGTH + 1);
+  const started = Date.now();
+  const result = expandLoadRequest({
+    names: [longName, 'tool_01'],
+    existing,
+    loadable,
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.loaded, ['tool_01']);
+  assert.deepEqual(result.rejected, [{ name: longName, reason: 'invalid', message: '工具名超过 128 个字符' }]);
+  // The bounded scan stays well under the 100 ms budget even on a slow runner.
+  assert.equal(elapsed < 100, true, `over-long name scan took ${elapsed} ms`);
+
+  const longCluster = 'c'.repeat(MAX_NAME_LENGTH + 1);
+  const clusterResult = expandLoadRequest({
+    clusters: [longCluster],
+    clusterList: [{ id: 'mcp:mega', tools: [...loadable] }],
+    existing,
+    loadable,
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(clusterResult.ok, false);
+  assert.equal(clusterResult.rejected[0].reason, 'invalid');
+
+  // A name exactly at the limit is still evaluated normally.
+  const edge = 'y'.repeat(MAX_NAME_LENGTH);
+  const edgeResult = expandLoadRequest({
+    names: [edge],
+    existing,
+    loadable,
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.equal(edgeResult.rejected[0].reason, 'unknown');
+});
+
+test('presetOnlySets never denies an exempt own-layer name and does not count it as kept', () => {
+  // M4: the host resolves an Agent's own-layer registration from the Agent's
+  // own scope, so a deny on it is a no-op. The panel already excluded such
+  // rows from its blocked count; the host-side set must agree.
+  const sets = presetOnlySets({
+    globalNames: new Set(['bash', 'read', 'workflow', 'shadow_tool']),
+    presetOwn: new Set(['bash']),
+    keep: [],
+    keepPrefixes: [],
+    exempt: ['shadow_tool'],
+  });
+  assert.deepEqual([...sets.deny].sort(), ['read', 'workflow']);
+  assert.deepEqual(sets.kept, ['bash']);
+  assert.equal(sets.kept.includes('shadow_tool'), false);
 });

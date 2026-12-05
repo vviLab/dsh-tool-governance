@@ -3,7 +3,7 @@
   "milestone": "v1.0.0",
   "status": "archived",
   "archivedAt": "2026-12-05",
-  "archiveNote": "v1.0.0 public release baseline: all 12 acceptance features (F01-F12 / A01-A12) verified with 216 passing tests.",
+  "archiveNote": "v1.0.0 public release baseline: all 12 acceptance features (F01-F12 / A01-A12) verified with 241 passing tests (216 at the v1.0.0 baseline; the count grows with each review fix).",
   "features": [
     {
       "id": "F01",
@@ -15,7 +15,7 @@
         "核对新会话不注入 tg_load_tools 且不裁剪任何工具"
       ],
       "passes": true,
-      "evidence": "tests/plugin.test.mjs 覆盖未初始化短路、轻量快照与零干预断言（216/216 通过）。",
+      "evidence": "tests/plugin.test.mjs 覆盖未初始化短路、轻量快照与零干预断言（241/241 通过）。",
       "blocker": ""
     },
     {

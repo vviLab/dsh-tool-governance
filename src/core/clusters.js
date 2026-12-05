@@ -1,7 +1,7 @@
 /**
  * Built-in tool clusters and auto-clustering for tools outside them.
  *
- * The eleven clusters follow spec §7.5. A tool missing from every built-in
+ * The eleven clusters follow the built-in cluster table in docs/spec.md. A tool missing from every built-in
  * cluster joins `mcp:<server>`, `<prefix>_`, or a single-tool cluster.
  * @module tool-governance/core/clusters
  */

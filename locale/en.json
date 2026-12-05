@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tool Governance",
+    "description": "Per-preset tool governance: passthrough, on-demand disclosure with a static catalog, or preset-only isolation."
+  }
+}

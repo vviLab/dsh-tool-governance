@@ -188,3 +188,35 @@ test('scanHistory aggregates frequency from a workspace of session logs', async 
   assert.deepEqual(result.tools.bash, { visibleSessions: 1, callSessions: 1 });
   assert.deepEqual(result.tools.read, { visibleSessions: 1, callSessions: 0 });
 });
+
+test('scanHistory counts an undecodable log as a failure, not as an empty sample', async () => {
+  // Regression: a log that decodeZstdFrames rejects (no zstd magic, magic
+  // flood, or a bomb) came back as '' and was counted as a sampled session
+  // that used no tools, diluting every rate in the frequency table.
+  const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  const { mkdir } = await import('node:fs/promises');
+  const dir = join(root, '--ws--', 'session-b');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'session.v4.jsonl.zstd'), Buffer.from('this is not a zstd frame at all'));
+  const result = await scanHistory({ root, limit: 10 });
+  assert.equal(result.available, true);
+  assert.equal(result.files, 1);
+  assert.equal(result.sampled, 0);
+  assert.equal(result.failures, 1);
+  assert.deepEqual(result.tools, {});
+});
+
+test('parseEventLines walks lines without splitting and matches the split-based result', () => {
+  const lines = [
+    JSON.stringify({ type: 'a', data: { n: 1 } }),
+    'not json',
+    '',
+    JSON.stringify({ type: 'b', data: { n: 2 } }),
+  ];
+  const text = `${lines.join('\n')}\n`;
+  assert.deepEqual(parseEventLines(text), [{ type: 'a', data: { n: 1 } }, { type: 'b', data: { n: 2 } }]);
+  assert.deepEqual(parseEventLines(''), []);
+  assert.deepEqual(parseEventLines('\n\n'), []);
+  // No trailing newline: the last line is still parsed.
+  assert.deepEqual(parseEventLines('{"x":1}'), [{ x: 1 }]);
+});

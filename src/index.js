@@ -138,6 +138,25 @@ function sendError(res, status, message) {
 }
 
 /**
+ * Make an unexpected error safe for the HTTP client: the panel is the only
+ * reader, but an absolute path (`/Users/<name>/.dsh/...`) or a home directory
+ * in an `ENOENT` / `EACCES` message still leaks the local account layout into
+ * browser storage and screenshots. Absolute paths become their basename; a
+ * home directory becomes `~`.
+ * @param {unknown} error - thrown value.
+ * @returns {string} redacted message.
+ */
+function redactError(error) {
+  const text = String(error?.message ?? error ?? 'internal error');
+  const home = process.env.HOME ?? '';
+  let out = text;
+  if (home.length > 0) out = out.split(home).join('~');
+  // POSIX absolute paths (keep the drive-free form); Windows paths are left as-is.
+  out = out.replace(/(?<![\w~])\/(?:[\w.@+-]+\/)+[\w.@+-]*/gu, match => `…/${match.slice(match.lastIndexOf('/') + 1)}`);
+  return out;
+}
+
+/**
  * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
  * @param {object} [config] - unused for now; policy lives in the profile file.
  */
@@ -181,6 +200,8 @@ export function apply(ctx, config = {}) {
     degraded.push(`policy read failed: ${error?.message ?? error}`);
   }
   let policy = policyState.policy;
+  /** True once a readable, non-corrupt policy document has been adopted at least once. */
+  let policyWasAdopted = policyState.exists === true && policyState.readable === true && policyState.corrupt !== true;
   // `/state` stays honest when the file is deleted or replaced while the host
   // is running: `policyState` is otherwise a start-up snapshot.
   let policyStamp = policyFileStamp();
@@ -211,6 +232,65 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /**
+   * Static text of one tool's guidance, resolved before any mask hides it.
+   *
+   * The host renders `tool:*` sections through `guidanceText()`, which returns
+   * an empty string as soon as the viewing scope cannot resolve the tool — the
+   * moment our `restrict({ deny })` lands. Waiting for the assemble waterfall
+   * to see the original text therefore only works for a tool that was resident
+   * when this Agent was attached. The definition itself still carries the text,
+   * so read it from the registration: a string is used verbatim, a provider is
+   * evaluated with the tool's own name as the sole available name.
+   * @param {object} definition - tool definition carrying `name` and `guidance`.
+   * @returns {{ section: string, text: string } | undefined} guidance text, or undefined when the tool has none.
+   */
+  function guidanceOf(definition) {
+    const guidance = definition?.guidance;
+    if (guidance === null || typeof guidance !== 'object') return undefined;
+    const name = definition?.name;
+    if (typeof name !== 'string' || name.length === 0) return undefined;
+    const section = typeof guidance.section === 'string' && guidance.section.length > 0
+      ? guidance.section
+      : `tool:${name}`;
+    let text;
+    try {
+      text = typeof guidance.text === 'string' ? guidance.text : guidance.text?.([name]);
+    } catch {
+      return undefined;
+    }
+    if (typeof text !== 'string' || text.trim().length === 0) return undefined;
+    return { section, text };
+  }
+
+  /**
+   * Remember the withdrawn guidance of every tool this Agent can currently see.
+   * Called before a mask is computed, while `tools.getAll(agent)` still resolves
+   * the definitions. An entry captured here is never overwritten: the assemble
+   * listener only adds sections the registration path did not provide.
+   * @param {object} state - per-Agent governance state.
+   */
+  function captureGuidanceBeforeMask(state) {
+    if (state.disposed) return;
+    let viewDefs;
+    try {
+      viewDefs = tools.getAll(state.agent);
+    } catch {
+      return;
+    }
+    state.guidanceSources ??= new Map();
+    for (const definition of viewDefs ?? []) {
+      const entry = guidanceOf(definition);
+      if (entry === undefined) continue;
+      // Remember which tool contributed each section so a later load can
+      // deliver a shared section (one `guidance.section` for several tools).
+      state.guidanceSources.set(entry.section, definition.name);
+      if (!state.withdrawnSectionTexts.has(entry.section)) {
+        state.withdrawnSectionTexts.set(entry.section, entry.text);
+      }
+    }
+  }
+
   /** Preset-scope tool names from the warm cache, registering a refresh when missing. */
   function warmOf(presetId) {
     const current = warm.get(presetId);
@@ -226,13 +306,14 @@ export function apply(ctx, config = {}) {
    * learned earlier instead of letting the narrower view replace them.
    */
   function seedWarmFromAgent(presetId, agent) {
+    let view;
     let viewDefs;
     try {
       viewDefs = tools.getAll(agent);
+      view = namesOf(viewDefs);
     } catch {
       return;
     }
-    const view = namesOf(viewDefs);
     if (view.size === 0) return;
     const global = globalNames() ?? new Set();
     const toolMap = new Map();
@@ -412,9 +493,13 @@ export function apply(ctx, config = {}) {
     policyStamp = policyFileStamp();
     // A file that exists but cannot be read is not an empty policy. Keep the
     // last known policy and its masks; otherwise an EACCES or EIO turns into a
-    // fail-open that exposes every deferred and disabled tool.
-    if (next.exists === true && next.readable === false) return;
+    // fail-open that exposes every deferred and disabled tool. The same holds
+    // for a file that parses but is corrupt or newer than this build: the
+    // zero-intervention fallback is right for a cold start, but replacing a
+    // policy that was governing a moment ago with it would silently unmask.
+    if (next.exists === true && (next.readable === false || next.corrupt === true) && policyWasAdopted) return;
     policy = next.policy;
+    policyWasAdopted = true;
     for (const state of agentStates.values()) {
       syncAgentLoader(state);
       applyAgent(state);
@@ -425,6 +510,35 @@ export function apply(ctx, config = {}) {
     return fileExists(policyFile);
   }
 
+  /**
+   * Copy `source` to `target` through a temp file and a rename, so a crash
+   * mid-copy never leaves a truncated `.bak` that looks like a complete one.
+   * @param {string} source - file to copy.
+   * @param {string} target - destination path.
+   * @returns {boolean} true once the target holds the full copy.
+   */
+  function copyFileAtomically(source, target) {
+    const tmp = `${target}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+    try {
+      copyFileSync(source, tmp);
+      const fd = openSync(tmp, 'r+');
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, target);
+      return true;
+    } catch (error) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // Already renamed or never created.
+      }
+      throw error;
+    }
+  }
+
   function backupPolicyFile() {
     try {
       // Use the real file state: an external creator may have made the file
@@ -432,7 +546,7 @@ export function apply(ctx, config = {}) {
       // without a backup.
       if (!policyFileExists()) return false;
       if (!policyFileReadable()) return false;
-      copyFileSync(policyFile, `${policyFile}.bak`);
+      copyFileAtomically(policyFile, `${policyFile}.bak`);
       return true;
     } catch (error) {
       logger(`policy backup failed: ${error?.message ?? error}`);
@@ -448,7 +562,7 @@ export function apply(ctx, config = {}) {
       // a required backup or reported one that never happened.
       if (!fileExists(summariesFile)) return false;
       if (!fileReadable(summariesFile)) return false;
-      copyFileSync(summariesFile, `${summariesFile}.bak`);
+      copyFileAtomically(summariesFile, `${summariesFile}.bak`);
       return true;
     } catch (error) {
       logger(`summaries backup failed: ${error?.message ?? error}`);
@@ -461,7 +575,7 @@ export function apply(ctx, config = {}) {
     try {
       if (!fileExists(draftFile)) return false;
       if (!fileReadable(draftFile)) return false;
-      copyFileSync(draftFile, `${draftFile}.bak`);
+      copyFileAtomically(draftFile, `${draftFile}.bak`);
       return true;
     } catch (error) {
       logger(`draft route backup failed: ${error?.message ?? error}`);
@@ -572,6 +686,10 @@ export function apply(ctx, config = {}) {
       })),
     }));
     const system = summaryDraftPrompt(spec.id, { includeClusterHints });
+    // Cluster hints add one short paragraph per cluster on top of the tool
+    // lines; without a larger budget the reply is cut at `max-tokens` exactly
+    // when hints were requested.
+    const outputBudget = includeClusterHints ? Math.round(spec.maxTokens * 1.5) : spec.maxTokens;
 
     /**
      * One streaming attempt. Thinking is charged against the same output budget
@@ -592,7 +710,7 @@ export function apply(ctx, config = {}) {
           system,
           messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] }],
           temperature: 0.2,
-          maxTokens: spec.maxTokens,
+          maxTokens: outputBudget,
           ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
           signal: controller.signal,
           purpose: 'tool-governance-summaries',
@@ -604,6 +722,12 @@ export function apply(ctx, config = {}) {
             finish = chunk.reason?.kind ?? 'stop';
             if (chunk.reason?.kind === 'error') {
               throw new Error(chunk.reason.failure?.message ?? 'model stream failed');
+            }
+            // The 45 s timer aborts the stream with reason `aborted`; that is
+            // a failed attempt just like `error`, and must not fall through as
+            // a malformed reply that triggers the thinking-off retry.
+            if (chunk.reason?.kind === 'aborted') {
+              throw new Error('model stream aborted: the reply did not finish within 45 s');
             }
           }
         }
@@ -627,10 +751,25 @@ export function apply(ctx, config = {}) {
     }
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
+    // A valid JSON document that is not an object (string, number, array,
+    // null) is a malformed reply: report it as such instead of fishing for
+    // braces that are not there and calling it "no JSON object".
+    if (start === -1 || end <= start) {
+      const trimmed = text.trim();
+      let scalar;
+      try {
+        scalar = JSON.parse(trimmed);
+      } catch {
+        scalar = undefined;
+      }
+      if (trimmed.length > 0 && (scalar === null || typeof scalar !== 'object' || Array.isArray(scalar))) {
+        throw new Error(`model reply is not a JSON object: received ${Array.isArray(scalar) ? 'array' : scalar === null ? 'null' : typeof scalar}`);
+      }
+    }
     if (start === -1 || end <= start) {
       const chars = Array.from(text).length;
       const where = finish === 'max-tokens'
-        ? `reply stopped at ${spec.maxTokens} output tokens (finish=max-tokens, reasoning ${reasoningChars} chars, text ${chars} chars)`
+        ? `reply stopped at ${outputBudget} output tokens (finish=max-tokens, reasoning ${reasoningChars} chars, text ${chars} chars)`
         : `reply carried ${chars} chars of text and ${reasoningChars} chars of reasoning (finish=${finish})`;
       const head = text.trim().length === 0 ? '' : `; head=${JSON.stringify(text.trim().slice(0, 120))}`;
       throw new Error(`model reply contained no JSON object: ${where}${head}`);
@@ -640,6 +779,11 @@ export function apply(ctx, config = {}) {
       parsed = JSON.parse(text.slice(start, end + 1));
     } catch (error) {
       throw new Error(`model reply is not valid JSON: ${error?.message ?? error}`);
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      // A valid JSON scalar or array is a malformed reply, not an empty draft
+      // set: returning `{}` made the route answer 200 with nothing drafted.
+      throw new Error(`model reply is not a JSON object: received ${Array.isArray(parsed) ? 'array' : typeof parsed}`);
     }
     const sanitizeText = (value, max) => {
       // Trailing punctuation is trimmed so a draft reads like a factory entry,
@@ -675,20 +819,22 @@ export function apply(ctx, config = {}) {
 
   /** Session events for replay, using a capability probe instead of a hard API. */
   function sessionEvents(session) {
-    // Each probe degrades on its own: a throwing `events()` must not skip the
-    // deprecated `snapshotEvents()` fallback on the way to the stored record.
-    if (typeof session?.events === 'function') {
-      try {
-        const value = session.events();
-        if (Array.isArray(value)) return value;
-      } catch {
-        // Try the deprecated reader next.
-      }
-    }
+    // The host Session exposes `snapshotEvents()` (and `ownEvents()` for the
+    // non-inherited tail); there is no `events()`. Probe `snapshotEvents`
+    // first and keep the stored record as the last resort when it throws.
     if (typeof session?.snapshotEvents === 'function') {
       try {
-        // Upstream marks this synchronous read deprecated; it stays the last resort.
         const value = session.snapshotEvents();
+        if (Array.isArray(value)) return value;
+      } catch {
+        // Fall through to the unreadable result.
+      }
+    }
+    if (typeof session?.events === 'function') {
+      // Older hosts: retained only so a custom Session implementation that
+      // still exposes the reader keeps working.
+      try {
+        const value = session.events();
         if (Array.isArray(value)) return value;
       } catch {
         // Fall through to the unreadable result.
@@ -948,6 +1094,9 @@ export function apply(ctx, config = {}) {
     let pending = false;
 
     const existing = globalNames();
+    // Read the guidance of every visible tool while it is still resolvable:
+    // once the new mask lands, the host renders those sections as empty text.
+    captureGuidanceBeforeMask(state);
     try {
       if (mode === 'governance') {
         // `fork-only` (default) covers seeded forks; `all` covers every
@@ -977,6 +1126,26 @@ export function apply(ctx, config = {}) {
               || state.everVisible.has(name)
               || definitionOf(tools, state.agent, name) !== undefined;
             const known2 = new Set([...registered].filter(alive));
+            // An own-layer registration is resolved by the host from the
+            // Agent's own scope, so `restrict({ deny })` never hides it. A
+            // configured fold on such a name is a no-op; keep it out of the
+            // deny list, the deferred catalog and the disabled count rather
+            // than advertise a fold the runtime never applied (M3). The test
+            // for "own layer" mirrors the panel: visible to this Agent, yet
+            // provided by neither the unscoped view nor the *preset scope*.
+            // `presetNames` cannot be used here: `seedWarmFromAgent` merges
+            // the Agent view into it, so an own-layer tool would look preset-
+            // provided. A narrow lease collapses `scopeNames` to nothing; an
+            // empty or incomplete scope view cannot answer the question and
+            // skips the check rather than misclassifying every preset-scope
+            // tool as own-layer.
+            if (cached.reliable === true && cached.scopeComplete !== false && (cached.scopeNames?.size ?? 0) > 0) {
+              const providedByPreset = new Set([...(existing ?? []), ...cached.scopeNames]);
+              for (const name of viewNames) {
+                if (providedByPreset.has(name) || name === LOADER_TOOL) continue;
+                state.ownLayer.add(name);
+              }
+            }
             const priorUpstream = new Set(state.upstream ?? []);
             const upstreamHidden = new Set();
             if ([...viewNames].some(item => item !== RESERVED_TOOL)) {
@@ -998,6 +1167,11 @@ export function apply(ctx, config = {}) {
             disabled = sets.disabled;
             upstream = sets.upstream;
             stale = sets.stale;
+            for (const name of state.ownLayer) {
+              deny.delete(name);
+            }
+            deferred = deferred.filter(name => !state.ownLayer.has(name));
+            disabled = disabled.filter(name => !state.ownLayer.has(name));
           }
         }
       } else if (mode === 'preset-only' && existing !== undefined) {
@@ -1008,11 +1182,30 @@ export function apply(ctx, config = {}) {
         } else if (!cached.reliable) {
           warning = '该 Preset 使用 PTC 根：无法枚举预设自带绑定，preset-only 已降级为不裁剪';
         } else {
+          // Same own-layer test as the governance branch: a name this Agent
+          // sees that neither the unscoped view nor the preset scope provides.
+          let viewNames = new Set();
+          try {
+            viewNames = namesOf(tools.getAll(state.agent));
+          } catch {
+            viewNames = new Set();
+          }
+          if ((cached.scopeNames?.size ?? 0) > 0 && cached.scopeComplete !== false) {
+            const providedByPreset = new Set([...existing, ...cached.scopeNames]);
+            for (const name of viewNames) {
+              if (providedByPreset.has(name) || name === LOADER_TOOL) continue;
+              state.ownLayer.add(name);
+            }
+          }
           const sets = presetOnlySets({
             globalNames: existing,
             presetOwn: cached.own,
             keep: pp.keep,
             keepPrefixes: pp.keepPrefixes,
+            // Names the host resolves from the Agent's own scope stay visible
+            // whatever this layer denies; listing them as blocked would report
+            // a cut that never happened.
+            exempt: state.ownLayer,
           });
           deny = sets.deny;
           kept = sets.kept;
@@ -1053,7 +1246,7 @@ export function apply(ctx, config = {}) {
       state.kept = kept;
       state.warning = warning;
       state.staticDeny = staticDeny;
-      state.hiddenSections = hiddenStaticSections(staticDeny);
+      state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources);
       state.deny = deny;
       state.retryUsed = false;
       if (state.retryTimer !== undefined) {
@@ -1088,7 +1281,7 @@ export function apply(ctx, config = {}) {
     state.kept = kept;
     state.warning = warning;
     state.staticDeny = staticDeny;
-    state.hiddenSections = hiddenStaticSections(staticDeny);
+    state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources);
     state.signature = signature;
     state.deny = deny;
     state.retryUsed = false;
@@ -1153,6 +1346,10 @@ export function apply(ctx, config = {}) {
       summaries: { ...summaryState.entries },
       clusterHints: { ...summaryState.clusters },
       withdrawnSectionTexts: new Map(),
+      guidanceSources: new Map(),
+      // Names in this Agent's view that neither the global nor the preset scope provides:
+      // own-layer registrations `restrict()` cannot hide.
+      ownLayer: new Set(),
       deliveredSections: new Set(),
       restored: 'none',
       view: 'unknown',
@@ -1287,7 +1484,7 @@ export function apply(ctx, config = {}) {
       // A plugin loaded into a running host sees agents created before it was
       // applied; adopt them here because no agent/created fires for them.
       for (const agent of agents?.list?.() ?? []) {
-        if (agent?.id !== undefined && !agentStates.has(agent.id)) void attachAgent({ agent });
+        if (agent?.id !== undefined && !agentStates.has(agent.id)) attachAgent({ agent }).catch(error => logger(`agent adoption failed: ${error?.message ?? error}`));
       }
       for (const state of agentStates.values()) {
         if (state.applying) {
@@ -1300,7 +1497,19 @@ export function apply(ctx, config = {}) {
     } catch (error) {
       logger(`tools/change recompute failed: ${error?.message ?? error}`);
     }
-    void refreshAllWarm();
+    // Every preset the Agents already use has just been re-seeded from their
+    // live views above; only presets with no cache yet still need a lease.
+    // Re-leasing all of them on every tools/change (one per registration,
+    // including our own loader) cost a scope acquisition per event for no
+    // new information.
+    const missing = new Set([...agentStates.values()].map(state => state.preset).filter(id => !warm.has(id)));
+    if (missing.size > 0) {
+      for (const id of missing) {
+        ensureWarm(id).catch(error => logger(`preset warm failed: ${error?.message ?? error}`));
+      }
+    } else if (warm.size === 0 && policyState.exists === true) {
+      void refreshAllWarm();
+    }
   }
 
   // ── loader tool ────────────────────────────────────────────────────────────
@@ -1350,7 +1559,18 @@ export function apply(ctx, config = {}) {
       },
       collectGuidance: (state, targets) => {
         const out = [];
-        for (const section of sectionsForTools(targets)) {
+        // Candidate sections come from the registry-derived map, not only from
+        // `sectionsForTools`: a tool may declare a shared `guidance.section`
+        // (for example `tool:search`) that the name-based derivation cannot
+        // know. Match the captured sections whose contributing tool is in this
+        // batch; the static group table still covers sections no registration
+        // described (MCP servers, static groups).
+        const wanted = sectionsForTools(targets);
+        const targetSet = new Set(targets);
+        for (const [section, source] of state.guidanceSources ?? []) {
+          if (targetSet.has(source) && !wanted.includes(section)) wanted.push(section);
+        }
+        for (const section of wanted) {
           if (!state.hiddenSections?.has(section)) continue;
           if (state.deliveredSections.has(section)) continue;
           const text = state.withdrawnSectionTexts.get(section);
@@ -1567,6 +1787,10 @@ export function apply(ctx, config = {}) {
           }
         }
       }
+      // An own-layer tool cannot be hidden by `restrict()`, so a configured
+      // `deferred` / `disabled` for it is a no-op the runtime never applies.
+      // Keep it out of the counted fold and the catalog instead of reporting
+      // a fold that does not exist (M3).
       const knownNames = knownNamesFor(presetId);
       const configured = new Set(Object.keys(pp.tools));
       const candidate = new Set([...liveGlobal, ...(cached?.presetNames ?? []), ...configured]);
@@ -1594,11 +1818,14 @@ export function apply(ctx, config = {}) {
         // Existence must come from the preset cache, not the current Agent
         // view: a preset-scope tool is absent from `liveGlobal`, so the old
         // `liveGlobal.has` test reported its fold as never effective.
-        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns;
+        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns && !exempt.has(toolName);
+        const effectiveState = exempt.has(toolName) && state !== 'resident' ? 'resident' : state;
         rows.push({
           name: toolName,
           chars: row?.chars ?? 0,
-          state,
+          // The configured state stays visible in `configured`/the draft; the
+          // reported `state` is the one the runtime actually applies.
+          state: effectiveState,
           // Factory text (shipped table, then deterministic rules) so the
           // panel can show what a cleared override falls back to. The local
           // override table is applied later, at catalog render time.
@@ -2161,7 +2388,7 @@ export function apply(ctx, config = {}) {
       }
       return sendError(res, 404, 'not found');
     } catch (error) {
-      return sendError(res, 500, error?.message ?? String(error));
+      return sendError(res, 500, redactError(error));
     }
   };
 
@@ -2204,7 +2431,7 @@ export function apply(ctx, config = {}) {
 
   // Adopt Agents that already exist when the plugin loads late.
   try {
-    for (const agent of agents?.list?.() ?? []) void attachAgent({ agent });
+    for (const agent of agents?.list?.() ?? []) attachAgent({ agent }).catch(error => logger(`agent adoption failed: ${error?.message ?? error}`));
   } catch (error) {
     logger(`initial agent adoption failed: ${error?.message ?? error}`);
   }

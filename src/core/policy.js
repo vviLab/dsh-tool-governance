@@ -5,11 +5,18 @@
  */
 import { RESERVED_TOOL, LOADER_TOOL } from './config.js';
 
-/** Loader batch ceiling from the §2.5.1 contract. */
+/** Loader batch ceiling from the catalog contract (docs/spec.md A05 / F05). */
 export const MAX_LOAD_BATCH = 20;
 
 /** Maximum number of tool names returned in `available` on a rejected load. */
 export const MAX_AVAILABLE_HINT = 30;
+
+/**
+ * Longest tool or cluster name the loader evaluates. A longer value cannot be
+ * a real identifier, and comparing it against every candidate costs
+ * O(|query| x |candidate|) code points; refusing it up front bounds that work.
+ */
+export const MAX_NAME_LENGTH = 128;
 
 /**
  * Whether an Agent is a subagent (not the main conversation).
@@ -101,13 +108,16 @@ export function governanceSets({ tools, existing, upstreamHidden, presetViewReli
  * @param {Set<string>} input.presetOwn - names visible in the preset scope, excluding global-only.
  * @param {string[]} input.keep - exact names kept.
  * @param {string[]} input.keepPrefixes - prefixes kept.
+ * @param {Iterable<string>} [input.exempt] - names `restrict()` cannot hide (Agent own-layer registrations); they are never denied and never counted as kept by policy.
  * @returns {{ deny: Set<string>, kept: string[] }}
  */
-export function presetOnlySets({ globalNames, presetOwn, keep, keepPrefixes }) {
+export function presetOnlySets({ globalNames, presetOwn, keep, keepPrefixes, exempt }) {
   const kept = [];
   const deny = new Set();
+  const untouchable = new Set(exempt ?? []);
   for (const name of globalNames) {
     if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
+    if (untouchable.has(name)) continue;
     if (presetOwn.has(name) || keep.includes(name) || keepPrefixes.some(prefix => name.startsWith(prefix))) {
       kept.push(name);
       continue;
@@ -353,6 +363,8 @@ function tokenizeIdentifier(value) {
 export function suggestNames(raw, candidates, limit = 3) {
   const query = String(raw ?? '').trim().toLowerCase();
   if (query.length === 0) return [];
+  // An over-long query is never a mistyped identifier; skip the quadratic scan.
+  if (query.length > MAX_NAME_LENGTH) return [];
   const qTokens = tokenizeIdentifier(query);
   const scored = [];
   const seen = new Set();
@@ -435,6 +447,18 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
       explicitNames.push(name);
     }
   }
+  // A name longer than any real identifier is refused before it reaches the
+  // suggestion scan, whose edit-distance cost grows with the query length.
+  for (const name of explicitNames) {
+    if (name.length > MAX_NAME_LENGTH) rejected.push({ name, reason: 'invalid', message: `工具名超过 ${MAX_NAME_LENGTH} 个字符` });
+  }
+  const oversizedNames = new Set(rejected.map(entry => entry.name));
+  if (Array.isArray(clusters)) {
+    for (const raw of clusters) {
+      if (typeof raw !== 'string') continue;
+      if (raw.trim().length > MAX_NAME_LENGTH) rejected.push({ name: raw.trim(), reason: 'invalid', message: `工具簇标识超过 ${MAX_NAME_LENGTH} 个字符` });
+    }
+  }
   // Only names the model can still unlock belong in `available`: listing
   // resident tools invites pointless loads and dilutes the correction hint.
   const available = [...loadable]
@@ -452,13 +476,18 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
       message: `单批最多传入 ${MAX_LOAD_BATCH} 个工具名（本次 ${explicitNames.length} 项），请分批调用或改传 clusters`,
     });
   } else {
-    for (const name of explicitNames) pushName(name);
+    for (const name of explicitNames) {
+      // An over-long name was already refused above; keep it out of the
+      // suggestion pool scan below.
+      if (oversizedNames.has(name)) continue;
+      pushName(name);
+    }
   }
   if (Array.isArray(clusters)) {
     for (const raw of clusters) {
       if (typeof raw !== 'string') continue;
       const id = raw.trim();
-      if (id.length === 0) continue;
+      if (id.length === 0 || id.length > MAX_NAME_LENGTH) continue;
       const cluster = (clusterList ?? []).find(item => item.id === id);
       if (cluster === undefined) {
         const suggestions = suggestNames(id, suggestionPool);
@@ -552,12 +581,16 @@ const STATIC_SECTION_GROUPS = Object.freeze({
  * cannot call (for example `tool:jobs` naming `job_kill` while `job_kill` is
  * deferred). The caller decides whether the mask covers `deferred` tools too.
  * @param {Set<string>} masked - names masked for this Agent.
+ * @param {Iterable<[string, string]>} [declared] - `[section, toolName]` pairs read from tool definitions' `guidance.section`, covering shared sections the name-based derivation cannot know.
  * @returns {Set<string>} section names to withdraw.
  */
-export function hiddenStaticSections(masked) {
+export function hiddenStaticSections(masked, declared) {
   const out = new Set();
   for (const [section, names] of Object.entries(STATIC_SECTION_GROUPS)) {
     if (names.some(name => masked.has(name))) out.add(section);
+  }
+  for (const [section, source] of declared ?? []) {
+    if (masked.has(source)) out.add(section);
   }
   for (const name of masked) {
     if (name === RESERVED_TOOL) continue;

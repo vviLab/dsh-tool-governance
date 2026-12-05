@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measure, parseArgs } from '../scripts/measure-usage.mjs';
+import { measure, parseArgs, toolDefinitionChars } from '../scripts/measure-usage.mjs';
 import { createLoaderTool } from '../src/core/loader-tool.js';
 import { clustersWithFrequency, definitionChars } from '../src/core/scan.js';
 
@@ -68,6 +68,9 @@ test('parseArgs validates missing option values and supports = syntax', () => {
   assert.throws(() => parseArgs(['--latest', '--home']), /missing value for --home/);
   assert.throws(() => parseArgs(['--session', '--json']), /missing value for --session/);
   assert.throws(() => parseArgs(['--session=']), /missing value for --session/);
+  // The `=` form enforces the same "value is not the next flag" rule as the spaced form.
+  assert.throws(() => parseArgs(['--session=--json']), /missing value for --session/);
+  assert.throws(() => parseArgs(['--home=--latest']), /missing value for --home/);
   const parsed = parseArgs(['--session=/tmp/a.zstd', '--home=/tmp/h', '--json']);
   assert.equal(parsed.session, '/tmp/a.zstd');
   assert.equal(parsed.home, '/tmp/h');
@@ -178,6 +181,14 @@ test('loader-tool outputs conform to RESULT_SCHEMA across empty, partial-truncat
   assert.equal(rolledBack.available.length, 30);
   assert.equal(rolledBack.availableTruncated, true);
   assert.deepEqual(rolledBack.availableClusters, ['mcp:big']);
+});
+
+test('toolDefinitionChars counts a hostile definition as zero instead of throwing', () => {
+  const circular = { name: 'loop', description: '', parameters: {} };
+  circular.parameters.self = circular.parameters;
+  assert.equal(toolDefinitionChars({ name: 'ok', description: 'd', parameters: { type: 'object' } }), JSON.stringify({ name: 'ok', description: 'd', parameters: { type: 'object' } }).length);
+  assert.equal(toolDefinitionChars(circular), 0);
+  assert.equal(toolDefinitionChars({ name: 'big', parameters: { n: 1n } }), 0);
 });
 
 test('scan helpers tolerate circular parameters and zero visibleSessions', () => {

@@ -5,7 +5,7 @@
  * @module tool-governance/core/loader-tool
  */
 import { LOADER_TOOL, RESERVED_TOOL } from './config.js';
-import { capAvailable, expandLoadRequest } from './policy.js';
+import { MAX_NAME_LENGTH, capAvailable, expandLoadRequest } from './policy.js';
 
 const RESULT_SCHEMA = Object.freeze({
   type: 'object',
@@ -19,7 +19,7 @@ const RESULT_SCHEMA = Object.freeze({
         type: 'object',
         properties: {
           name: { type: 'string' },
-          reason: { type: 'string', enum: ['unknown', 'disabled', 'reserved', 'batch_limit', 'empty_request', 'failed'] },
+          reason: { type: 'string', enum: ['unknown', 'disabled', 'reserved', 'batch_limit', 'empty_request', 'invalid', 'failed'] },
           message: { type: 'string' },
           suggestions: { type: 'array', items: { type: 'string' } },
         },
@@ -73,12 +73,12 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
       properties: {
         names: {
           type: 'array',
-          items: { type: 'string' },
+          items: { type: 'string', maxLength: MAX_NAME_LENGTH },
           description: '要解锁的工具名（单批最多 20 项，与 clusters 至少提供一项）',
         },
         clusters: {
           type: 'array',
-          items: { type: 'string' },
+          items: { type: 'string', maxLength: MAX_NAME_LENGTH },
           description: '要解锁的工具簇标识（整簇展开不受 20 项限制，与 names 至少提供一项）',
         },
       },

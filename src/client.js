@@ -225,17 +225,14 @@ window.__ModuleLoader__.load({
           .filter(prefix => typeof prefix === 'string' && prefix.length > 0)
         for (const row of rows) {
           if (row.stale) continue
-          if (row.upstream) {
-            upstreamCount += 1
-            upstreamChars += row.chars
-            continue
-          }
           // Reserved and Agent-own-layer tools cannot be blocked by this layer;
           // count them as resident, never as a successful disable.
           if (row.reserved || row.exempt) {
             residentChars += row.chars
             continue
           }
+          // Upstream-managed rows follow the host: `presetOnlySets` denies them
+          // like any other global name outside the preset view and keep-list.
           const isKept = kept.has(row.name) || prefixes.some(prefix => row.name.startsWith(prefix))
           if (isKept) residentChars += row.chars
           else {
@@ -299,7 +296,11 @@ window.__ModuleLoader__.load({
      */
     function presetOnlyBlocked(rows, presetOwn, draft) {
       // Stale rows no longer exist in the registry, so blocking them would overstate the cut.
-  const restrictable = rows.filter(row => !row.reserved && !row.exempt && !row.upstream && !row.stale)
+      // Upstream-managed rows are counted like the host counts them: `presetOnlySets`
+      // denies every global name outside the preset view and the keep-list, and an
+      // upstream-gated tool is such a name — its gate opening later does not bring it
+      // back while this mask stands. Reserved and own-layer rows cannot be blocked.
+      const restrictable = rows.filter(row => !row.reserved && !row.exempt && !row.stale)
       const kept = new Set(presetOwn ?? [])
       for (const name of draft?.keep ?? []) kept.add(name)
       const prefixes = (draft?.keepPrefixes ?? []).filter(prefix => typeof prefix === 'string' && prefix.length > 0)
@@ -474,9 +475,17 @@ window.__ModuleLoader__.load({
       border2: 'var(--dsw-alias-border-l2, #eaeef2)',
       brand: 'var(--dsw-alias-brand-primary, #0969da)',
       hover: 'var(--dsw-alias-interactive-bg-hover, rgba(9,105,218,0.08))',
-      warn: 'var(--dsw-alias-state-warn-primary, #9a6700)',
+      // Text-grade tones: `*-primary` state tokens are fill colours (amber-500
+      // 2.15:1, green-500 2.28:1 on white) and fail WCAG AA as text. `warn-label`
+      // is the host's own text token (amber-600 3.9:1); success has no label
+      // variant, so text uses the darker green-700 with the fill token as a
+      // fallback for hosts that do not define it.
+      warn: 'var(--dsw-alias-state-warn-label, #b45309)',
       error: 'var(--dsw-alias-state-error-primary, #cf222e)',
-      ok: 'var(--dsw-alias-state-success-primary, #1a7f37)',
+      ok: 'var(--dsw-alias-state-success-label, var(--dsw-static-green-700, #15803d))',
+      /** Fill-grade tones for dots, bars and swatches. */
+      warnFill: 'var(--dsw-alias-state-warn-primary, #f59e0b)',
+      okFill: 'var(--dsw-alias-state-success-primary, #22c55e)',
     }
 
     // Pseudo-states (hover / focus-visible / disabled) cannot be expressed as
@@ -500,7 +509,7 @@ window.__ModuleLoader__.load({
 .dsh-tg-alert-close:focus-visible{outline:1px solid currentColor;outline-offset:1px}
 .dsh-tg-dirty-dot{width:7px;height:7px;border-radius:999px;background:var(--dsw-alias-state-warn-primary,#9a6700);display:inline-block;flex-shrink:0}
 .dsh-tg-pane{flex-direction:column;gap:14px;min-width:0}
-.dsh-tg-kpi-delta{font-size:10px;color:var(--dsw-alias-state-warn-primary,#9a6700);font-variant-numeric:tabular-nums}
+.dsh-tg-kpi-delta{font-size:10px;color:var(--dsw-alias-state-warn-label,#b45309);font-variant-numeric:tabular-nums}
 .dsh-tg-input,.dsh-tg-select,.dsh-tg-textarea{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:6px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;padding:4px 8px;min-width:0}
 .dsh-tg-input:focus-visible,.dsh-tg-select:focus-visible,.dsh-tg-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:0}
 .dsh-tg-textarea{width:100%;resize:vertical;line-height:1.45;min-height:46px;font-family:inherit}
@@ -622,14 +631,14 @@ window.__ModuleLoader__.load({
 .dsh-tg-wiz-step{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;padding:3px 10px;cursor:pointer;white-space:nowrap}
 .dsh-tg-wiz-step:disabled{opacity:.55;cursor:not-allowed}
 .dsh-tg-wiz-step[aria-current="step"]{border-color:var(--dsw-alias-brand-primary,#0969da);color:var(--dsw-alias-brand-primary,#0969da);font-weight:600}
-.dsh-tg-wiz-step[data-done="true"]{border-color:var(--dsw-alias-state-success-primary,#1a7f37);color:var(--dsw-alias-state-success-primary,#1a7f37)}
+.dsh-tg-wiz-step[data-done="true"]{border-color:var(--dsw-alias-state-success-primary,#22c55e);color:var(--dsw-alias-state-success-label,var(--dsw-static-green-700,#15803d))}
 .dsh-tg-wiz-card{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-1,#fff);padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .dsh-tg-wiz-note{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:0}
 .dsh-tg-wiz-scan{display:grid;grid-template-columns:minmax(0,1fr) 52px 60px 60px;gap:6px 8px;align-items:center;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);font-size:12px}
 .dsh-tg-wiz-scan:first-child{border-top:none}
 .dsh-tg-wiz-scan-head{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);background:var(--dsw-alias-bg-layer-2,#f6f8fa);border-radius:6px 6px 0 0}
 .dsh-tg-wiz-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);padding-top:10px}
-.dsh-tg-wiz-save{color:var(--dsw-alias-state-success-primary,#1a7f37);font-weight:600}
+.dsh-tg-wiz-save{color:var(--dsw-alias-state-success-label,var(--dsw-static-green-700,#15803d));font-weight:600}
 .dsh-tg-wiz-tools{display:flex;flex-wrap:wrap;gap:6px}
 .dsh-tg-wiz-tool{display:inline-flex;align-items:baseline;gap:4px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:999px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:1px 8px;font-size:11px}
 .dsh-tg-wiz-tool span{color:var(--dsw-alias-label-tertiary,#6e7781);font-variant-numeric:tabular-nums}
@@ -866,9 +875,12 @@ window.__ModuleLoader__.load({
     }
 
     function Segmented({ value, onChange, disabled, title, ariaLabel, options = ['resident', 'deferred', 'disabled'], labels = STATE_LABELS }) {
+      // Every group needs an accessible name; a row-level control without an
+      // explicit label falls back to the option set it offers.
+      const name = ariaLabel ?? title ?? options.map(state => labels[state]).join(' / ')
       return h(
         'div',
-        { className: 'dsh-tg-seg', role: 'group', title, 'aria-label': ariaLabel },
+        { className: 'dsh-tg-seg', role: 'group', title, 'aria-label': name },
         options.map(state =>
           h(
             'button',
@@ -1347,8 +1359,11 @@ window.__ModuleLoader__.load({
           if (!alive.current) return
           const firstGoverned = initTargets.find(item => initDraftOf(item).mode === 'governance')
           const suffix = result?.backup ? '（原配置已备份为 tool-governance.json.bak）' : ''
+          // The write succeeded: leaving the wizard is not conditional on the
+          // follow-up read, or a transient `/state` failure would leave the
+          // wizard on step 3 able to submit the same payload again. The
+          // refresh error is shown by `load` itself.
           const ok = await load('*')
-          if (!ok) return
           setWizardOpen(false)
           setInitDrafts({})
           setInitLastGov({})
@@ -1356,12 +1371,15 @@ window.__ModuleLoader__.load({
           setTopTab('config')
           setActiveId(firstGoverned?.id ?? initTargets[0]?.id)
           setSubTab(jumpSummary && firstGoverned !== undefined ? 'summaries' : 'policy')
-          setMessage({
-            tone: 'ok',
-            text: jumpSummary && firstGoverned !== undefined
-              ? `初始化已生效${suffix}，已跳转至「目录摘要」；摘要保存对新会话生效。`
-              : `初始化已生效${suffix}，活动会话将于下一步应用新策略。`,
-          })
+          setMessage(ok
+            ? {
+              tone: 'ok',
+              text: jumpSummary && firstGoverned !== undefined
+                ? `初始化已生效${suffix}，已跳转至「目录摘要」；摘要保存对新会话生效。`
+                : `初始化已生效${suffix}，活动会话将于下一步应用新策略。`,
+            }
+            // `load` already reported the refresh error; add that the write itself landed.
+            : { tone: 'warn', text: `初始化已写入${suffix}，但状态刷新失败；请点击「重试」读取最新状态。` })
           setJumpSummary(false)
         } catch (error) {
           if (!alive.current) return
@@ -1625,6 +1643,7 @@ window.__ModuleLoader__.load({
                           ? h(Segmented, {
                               value: clusterState ?? 'mixed',
                               onChange: next => setClusterState(cluster, next),
+                              ariaLabel: `${cluster.name} 工具簇策略`,
                             })
                           : h('span', { style: styles.dim },
                               cluster.tools.some(item => item.upstream)
@@ -1676,10 +1695,12 @@ window.__ModuleLoader__.load({
                                     options: ['resident', 'disabled'],
                                     labels: { resident: '内置', disabled: '禁用' },
                                     onChange: next => setToolState(item.name, next),
+                                    ariaLabel: `${item.name} 策略（内置自管）`,
                                   })
                                 : h(Segmented, {
                                     value: current,
                                     onChange: next => setToolState(item.name, next),
+                                    ariaLabel: `${item.name} 策略`,
                                   }),
                         )
                       }),
@@ -2056,16 +2077,16 @@ window.__ModuleLoader__.load({
               },
                 seg(stats.residentChars, TOKEN.brand, `常驻 ${formatChars(stats.residentChars)}`),
                 seg(stats.catalogChars, TOKEN.muted, `目录开销 ${formatChars(stats.catalogChars)}`),
-                seg(stats.deferredChars, TOKEN.ok, `按需折叠 ${formatChars(stats.deferredChars)}`),
+                seg(stats.deferredChars, TOKEN.okFill, `按需折叠 ${formatChars(stats.deferredChars)}`),
                 seg(stats.disabledChars, TOKEN.sub, `禁用 ${formatChars(stats.disabledChars)}`),
-                seg(stats.upstreamChars, TOKEN.warn, `内置自管 ${formatChars(stats.upstreamChars)}`),
+                seg(stats.upstreamChars, TOKEN.warnFill, `内置自管 ${formatChars(stats.upstreamChars)}`),
               ),
               h('div', { className: 'dsh-tg-legend' },
                 h('span', null, h('span', { className: 'sw', style: { background: TOKEN.brand } }), `常驻 ${formatChars(stats.residentChars)}`),
                 h('span', null, h('span', { className: 'sw', style: { background: TOKEN.muted } }), `目录开销 ${formatChars(stats.catalogChars)}`),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.ok } }), `按需已折叠 ${formatChars(stats.deferredChars)}`),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.okFill } }), `按需已折叠 ${formatChars(stats.deferredChars)}`),
                 h('span', null, h('span', { className: 'sw', style: { background: TOKEN.sub } }), `禁用 ${formatChars(stats.disabledChars)}`),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.warn } }), `内置自管 ${formatChars(stats.upstreamChars)}`),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.warnFill } }), `内置自管 ${formatChars(stats.upstreamChars)}`),
               ),
               h('p', { style: styles.hint }, mode === 'governance'
                 ? '目录开销按已保存的目录文本计；保存策略后随新的按需集合更新。'
@@ -3154,6 +3175,12 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (typeof onDirtyChange === 'function') onDirtyChange(dirty)
+        // Unmounting (mode switch, sub-view switch) must clear the dirty dot
+        // for the preset it was reported for; otherwise the dot outlives the
+        // editor that raised it.
+        return () => {
+          if (typeof onDirtyChange === 'function') onDirtyChange(false)
+        }
       }, [dirty, onDirtyChange, preset?.id])
 
       useEffect(() => {
@@ -3164,6 +3191,16 @@ window.__ModuleLoader__.load({
       const warningBanner = loadWarnings.length === 0
         ? null
         : h('div', { style: styles.alert(TOKEN.warn) }, loadWarnings.join(' '))
+      // A failed read is not an empty catalog: say so and offer a retry,
+      // otherwise the user sees "目录为空" and assumes their overrides vanished.
+      if (status === 'error') {
+        return h('div', { style: styles.card },
+          message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
+          h('div', { style: styles.row },
+            h('button', { type: 'button', className: btnClass(), onClick: () => { setStatus('loading'); void load() } }, '重试'),
+          ),
+        )
+      }
       if (deferred.length === 0) return h('div', null, warningBanner, h('p', { style: styles.hint }, '当前 Preset 没有已保存的按需披露工具，目录为空。'))
 
       return h('div', { style: styles.card },

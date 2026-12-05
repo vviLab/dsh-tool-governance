@@ -23,10 +23,16 @@ function payloadOf(event) {
   return event?.data !== undefined && event.data !== null && typeof event.data === 'object' ? event.data : event;
 }
 
-/** Serialized definition size of one declared tool. */
-function toolDefinitionChars(tool) {
+/** Serialized definition size of one declared tool; 0 for a definition JSON cannot serialize. */
+export function toolDefinitionChars(tool) {
   if (tool === null || typeof tool !== 'object' || typeof tool.name !== 'string') return 0;
-  return JSON.stringify({ name: tool.name, description: tool.description ?? '', parameters: tool.parameters ?? {} }).length;
+  try {
+    return JSON.stringify({ name: tool.name, description: tool.description ?? '', parameters: tool.parameters ?? {} }).length;
+  } catch {
+    // A circular `parameters` object or a BigInt in the definition must not
+    // abort the whole measurement; this tool counts as 0 chars.
+    return 0;
+  }
 }
 
 /** Individual text blocks of a message content field. */
@@ -193,21 +199,22 @@ export function parseArgs(argv) {
     if (value === undefined || value.startsWith('-')) throw new Error(`missing value for ${flag}`);
     return value;
   };
+  // The `=` spellings enforce the same "value is not the next flag" rule as
+  // the spaced form; they used to accept `--session=--json` as a file name.
+  const takeEquals = (arg, prefix) => {
+    const value = arg.slice(prefix.length);
+    if (value.length === 0 || value.startsWith('-')) throw new Error(`missing value for ${prefix.slice(0, -1)}`);
+    return value;
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--json') out.json = true;
     else if (arg === '--latest') out.latest = true;
     else if (arg === '--session') { out.session = takeValue('--session', i); i += 1; }
-    else if (arg.startsWith('--session=')) {
-      const value = arg.slice('--session='.length);
-      if (value.length === 0) throw new Error('missing value for --session');
-      out.session = value;
-    } else if (arg === '--home') { out.home = takeValue('--home', i); i += 1; }
-    else if (arg.startsWith('--home=')) {
-      const value = arg.slice('--home='.length);
-      if (value.length === 0) throw new Error('missing value for --home');
-      out.home = value;
-    } else if (arg === '--help' || arg === '-h') out.help = true;
+    else if (arg.startsWith('--session=')) out.session = takeEquals(arg, '--session=');
+    else if (arg === '--home') { out.home = takeValue('--home', i); i += 1; }
+    else if (arg.startsWith('--home=')) out.home = takeEquals(arg, '--home=');
+    else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`unknown argument ${arg}`);
   }
   return out;
