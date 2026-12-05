@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（常驻 / 按需披露 / 彻底屏蔽三态 + 静态分簇目录 + `tg_load_tools` 按需解锁）与 `preset-only`（仅保留预设自带工具与白名单），通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。v1.0.0 已闭环；本轮新增自动 Release 工作流与安装文档更新，**变更尚未提交**，最新交接见 `docs/handoffs/2026-12-06-release-automation.md`。
+- **当前档位**：L2 标准道。v1.0.0 已闭环并已发布（GitHub Release `v1.0.0`，tag 指向 `4be666d`），自动 Release 工作流、安装文档与 README / `CONTRIBUTING.md` 分工均已合入 `main`；当前无进行中的活跃开发任务，最新交接见 `docs/handoffs/2026-12-06-release-automation.md`。
 
 ## 长期规则与禁区
 
@@ -35,7 +35,13 @@ npm run measure -- --latest
 dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
-# 其余安装方式（Release 产物、`github:` 源码）与自动 Release 触发规则见 `README.md` 与 `.github/workflows/release.yml`；本节只列已实测命令。
+# 从 Release 产物安装（已在隔离 DSH_HOME 的 tgclean profile 实测：add / remove 退出码 0，无构建授权提示）
+dsh plugin --profile <profile> add ./dsh-tool-governance-<version>.tgz
+
+# 从 GitHub 源码安装并锁定 commit（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha>
+
+# 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
 
 验收底线：无 `tool-governance.json` 时零干预（不扫描、不裁剪、不注册 `tg_load_tools`）；损坏配置文件零干预且不覆写原文件；开启 `governance` 后按需工具初始折叠并注入静态分簇目录，解锁后会话内只增不减。
@@ -48,7 +54,9 @@ dsh --profile <profile> --dump-config
 | 核对需求规格、边界与验收条件 | `docs/spec.md` |
 | 核对分层架构、机制细节与排障指引 | `docs/design.md` |
 | 核对安装、隔离试装与回退步骤 | `docs/install-and-rollback.md` |
-| 核对三种安装方式（Release 产物 / `github:` / `link:`）与升级卸载 | `README.md` |
+| 核对安装方式（Release 产物 / `github:`）与升级卸载 | `README.md` |
+| 核对本地 `link:` 安装、`<commit-sha>` 取值与 pnpm `allowBuilds` 处理 | `CONTRIBUTING.md` |
+| 核对开发命令、目录结构、提交约定与运行期配置文件落盘位置 | `CONTRIBUTING.md` |
 | 核对自动 Release 触发规则、门禁与打包内容 | `.github/workflows/release.yml` |
 | 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
@@ -57,6 +65,8 @@ dsh --profile <profile> --dump-config
 
 ## 后续文档存放约定（按需生长，不建空目录）
 
+- 面向使用者：`README.md`（快速开始、问题背景、功能特性、安装、使用、已知限制）
+- 面向维护者与贡献者：`CONTRIBUTING.md`（开发命令、目录结构、安装补充说明、运行期配置文件、提交约定、发布流程）；维护者向内容不写入 `README.md`
 - 需求与规格：`docs/spec.md`（大专题可按需拆至 `docs/product-specs/`）
 - 架构与设计：`docs/design.md`
 - 交互原型：`docs/ui-demo/`
