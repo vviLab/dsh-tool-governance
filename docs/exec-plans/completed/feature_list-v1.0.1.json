@@ -1,0 +1,88 @@
+{
+  "project": "dsh-tool-governance",
+  "milestone": "v1.0.1-panel-loaded-semantics",
+  "status": "archived",
+  "note": "方案见 docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md（决策点已于 2026-12-06 确认，代码与文档同日实现；真实会话验收于 2026-12-06 晚间补完并归档）。passes 仅在 steps 全部真实运行验收后才为 true。",
+  "features": [
+    {
+      "id": "F01",
+      "category": "core-flow",
+      "description": "恢复语义拆分：state.loaded 只承载真实解锁证据，请求头命中改记为 state.pinned",
+      "steps": [
+        "在 tests/plugin.test.mjs 构造「请求头含 deferred 工具、但会话事件中无 tg_load_tools 调用」的 Agent，断言 state.loaded 不含该工具且 state.pinned 含该工具",
+        "真实运行一次会话：把某工具从常驻改为按需后，在仍存活的旧会话上核对 state.loaded / state.pinned",
+        "确认真实解锁的三条恢复路径（native 事件重放、PTC 双通道重放、状态文件兜底）仍把工具记入 state.loaded"
+      ],
+      "passes": true,
+      "evidence": "步骤 1 与 3 已由自动化覆盖并通过：tests/plugin.test.mjs 新增「a header-exposed deferred tool stays exposed but is never counted as loaded」「a real unlock still restores loaded while a header-only tool stays pinned」「the persisted loaded store never records a header-only tool」；既有 native 重放 / PTC 双通道 / 状态文件兜底用例全部保持通过。npm test 248 条全绿（退出码 0）。步骤 3 的真实解锁恢复另在重启后的实机核对通过（2026-12-06 20:33 重启）：本会话 request/header seq=1237 含 43 个工具，与重启前 seq=887 一致并含 11 个 browser_*；tg_load_tools({clusters:[\"auto:browser\"]}) 回执 loaded: [] / alreadyLoaded: [11 个 browser_*]，说明它们按 loaded 恢复而非仅靠钉住；该回执未触发状态文件重写（mtime 仍为 17:21:50）。步骤 2 未执行。 步骤 2 已执行（2026-12-06 21:36，宿主 20:33 重启后的新代码）：恢复 session-e29c3c6e-2da1-4c54-be0e-235d51e27fc6 并发消息，新 request/header（seq=31）仍含钉住候选中 7 个仍存在于宿主注册表的工具（async_parse_pdf / enter_worktree / exit_worktree / maid_audit / maid_opt_out / read_pdf / visualize）；sidebar_open 已不在宿主注册表（见 F04 的 stale=1），故不可暴露。tool-governance-state.json 未新增该会话条目。",
+      "blocker": ""
+    },
+    {
+      "id": "F02",
+      "category": "core-flow",
+      "description": "deny 计算排除 loaded ∪ pinned，钉住工具在会话内保持暴露（不破坏 Prompt Cache 前缀）",
+      "steps": [
+        "在 tests/policy.test.mjs 为 governanceSets 增加 pinned 入参用例：pinned 工具不进 deny、仍留在 deferred 目录",
+        "真实运行：钉住工具的会话发起下一轮请求，核对该工具仍在请求头中（行为与改动前一致）",
+        "核对未传 pinned 入参时函数行为与改动前完全一致（向后兼容）"
+      ],
+      "passes": true,
+      "evidence": "步骤 1 与 3 已通过：tests/policy.test.mjs 新增「governanceSets keeps pinned tools out of deny while leaving them in the deferred catalog」「governanceSets without a pinned set behaves exactly as before」「governanceSets still denies a pinned tool that is configured disabled」；既有 governanceSets 用例全部保持通过。钉住工具不进 deny 的等价机制另由 tests/plugin.test.mjs 的请求头用例在集成层断言。步骤 2 未执行：重启后的宿主里，本会话暴露的 deferred 工具（11 个 browser_*）属于真实解锁、另一存活会话 session-3d3c435f… 的最后一次 header 与 deferred 无交集，均不构成钉住场景。 步骤 2 已执行：同一恢复会话下一轮请求头（seq=31）仍包含 7 个仍存在的钉住工具；该轮宿主 tool-registry 事件仅记录 apply_patch 新增与 sidebar_open 移除（注册表变化，非 deny 结果），deferred 目录未变。",
+      "blocker": ""
+    },
+    {
+      "id": "F03",
+      "category": "api",
+      "description": "对外契约不变：/state 行不新增字段，pinned 仅作插件内部状态，loaded 字段保留原样兼容",
+      "steps": [
+        "带凭据请求 GET /api/plugins/tool-governance/state，核对行字段集合与改动前一致（无 exposedAgents / pinned）",
+        "核对 loaded 字段仍按原样返回，且面板不再消费它",
+        "确认插件内部 state.pinned 参与 deny 计算但不外泄到 /state 响应"
+      ],
+      "passes": true,
+      "evidence": "步骤 2 与 3 已核对：git diff 显示 /state 行构造未改动，tests/plugin.test.mjs 既有 /state 用例仍断言 row.loaded 存在且语义为真实解锁；grep 复核 src/client.js 已无 item.loaded 引用；state.pinned 仅出现在 restoreLoaded、state 初始化与 governanceSets 调用处，未进入任何响应字段。步骤 1 未执行。 步骤 1 已执行（2026-12-06 21:32）：带宿主登录态 GET /api/plugins/tool-governance/state 返回 200 JSON；行字段为 id/name/broken/configured/stalePreset/mode/subagents/keep/keepPrefixes/presetOwn/presetUnsupported/view/activeAgents/activeMainAgents/activeSubagents/tools，与 src/index.js:1894-1913 的行构造一致，无 exposedAgents / pinned；工具行仍含 loaded。",
+      "blocker": ""
+    },
+    {
+      "id": "F04",
+      "category": "ui",
+      "description": "面板状态列只保留「豁免」「自管」两枚徽标，移除「已加载」与「已失效」，并修正两处列头说明",
+      "steps": [
+        "在 tests/client.test.mjs 断言状态列只渲染「豁免」（exempt）与「自管」（upstream）两枚徽标，不再出现「已加载」「已失效」",
+        "断言工具列与状态列的 title 文案与实际徽标一致（不再写「当前会话已解锁」「注册表中已不存在」）",
+        "真实打开设置页：核对深浅主题下徽标配色正常、顶部「清理失效（N）」按钮与计数行为不变"
+      ],
+      "passes": true,
+      "evidence": "步骤 1 与 2 已通过：tests/client.test.mjs 新增「the status column renders only 豁免 and 自管, never session-level loaded or stale badges」（断言徽标列文本为 ['', '', '自管', '豁免']、无「已加载」「已失效」、两处列头 title 精确匹配、顶部「清理失效（1）」仍在）；原「upstream rows must not duplicate the control label as a badge」断言按新行为改为断言「自管」徽标及其 title。步骤 3 未执行。 步骤 3 已执行（2026-12-06 21:40-21:45）：真实设置页在深色与浅色两套主题下核对；状态列只出现「自管」（18 枚，team/univer 内置自管）与「豁免」（web_fetch），「已加载」「已失效」各 0 处；顶部「清理失效（1）」与 stale 行一致（stale 即为已不在注册表的 sidebar_open，其定义字符显示 0）；未点击该按钮以避免改写实时策略，按钮与计数行为由 tests/client.test.mjs 覆盖。",
+      "blocker": ""
+    },
+    {
+      "id": "F05",
+      "category": "docs",
+      "description": "实现后同步文档语义：docs/spec.md、docs/design.md、README 已知限制",
+      "steps": [
+        "核对 docs/spec.md §2.4 / §2.5 / A09 注记与实现一致，去掉「已知缺陷（待修复）」措辞",
+        "核对 docs/design.md §5.2 与 §6 排障行与实现一致，并复核文中全部 #L 行号引用仍落在有效范围",
+        "核对 README 已知限制与面板实际行为一致（面板不再显示任何运行态信息）"
+      ],
+      "passes": true,
+      "evidence": "三步均已执行：docs/spec.md §2.4 改为 pinned/loaded 分工描述、§2.5 状态列语义改为仅「豁免」「自管」、A09 后「已知缺陷登记」改为「缺陷修复登记」、§4 排障两行改写；docs/design.md §5.2 恢复语义与 deny 排除规则改写、§6 排障两行改写；README 已知限制两条改写。两份文档的版本与证据口径行同步为「2026-12-06 增量修正 + 248 条测试」。行号引用复核：脚本遍历 docs/spec.md、docs/design.md、docs/install-and-rollback.md、README.md、CONTRIBUTING.md、AGENTS.md 共 91 处 src 引用，0 处越界；指向 src/index.js 与 src/core/policy.js 的引用按本次插入量整体平移，HTTP 路由类引用逐条核对命中对应 handler（/state、/summaries、/draft-tier、/draft-route、/summaries/draft、/initialize、/rescan、clean-stale）。重启后（2026-12-06 20:33）追加订正：docs/design.md §5.2/§6 与 docs/spec.md §4 增补「钉住集合在 attach 时计算一次后冻结（restoreLoaded() 唯一调用点 src/index.js:1388）」及对应排障行；再次复核 7 份文档共 126 处 src 行号引用，0 处越界。",
+      "blocker": ""
+    },
+    {
+      "id": "F06",
+      "category": "regression",
+      "description": "全量回归与端到端一致性：npm test 全绿；面板不再给出任何会话级结论，旧会话不再出现假「已加载」",
+      "steps": [
+        "运行 npm test，核对全部用例通过且退出码为 0",
+        "真实复跑主流程：新建会话 → 面板状态列只显示豁免/自管 → 解锁某簇 → 上下文与请求头同步变化",
+        "复跑「把工具从常驻改为按需」场景，确认旧会话不再出现假「已加载」，且该会话仍可正常使用被钉住的工具"
+      ],
+      "passes": true,
+      "evidence": "步骤 1 已执行：npm test 输出 tests 248 / pass 248 / fail 0，退出码 0（改动前 241 条）；重启后文档订正（design.md §5.2/§6、spec.md §4 关于钉住集合在 attach 冻结的措辞）后再次运行 npm test 仍为 248 / pass 248 / fail 0，退出码 0。步骤 2 未执行（需登录浏览器打开设置页）。步骤 3 部分执行：重启后的实机里，本会话（曾真实解锁 browser_*）不再存在假「已加载」的写入路径——alreadyLoaded 回执未重写状态文件；「旧会话不再出现假已加载」的钉住侧仍待 F01/F02 的旧会话恢复验收。 步骤 2 已执行（2026-12-06 21:38）：新建会话 session-fbcc280c-26c5-4787-8c1d-16751d918c5b，首轮 request/header 28 个工具；调用 tg_load_tools({clusters:[\"visual\"]}) 后下一轮 request/header 29 个工具并含 visualize，宿主 tool-registry 事件记录 tool-addition visualize；状态文件记录该会话 [\"visualize\"]。步骤 3 已执行：恢复 session-e29c3c6e… 并发消息后回合正常完成（回复 OK），tool-governance-state.json 无该会话条目，面板无「已加载」。",
+      "blocker": ""
+    }
+  ],
+  "archivedAt": "2026-12-06",
+  "archiveNote": "v1.0.1 panel loaded-semantics milestone: all six acceptance features (F01-F06) verified. 248 tests pass (exit 0); real-session pinned-path, /state contract, panel DOM and end-to-end re-runs completed on the live host after the 2026-12-06 20:33 restart."
+}

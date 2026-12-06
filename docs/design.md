@@ -2,7 +2,7 @@
 
 > **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/active/2026-12-06-panel-loaded-semantics.md`）。所有机制与行号均核对自本仓库 `src/` 当前源码与 248 条自动化测试（`npm test` 实测），不含本地私有环境数据。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`）。所有机制与行号均核对自本仓库 `src/` 当前源码与 248 条自动化测试（`npm test` 实测），不含本地私有环境数据。
 
 ## 1. 系统分层与数据流
 

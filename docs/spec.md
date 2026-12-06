@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/active/2026-12-06-panel-loaded-semantics.md`）。所有条款均与本仓库当前源码（`src/`）及 248 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`）。所有条款均与本仓库当前源码（`src/`）及 248 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -46,7 +46,7 @@
 
 - **子代理范围**：`governance` 支持 `fork-only`（默认，覆盖主会话与 `isSeeded === true` 的分叉子代理）与 `all`（覆盖全部子代理）[src/core/config.js#L22-L23] [src/core/policy.js#L57-L76]；旧配置 `"skip"` 读盘时自动迁移回落至 `fork-only` 并输出告警 [src/core/config.js#L100-L106]。
 - **恢复与分支重放**：`restoreLoaded()` 在 native 视图下把 `session.requestHeader().tools` 中属于当前 `deferred` 集合的工具名记入 `state.pinned`（钉住，保持暴露但不计入已装载），已装载集合 `state.loaded` 只由 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放写入（兼容部分成功、过滤失败调用）[src/core/sessions.js#L156-L208] [src/index.js#L941-L1003]；仅事件不可读时回退本地状态文件 `tool-governance-state.json` [src/index.js#L821-L870]，该文件只记录真实解锁 [src/index.js#L1571-L1573]。
-- **钉住与已装载的分工**：`deny` 同时排除 `loaded ∪ pinned`，两者都留在 `deferred` 目录中 [src/core/policy.js#L78-L105]；`disabled` 属决策而非折叠，钉住不会复活它。请求头命中不再冒充解锁，因此把工具从 `resident` 改为 `deferred` 后，旧会话既不会被误记为已装载，也不会在会话中途被折叠。实现记录见 `docs/exec-plans/active/2026-12-06-panel-loaded-semantics.md`。
+- **钉住与已装载的分工**：`deny` 同时排除 `loaded ∪ pinned`，两者都留在 `deferred` 目录中 [src/core/policy.js#L78-L105]；`disabled` 属决策而非折叠，钉住不会复活它。请求头命中不再冒充解锁，因此把工具从 `resident` 改为 `deferred` 后，旧会话既不会被误记为已装载，也不会在会话中途被折叠。实现记录见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
 
 ### 2.5 Web UI 设置面板与初始化向导
 
@@ -77,7 +77,7 @@
 
 **规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 248 条全绿），作为后续增量迭代的最小回归门禁。
 
-**缺陷修复登记**：A09 原「native 读请求头即记为已装载」会把仅出现在请求头里的工具误记为已装载，并连带点亮面板「已加载」徽标；现已拆分为 `pinned`（保持暴露）与 `loaded`（真实解锁），面板不再显示运行态徽标。实现记录与验收口径见 `docs/exec-plans/active/2026-12-06-panel-loaded-semantics.md`。
+**缺陷修复登记**：A09 原「native 读请求头即记为已装载」会把仅出现在请求头里的工具误记为已装载，并连带点亮面板「已加载」徽标；现已拆分为 `pinned`（保持暴露）与 `loaded`（真实解锁），面板不再显示运行态徽标。实现记录与验收口径见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
 
 ## 4. 排障指引
 

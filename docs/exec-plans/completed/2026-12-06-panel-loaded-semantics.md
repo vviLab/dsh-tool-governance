@@ -1,6 +1,6 @@
 # 方案 · 面板「已加载」语义错位与恢复启发式误判修正
 
-> 状态：**代码与文档已实现（2026-12-06），自动化回归 248 条全绿；真实会话验收待宿主重启后执行**（见 §8）。决策点已于同日与用户确认（见 §4）。
+> 状态：**已完成并归档（2026-12-06）**：自动化回归 248 条全绿，真实会话验收（钉住路径、面板与 `/state`、端到端）已补完（见 §8.3–§8.4）。决策点已于同日与用户确认（见 §4）。
 >
 > 触发：2026-12-06 用户在会话 `session-ab939fc5-8af4-411b-8d4f-e3d2c2b49ada` 中反馈「设置面板多数按需工具显示已加载，但会话上下文里并没有这些工具」。
 >
@@ -148,10 +148,12 @@
 - 无误记：本会话 43 个工具与 standard 的 `deferred` 集合求交只有 `browser_*`（真实解锁过），其余 deferred 工具全部正确折叠；另一存活会话 `session-3d3c435f…` 最后一次 header（28 工具）与 deferred 无交集。
 - 状态文件未被无谓重写：上述 `alreadyLoaded` 回执后 `tool-governance-state.json` mtime 仍为 17:21:50（`record()` 仅在有真实 targets 时落盘）。
 
-**未完成**
+**补验完成（2026-12-06 21:30–21:50，经远程连接工具在同一宿主上执行）**
 
-1. **钉住（pinned-only）在真实请求中的暴露**：当前宿主没有「请求头里有、但从未解锁」的 deferred 工具，无法观察。钉住集合在 `attachAgent` 时计算一次后冻结（`restoreLoaded()` 唯一调用点 `src/index.js:1388`），**在存活会话上改配置不会重新钉住**，因此必须让「配置已按需」先于 attach 发生，二选一：
-   - 恢复一个旧会话并发一条消息（推荐，零配置改动）：例如 `session-e29c3c6e-2da1-4c54-be0e-235d51e27fc6`（最后一次 header 35 工具、0 次 `tg_load_tools` 调用、钉住候选 8 个：`async_parse_pdf` `enter_worktree` `exit_worktree` `maid_audit` `maid_opt_out` `read_pdf` `sidebar_open` `visualize`）。验收：该会话下一轮 `request/header` 仍含这 8 个工具；`tool-governance-state.json` 不新增该会话条目（或条目不含这 8 个）。
-   - 改配置（把某常驻工具改为按需）后再重启一次宿主，在原会话上核对同一验收点。
-2. **面板与 `/state`**：代理控制的浏览器未登录宿主（`/state` 返回 `unauthorized`，根页显示 "Connect to this Host"）。需用户批准设备配对（代理点 "Request to pair"，用户在已登录设备 Settings → Remote connection 批准），或由用户代为查看：状态列应只剩「豁免」「自管」两枚徽标；`/state` 行 `loaded` 应只含真实解锁项（本会话为 11 个 `browser_*`）。
-3. 面板状态列在深浅主题下配色正常；顶部「清理失效（N）」按钮与计数行为不变（需登录后查看）。
+1. **钉住（pinned-only）在真实请求中的暴露**：恢复 `session-e29c3c6e-2da1-4c54-be0e-235d51e27fc6` 并发消息后，新 `request/header`（seq=31）仍含 7 个仍存在于宿主注册表的钉住工具（`async_parse_pdf` `enter_worktree` `exit_worktree` `maid_audit` `maid_opt_out` `read_pdf` `visualize`）；`sidebar_open` 已不在宿主注册表（`tool-removal` 事件、按需目录不含它、面板 `清理失效（1）` 三处一致），故不可暴露，属预期而非回归。`tool-governance-state.json` 未新增该会话条目。
+2. **面板与 `/state`**：带登录态 `GET /api/plugins/tool-governance/state` 返回 200，行字段与 `src/index.js` 行构造一致（无 `exposedAgents` / `pinned`，`loaded` 保留）；面板在深色与浅色两套主题下截图核对：状态列只出现「自管」（18 枚）与「豁免」（`web_fetch`），「已加载」「已失效」各 0 处。
+3. **端到端**：新建会话 `session-fbcc280c-26c5-4787-8c1d-16751d918c5b` 首轮 28 个工具 → `tg_load_tools({clusters:["visual"]})` → 下一轮 29 个工具（含 `visualize`）；顶部「清理失效（1）」与 stale 行一致，未点击以避免改写实时策略。
+
+### 8.4 验收结论（2026-12-06）
+
+F01–F06 全部通过，证据见 `docs/exec-plans/completed/feature_list-v1.0.1.json`。本里程碑归档，`docs/exec-plans/active/` 不再保留该计划。
