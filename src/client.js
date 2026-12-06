@@ -1610,10 +1610,10 @@ window.__ModuleLoader__.load({
                 : null,
             ),
             h('div', { className: 'dsh-tg-tool dsh-tg-tool-head' },
-              h('span', { className: 'dsh-tg-col-head', title: '工具名；右侧标签标注已加载 / 豁免 / 已失效等状态' }, '工具'),
+              h('span', { className: 'dsh-tg-col-head', title: '工具名；右侧标签标注豁免 / 自管' }, '工具'),
               h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: '工具定义字符数：常驻时计入首轮上下文，数值越大越占预算' }, '字符'),
               h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: '使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见该工具的会话数；悬停行内数字可看具体样本' }, '使用率'),
-              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: '已加载：当前会话已解锁；豁免：agent 自有层，不受本插件治理；已失效：注册表中已不存在' }, '状态'),
+              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: '豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行' }, '状态'),
               h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: '常驻：首轮即提供；按需：进目录，按需解锁；禁用：不下发且拒绝解锁' }, '加载方式'),
             ),
             h('div', { className: 'dsh-tg-cluster-list' },
@@ -1653,13 +1653,13 @@ window.__ModuleLoader__.load({
                       isCollapsed ? null : cluster.tools.map(item => {
                         const current = draftStateOf(item)
                         const badges = []
-                        // `active` means the fold is effective; only `loaded`
-                        // means this session unlocked the tool. Showing 已加载
-                        // for every effectively folded row was wrong for all
-                        // deferred tools that no session had unlocked.
-                        if (current === 'deferred' && item.loaded) badges.push(h('span', { key: 'active', style: styles.badge(TOKEN.brand) }, '已加载'))
+                        // The status column carries configuration facts only.
+                        // `loaded` is a cross-session aggregate that the panel
+                        // cannot attribute to any one conversation, so it is not
+                        // rendered; stale rows are surfaced by the 清理失效（N）
+                        // button above instead of a per-row badge.
                         if (item.exempt) badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: '豁免：注册在 agent 自有层，不受本插件治理' }, '豁免'))
-                        if (item.stale) badges.push(h('span', { key: 'stale', style: styles.badge(TOKEN.warn) }, '已失效'))
+                        if (item.upstream) badges.push(h('span', { key: 'upstream', style: styles.badge(TOKEN.warn), title: '自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理' }, '自管'))
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
                           h('div', { className: 'dsh-tg-tool-name-cell' },
                             h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),

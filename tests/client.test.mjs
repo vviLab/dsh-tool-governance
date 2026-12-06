@@ -1403,7 +1403,59 @@ test('tool rows carry a labelled column header, number tooltips and a badge colu
   assert.ok(upstreamRow !== undefined);
   const upstreamBadges = collect(upstreamRow, node => node.props?.className === 'dsh-tg-tool-badges');
   assert.equal(upstreamBadges.length, 1, 'badge column should still occupy its grid slot');
-  assert.equal(textOf(upstreamBadges[0]), '', 'upstream rows must not duplicate the control label as a badge');
+  assert.equal(textOf(upstreamBadges[0]), '自管', 'upstream rows carry the 自管 badge');
+  assert.equal(
+    collect(upstreamBadges[0], node => node.props?.key === 'upstream')[0].props.title,
+    '自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理',
+  );
+});
+
+test('the status column renders only 豁免 and 自管, never session-level loaded or stale badges', async () => {
+  const rows = [
+    // Deferred and unlocked by some other live session: the panel cannot
+    // attribute that to any one conversation, so no badge may appear.
+    v3Row({ name: 'read_pdf', chars: 500, state: 'deferred', active: true, configured: true, loaded: true }),
+    // A configured name the registry no longer has: surfaced by 清理失效（N）.
+    v3Row({ name: 'gone', chars: 0, state: 'deferred', configured: true, stale: true }),
+    v3Row({ name: 'univer_sheet', chars: 200, upstream: true, rate: null, visibleSessions: 0, callSessions: 0 }),
+    v3Row({ name: 'own_tool', chars: 100, exempt: true }),
+  ];
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { updatedAt: '2026-12-06T19:00:00+08:00' },
+    scan: { toolCount: 4, totalChars: 800, sessions: 2 },
+    presets: [{
+      id: 'standard',
+      name: 'standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 2,
+      rows,
+      tools: [{ id: 'mixed', name: '混合', builtin: false, tools: rows.map(row => ({ ...row })) }],
+      catalog: { text: '', chars: 0 },
+      metrics: { toolCount: 4, totalChars: 800, residentChars: 0, deferredChars: 500, disabledChars: 0, upstreamChars: 200, catalogChars: 0, netSaving: 1 },
+    }],
+  });
+
+  const badgeCells = collect(element, node => node.props?.className === 'dsh-tg-tool-badges');
+  assert.deepEqual(badgeCells.map(textOf), ['', '', '自管', '豁免']);
+  assert.equal(collect(element, node => textOf(node) === '已加载').length, 0);
+  assert.equal(collect(element, node => textOf(node) === '已失效').length, 0);
+
+  const heads = collect(element, node => String(node.props?.className ?? '').includes('dsh-tg-col-head'));
+  assert.equal(heads.find(node => textOf(node) === '工具').props.title, '工具名；右侧标签标注豁免 / 自管');
+  assert.equal(
+    heads.find(node => textOf(node) === '状态').props.title,
+    '豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行',
+  );
+  // The stale row stays discoverable through the bulk action and its count.
+  assert.ok(textOf(element).includes('清理失效（1）'));
 });
 
 /**

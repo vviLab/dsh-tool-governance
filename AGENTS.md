@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（常驻 / 按需披露 / 彻底屏蔽三态 + 静态分簇目录 + `tg_load_tools` 按需解锁）与 `preset-only`（仅保留预设自带工具与白名单），通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。v1.0.0 已闭环并已发布（GitHub Release `v1.0.0`，tag 指向 `4be666d`），自动 Release 工作流、安装文档与 README / `CONTRIBUTING.md` 分工均已合入 `main`；当前无进行中的活跃开发任务，最新交接见 `docs/handoffs/2026-12-06-release-automation.md`。
+- **当前档位**：L2 标准道。v1.0.1 发布提交已推送至 `main`（修复按需工具「已加载」语义：拆分 `loaded` / `pinned`，面板状态列只保留「豁免」「自管」），GitHub Release `v1.0.1` 交由自动 Release 工作流创建（触发规则见 `.github/workflows/release.yml`）；v1.0.0 已发布（tag `4be666d`）。该里程碑仍有未完成的实机验收（钉住路径的真实请求、面板与 `/state` 目视），见 `docs/exec-plans/active/feature_list.json`；最新交接见 `docs/handoffs/2026-12-06-panel-loaded-semantics.md`。
 
 ## 长期规则与禁区
 
@@ -25,7 +25,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（241 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（248 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数与首轮占用
@@ -60,8 +60,10 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha
 | 核对自动 Release 触发规则、门禁与打包内容 | `.github/workflows/release.yml` |
 | 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-06-release-automation.md` |
-| 上一轮独立审核修复交接（已由上一行接棒） | `docs/handoffs/2026-12-06-independent-review-fixes.md` |
+| 核对 v1.0.1 进行中里程碑的方案与验收清单 | `docs/exec-plans/active/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/active/feature_list.json` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-06-panel-loaded-semantics.md` |
+| 上一轮自动 Release 与安装文档交接（已由上一行接棒） | `docs/handoffs/2026-12-06-release-automation.md` |
+| 更早一轮独立审核修复交接 | `docs/handoffs/2026-12-06-independent-review-fixes.md` |
 
 ## 后续文档存放约定（按需生长，不建空目录）
 

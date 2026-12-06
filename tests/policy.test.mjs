@@ -68,6 +68,42 @@ test('governanceSets never denies the reserved entry or the loader', () => {
   assert.deepEqual([...sets.deny], []);
 });
 
+test('governanceSets keeps pinned tools out of deny while leaving them in the deferred catalog', () => {
+  const sets = governanceSets({
+    tools: { workflow: 'deferred', read: 'deferred' },
+    existing,
+    upstreamHidden: new Set(),
+    presetViewReliable: true,
+    loaded: new Set(),
+    // `read` rode along in the Agent's last request header while configured
+    // deferred: exposure, not an unlock. It must stay exposed (no mid-session
+    // fold) without being recorded as loaded.
+    pinned: new Set(['read']),
+  });
+  assert.deepEqual([...sets.deny], ['workflow']);
+  assert.deepEqual(sets.deferred, ['read', 'workflow']);
+});
+
+test('governanceSets without a pinned set behaves exactly as before', () => {
+  const base = { tools: { workflow: 'deferred', read: 'deferred' }, existing, upstreamHidden: new Set(), presetViewReliable: true, loaded: new Set() };
+  assert.deepEqual([...governanceSets(base).deny].sort(), ['read', 'workflow']);
+  assert.deepEqual([...governanceSets({ ...base, pinned: new Set() }).deny].sort(), ['read', 'workflow']);
+  assert.deepEqual([...governanceSets({ ...base, pinned: undefined }).deny].sort(), ['read', 'workflow']);
+});
+
+test('governanceSets still denies a pinned tool that is configured disabled', () => {
+  const sets = governanceSets({
+    tools: { bash: 'disabled' },
+    existing,
+    upstreamHidden: new Set(),
+    presetViewReliable: true,
+    loaded: new Set(),
+    pinned: new Set(['bash']),
+  });
+  // `disabled` is a decision, not a fold: a pin must never resurrect it.
+  assert.deepEqual([...sets.deny], ['bash']);
+});
+
 test('presetOnlySets denies every global tool except kept names and the preset view', () => {
   const sets = presetOnlySets({
     globalNames: new Set(['bash', 'read', 'workflow', 'tg_load_tools', 'run_code', 'maid_put']),

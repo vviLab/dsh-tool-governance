@@ -69,9 +69,13 @@ export function shouldGovernAgent(agent, subagents = 'fork-only') {
  * @param {Set<string>} input.upstreamHidden - names hidden by an upstream disclosure source for this Agent.
  * @param {boolean} input.presetViewReliable - false when the preset view collapses to the PTC entry.
  * @param {Set<string>} input.loaded - tools already unlocked for this Agent.
+ * @param {Set<string>} [input.pinned] - tools the Agent's last request header already carried while
+ *   configured `deferred`. Header presence proves exposure, not an unlock, so these are never added
+ *   to `loaded`; they stay out of `deny` so the mask cannot drop a tool mid-session (prompt-cache
+ *   safety). Omitted means "nothing pinned".
  * @returns {{ deny: Set<string>, deferred: string[], disabled: string[], stale: string[], upstream: string[] }}
  */
-export function governanceSets({ tools, existing, upstreamHidden, presetViewReliable, loaded }) {
+export function governanceSets({ tools, existing, upstreamHidden, presetViewReliable, loaded, pinned }) {
   const deny = new Set();
   const deferred = [];
   const disabled = [];
@@ -94,7 +98,7 @@ export function governanceSets({ tools, existing, upstreamHidden, presetViewReli
       upstream.push(name);
       continue;
     }
-    if (!loaded.has(name)) deny.add(name);
+    if (!loaded.has(name) && pinned?.has(name) !== true) deny.add(name);
     deferred.push(name);
   }
   return { deny, deferred: deferred.sort(), disabled: disabled.sort(), stale: stale.sort(), upstream: upstream.sort() };

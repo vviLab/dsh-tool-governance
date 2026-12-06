@@ -2766,6 +2766,85 @@ test('native session unions the request header with later loader events', async 
   }
 });
 
+test('a header-exposed deferred tool stays exposed but is never counted as loaded', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    // A readable event stream with zero tg_load_tools calls: nothing was ever
+    // unlocked, yet the header shows `workflow` rode along in the last request
+    // (it was resident when that request was sent).
+    await host.createAgentAsync('a1', {
+      requestHeader: { tools: [{ name: 'bash' }, { name: 'workflow' }] },
+      events: [],
+    });
+    // No mid-session fold: the pinned tool stays out of deny.
+    assert.deepEqual([...host.denyByAgent.get('a1')], ['web_fetch']);
+    // ...but it is not an unlock, so the panel must not claim it was loaded.
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const preset = JSON.parse(response.body).presets.find(item => item.id === 'standard');
+    assert.equal(preset.rows.find(row => row.name === 'workflow').loaded, false);
+    assert.equal(preset.rows.find(row => row.name === 'web_fetch').loaded, false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a real unlock still restores loaded while a header-only tool stays pinned', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1', {
+      requestHeader: { tools: [{ name: 'bash' }, { name: 'workflow' }] },
+      events: [
+        { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["web_fetch"]}' } },
+        { type: 'tool/result', data: { message: { source: { callId: 'c1' }, isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['web_fetch'], alreadyLoaded: [] }) }] } } },
+      ],
+    });
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const preset = JSON.parse(response.body).presets.find(item => item.id === 'standard');
+    // Only the event-replayed unlock counts as loaded; the header-only tool does not.
+    assert.equal(preset.rows.find(row => row.name === 'web_fetch').loaded, true);
+    assert.equal(preset.rows.find(row => row.name === 'workflow').loaded, false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('the persisted loaded store never records a header-only tool', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const stateFile = join(host.dir, 'tool-governance-state.json');
+    const agent = await host.createAgentAsync('a1', {
+      requestHeader: { tools: [{ name: 'bash' }, { name: 'workflow' }] },
+      events: [],
+    });
+    await loader(host, agent).execute({ names: ['web_fetch'] }, { agent });
+    // A later fallback restore must not resurrect `workflow` as unlocked.
+    assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), { 'session-a1': ['web_fetch'] });
+  } finally {
+    host.dispose();
+  }
+});
+
 test('a preset-scope deferred tool reports an effective fold and a separate loaded flag', async () => {
   const host = makeHost({
     presetScoped: true,

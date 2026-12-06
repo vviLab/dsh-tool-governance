@@ -962,15 +962,23 @@ export function apply(ctx, config = {}) {
         declared = undefined;
       }
       if (Array.isArray(declared)) {
+        // Header presence proves only "this tool rode along in that request",
+        // never "tg_load_tools unlocked it": a tool configured `deferred` after
+        // that request was sent as a resident one. Pin it instead of counting it
+        // as loaded, so the mask keeps it exposed (prompt-cache safety) while
+        // `loaded` stays an honest record of real unlocks.
         for (const tool of declared) {
-          if (configuredDeferred.has(tool?.name)) state.loaded.add(tool.name);
+          if (configuredDeferred.has(tool?.name)) state.pinned.add(tool.name);
         }
+        state.pinnedRestored = true;
         restoredByHeader = true;
       }
     }
 
     // The header is a snapshot of the last request: a tool loaded after it is
     // not there yet, so the event replay is unioned on top instead of skipped.
+    // `restored` keeps its historic labels; `pinnedRestored` says whether the
+    // header contributed pins (exposure) rather than unlocks.
     const replayed = replayLoads(sessionEvents(session), text => replayExpand(state.preset, text));
     if (replayed.readable) {
       for (const loadedName of replayed.loaded) state.loaded.add(loadedName);
@@ -1161,6 +1169,7 @@ export function apply(ctx, config = {}) {
               upstreamHidden,
               presetViewReliable: cached.reliable,
               loaded: state.loaded,
+              pinned: state.pinned,
             });
             deny = sets.deny;
             deferred = sets.deferred;
@@ -1324,6 +1333,10 @@ export function apply(ctx, config = {}) {
       mode: 'passthrough',
       skipped: false,
       loaded: new Set(),
+      // Deferred tools the last request header already carried. Kept out of
+      // `loaded` (header presence is not an unlock) and out of `deny` (the
+      // session must not lose a tool mid-flight).
+      pinned: new Set(),
       deny: new Set(),
       // Every name this Agent has been seen offering. Our own mask removes a
       // deferred tool from the live view, so "was ever visible" — not the
@@ -1352,6 +1365,7 @@ export function apply(ctx, config = {}) {
       ownLayer: new Set(),
       deliveredSections: new Set(),
       restored: 'none',
+      pinnedRestored: false,
       view: 'unknown',
       warning: '',
       disposeMask: undefined,
