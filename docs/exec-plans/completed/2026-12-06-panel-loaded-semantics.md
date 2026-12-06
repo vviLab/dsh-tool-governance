@@ -78,7 +78,7 @@
 ### 3.5 P4 · 文档与测试
 
 - 文档：`docs/spec.md`（§2.4 / §2.5 / A09 注记 / §4 排障）、`docs/design.md`（§5.2 / §6 排障）、`README.md`（已知限制）——本次已先行登记已知缺陷与本方案指针，实现后需再同步一次。
-- 测试：`tests/plugin.test.mjs`、`tests/policy.test.mjs`、`tests/client.test.mjs`（见 `feature_list.json`）。
+- 测试：`tests/plugin.test.mjs`、`tests/policy.test.mjs`、`tests/client.test.mjs`（见 `feature_list-v1.0.1.json`）。
 
 ## 4. 决策记录（2026-12-06 已确认）
 
@@ -113,7 +113,7 @@
 | `src/index.js` | `restoreLoaded()` 拆分 `loaded` / `pinned`；`state` 新增 `pinned` 与 `pinnedRestored`；`/state` 行字段不变 |
 | `src/core/policy.js` | `governanceSets()` 接受可选 `pinned` 并同样排除出 `deny` |
 | `src/client.js` | 状态列徽标改为「豁免」「自管」两枚，移除「已加载」「已失效」；工具列与状态列 title 同步修正 |
-| `tests/plugin.test.mjs` / `tests/policy.test.mjs` / `tests/client.test.mjs` | 新增用例（见 `feature_list.json`） |
+| `tests/plugin.test.mjs` / `tests/policy.test.mjs` / `tests/client.test.mjs` | 新增用例（见 `feature_list-v1.0.1.json`） |
 | `docs/spec.md` / `docs/design.md` / `README.md` | 语义订正与已知限制登记（本次已做缺陷登记，实现后需再同步一次） |
 
 ## 8. 实现记录（2026-12-06）
