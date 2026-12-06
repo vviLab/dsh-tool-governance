@@ -234,15 +234,17 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
       await new Promise(resolve => setTimeout(resolve, 10));
       return agent;
     },
-    createAgent(id, { origin, depth = 0, seeded = false, events, snapshotEvents, requestHeader } = {}) {
+    createAgent(id, { origin, depth = 0, seeded = false, events, snapshotEvents, readEvents, readonlyView, requestHeader } = {}) {
       const session = { id: `session-${id}`, header: { origin, delegationDepth: depth, ...(seeded ? { isSeeded: true } : {}) } };
       // Restore reads the session through capability probes; tests supply the
       // same shapes a resumed or forked session exposes. The real host Session
-      // offers `snapshotEvents()` and `ownEvents()` only — there is no
-      // `events()` — so the mock must not install one or the restore path
-      // would run through a branch production never reaches.
+      // exposes `readonlyView().evaluateState()`, async `readEvents()`, and
+      // deprecated `snapshotEvents()` — never `events()` — so each test opts in
+      // to the exact reader shape it exercises.
       if (events !== undefined) session.snapshotEvents = typeof events === 'function' ? events : () => events;
       if (snapshotEvents !== undefined) session.snapshotEvents = typeof snapshotEvents === 'function' ? snapshotEvents : () => snapshotEvents;
+      if (readEvents !== undefined) session.readEvents = typeof readEvents === 'function' ? readEvents : async () => readEvents;
+      if (readonlyView !== undefined) session.readonlyView = typeof readonlyView === 'function' ? readonlyView : () => readonlyView;
       if (requestHeader !== undefined) session.requestHeader = () => requestHeader;
       const agent = { id, session, ctx: undefined };
       const agentCtx = makeCtx(extra);
@@ -3361,6 +3363,265 @@ test('drafting reports an aborted stream and a non-object reply as errors instea
     await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow', 'bash'], includeClusterHints: true }), hinted);
     assert.equal(hinted.status, 200);
     assert.equal(budgets[0], 2400, 'standard tier 1600 × 1.5 with cluster hints');
+  } finally {
+    host.dispose();
+  }
+});
+
+/** Build a minimal ReadonlySessionData mock backed by a fold cache keyed by definition identity. */
+function makeReadonlyView(events) {
+  const folds = new Map();
+  let calls = 0;
+  return {
+    get calls() {
+      return calls;
+    },
+    get foldCount() {
+      return folds.size;
+    },
+    evaluateState(definition) {
+      calls += 1;
+      let entry = folds.get(definition);
+      if (entry === undefined) entry = { state: definition.init({}, 0), seq: 0 };
+      let state = entry.state;
+      for (let seq = entry.seq; seq < events.length; seq += 1) {
+        state = definition.apply(state, events[seq]);
+      }
+      folds.set(definition, { state, seq: events.length });
+      return state;
+    },
+  };
+}
+
+test('a Session exposing only readonlyView().evaluateState() restores native and PTC loads without deprecated readers', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const view = makeReadonlyView([
+      { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["workflow"]}' } },
+      {
+        type: 'tool/result',
+        data: {
+          message: {
+            isError: false,
+            source: { callId: 'c1' },
+            content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['workflow'] }) }],
+          },
+        },
+      },
+      {
+        type: 'tool/ptc-dispatch',
+        data: {
+          name: 'tg_load_tools',
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['web_fetch'] }) }],
+        },
+      },
+    ]);
+    const agent = await host.createAgentAsync('a1', { readonlyView: view });
+    assert.equal(typeof agent.session.snapshotEvents, 'undefined');
+    assert.equal(typeof agent.session.readEvents, 'undefined');
+    assert.equal(view.calls, 1);
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+    const again = await loader(host, agent).execute({ names: ['workflow', 'web_fetch'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded.sort(), ['web_fetch', 'workflow']);
+
+    // /state must keep its existing contract and never leak internal eventSource.
+    const route = host.routes[0];
+    const res = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    assert.equal(res.status, 200);
+    const body = JSON.parse(res.body);
+    const standard = body.presets.find(item => item.id === 'standard');
+    assert.equal('eventSource' in standard, false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('restore prefers readonlyView().evaluateState() over readEvents() and snapshotEvents()', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const view = makeReadonlyView([
+      {
+        type: 'tool/ptc-dispatch',
+        data: {
+          name: 'tg_load_tools',
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['workflow'] }) }],
+        },
+      },
+    ]);
+    let readEventsCalled = 0;
+    let snapshotCalled = 0;
+    const agent = await host.createAgentAsync('a1', {
+      readonlyView: view,
+      readEvents: async () => {
+        readEventsCalled += 1;
+        return [];
+      },
+      snapshotEvents: () => {
+        snapshotCalled += 1;
+        return [];
+      },
+    });
+    assert.equal(view.calls, 1);
+    assert.equal(readEventsCalled, 0);
+    assert.equal(snapshotCalled, 0);
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+    const again = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded, ['workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('restore falls back to async session.readEvents() when evaluateState throws or is absent', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    let snapshotCalled = 0;
+    const agent = await host.createAgentAsync('a1', {
+      readonlyView: {
+        evaluateState() {
+          throw new Error('projection unavailable');
+        },
+      },
+      readEvents: async () => [{
+        type: 'tool/call',
+        data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["workflow"]}' },
+      }, {
+        type: 'tool/result',
+        data: {
+          message: {
+            isError: false,
+            source: { callId: 'c1' },
+            content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['workflow'] }) }],
+          },
+        },
+      }],
+      snapshotEvents: () => {
+        snapshotCalled += 1;
+        return [];
+      },
+    });
+    assert.equal(snapshotCalled, 0);
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+    const again = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded, ['workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('disposing an Agent while async readEvents() is pending aborts attach without leaking masks', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    let releaseRead;
+    const pending = new Promise(resolve => {
+      releaseRead = resolve;
+    });
+    const agent = host.createAgent('a1', {
+      readEvents: () => pending,
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    host.emit('agent/disposed', { agent });
+    releaseRead([]);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.denyByAgent.has('a1'), false);
+    assert.equal(host.loaderFor(agent), undefined);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a readable evaluateState fold with zero loads does not fall back to the persisted state store', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { web_fetch: 'deferred' } } } },
+  });
+  try {
+    writeFileSync(join(host.dir, 'tool-governance-state.json'), JSON.stringify({ 'session-a1': ['web_fetch'] }));
+    apply(host.ctx, {});
+    const view = makeReadonlyView([{ type: 'user/message', data: { text: 'branched before load' } }]);
+    await host.createAgentAsync('a1', { readonlyView: view });
+    assert.equal(view.calls, 1);
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['web_fetch']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('restore falls back to snapshotEvents when async readEvents rejects, and falls back to readEvents when evaluateState returns malformed state', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    // Case 1: readEvents() rejects -> falls back to snapshotEvents().
+    await host.createAgentAsync('a1', {
+      readonlyView() {
+        throw new Error('readonlyView broken');
+      },
+      readEvents: async () => {
+        throw new Error('readEvents failed');
+      },
+      snapshotEvents: [{
+        type: 'tool/ptc-dispatch',
+        data: {
+          name: 'tg_load_tools',
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['workflow'] }) }],
+        },
+      }],
+    });
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['web_fetch']);
+
+    // Case 2: evaluateState() returns malformed object -> falls back to readEvents().
+    await host.createAgentAsync('a2', {
+      readonlyView: { evaluateState: () => ({ broken: true }) },
+      readEvents: async () => [{
+        type: 'tool/ptc-dispatch',
+        data: {
+          name: 'tg_load_tools',
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['web_fetch'] }) }],
+        },
+      }],
+    });
+    assert.deepEqual([...(host.denyByAgent.get('a2') ?? [])], ['workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a readable empty readEvents() result does not fall back to the persisted state store, and shared readonlyView reuses the singleton definition key', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { web_fetch: 'deferred' } } } },
+  });
+  try {
+    writeFileSync(join(host.dir, 'tool-governance-state.json'), JSON.stringify({ 'session-a1': ['web_fetch'] }));
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1', { readEvents: async () => [] });
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['web_fetch']);
+
+    const sharedView = makeReadonlyView([]);
+    await host.createAgentAsync('a2', { readonlyView: sharedView });
+    await host.createAgentAsync('a3', { readonlyView: sharedView });
+    assert.equal(sharedView.calls, 2);
+    assert.equal(sharedView.foldCount, 1);
   } finally {
     host.dispose();
   }

@@ -45,7 +45,7 @@ import {
 } from './core/summaries.js';
 import { catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
 import { clustersWithFrequency, describeTools } from './core/scan.js';
-import { replayLoads, scanHistory } from './core/sessions.js';
+import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
 import { createLoaderTool } from './core/loader-tool.js';
 
 /** Cordis plugin name. */
@@ -817,17 +817,46 @@ export function apply(ctx, config = {}) {
     return { drafts, clusterHints: draftedClusters };
   }
 
-  /** Session events for replay, using a capability probe instead of a hard API. */
-  function sessionEvents(session) {
-    // The host Session exposes `snapshotEvents()` (and `ownEvents()` for the
-    // non-inherited tail); there is no `events()`. Probe `snapshotEvents`
-    // first and keep the stored record as the last resort when it throws.
+  /**
+   * Read `tg_load_tools` unlock history via capability probes, preferring
+   * non-deprecated Session APIs (`readonlyView().evaluateState()` then async
+   * `readEvents()`) and keeping legacy readers (`snapshotEvents()`, `events()`)
+   * as fallbacks for older hosts and custom Session implementations.
+   */
+  async function readLoadedFromSession(session, presetId) {
+    const expand = text => replayExpand(presetId, text);
+    if (typeof session?.readonlyView === 'function') {
+      try {
+        const view = session.readonlyView();
+        if (typeof view?.evaluateState === 'function') {
+          const fold = view.evaluateState(LOADED_STATE_DEFINITION);
+          const materialized = materializeLoadedFold(fold, expand);
+          if (materialized.readable) return { readable: true, loaded: materialized.loaded, source: 'evaluateState' };
+        }
+      } catch {
+        // Fall through to the next reader.
+      }
+    }
+    if (typeof session?.readEvents === 'function') {
+      try {
+        const value = await session.readEvents();
+        if (Array.isArray(value)) {
+          const replayed = replayLoads(value, expand);
+          if (replayed.readable) return { readable: true, loaded: replayed.loaded, source: 'readEvents' };
+        }
+      } catch {
+        // Fall through to the next reader.
+      }
+    }
     if (typeof session?.snapshotEvents === 'function') {
       try {
         const value = session.snapshotEvents();
-        if (Array.isArray(value)) return value;
+        if (Array.isArray(value)) {
+          const replayed = replayLoads(value, expand);
+          if (replayed.readable) return { readable: true, loaded: replayed.loaded, source: 'snapshotEvents' };
+        }
       } catch {
-        // Fall through to the unreadable result.
+        // Fall through to the next reader.
       }
     }
     if (typeof session?.events === 'function') {
@@ -835,12 +864,15 @@ export function apply(ctx, config = {}) {
       // still exposes the reader keeps working.
       try {
         const value = session.events();
-        if (Array.isArray(value)) return value;
+        if (Array.isArray(value)) {
+          const replayed = replayLoads(value, expand);
+          if (replayed.readable) return { readable: true, loaded: replayed.loaded, source: 'events' };
+        }
       } catch {
         // Fall through to the unreadable result.
       }
     }
-    return undefined;
+    return { readable: false, loaded: new Set(), source: 'none' };
   }
 
   /** Expand one replayed loader call to the tool names that existed then. */
@@ -938,7 +970,7 @@ export function apply(ctx, config = {}) {
   }
 
   /** Restore the loaded set for one Agent. */
-  function restoreLoaded(state) {
+  async function restoreLoaded(state) {
     const session = state.agent?.session;
     const configuredDeferred = new Set(
       Object.entries(presetPolicy(policy, state.preset).tools)
@@ -979,13 +1011,16 @@ export function apply(ctx, config = {}) {
     // not there yet, so the event replay is unioned on top instead of skipped.
     // `restored` keeps its historic labels; `pinnedRestored` says whether the
     // header contributed pins (exposure) rather than unlocks.
-    const replayed = replayLoads(sessionEvents(session), text => replayExpand(state.preset, text));
+    const replayed = await readLoadedFromSession(session, state.preset);
+    if (state.disposed) return;
     if (replayed.readable) {
       for (const loadedName of replayed.loaded) state.loaded.add(loadedName);
+      state.eventSource = replayed.source;
       state.restored = restoredByHeader ? 'header+events' : 'events';
       return;
     }
     if (restoredByHeader) {
+      state.eventSource = 'none';
       state.restored = 'header';
       return;
     }
@@ -997,10 +1032,12 @@ export function apply(ctx, config = {}) {
         for (const loadedName of stored) {
           if (typeof loadedName === 'string') state.loaded.add(loadedName);
         }
+        state.eventSource = 'store';
         state.restored = 'store';
         return;
       }
     }
+    state.eventSource = 'none';
     state.restored = 'none';
   }
 
@@ -1365,6 +1402,7 @@ export function apply(ctx, config = {}) {
       ownLayer: new Set(),
       deliveredSections: new Set(),
       restored: 'none',
+      eventSource: 'none',
       pinnedRestored: false,
       view: 'unknown',
       warning: '',
@@ -1385,10 +1423,11 @@ export function apply(ctx, config = {}) {
     if (canPresets) await ensureWarm(presetId).catch(() => {});
     if (state.disposed) return;
     try {
-      restoreLoaded(state);
+      await restoreLoaded(state);
     } catch (error) {
       logger(`loaded-set restore failed: ${error?.message ?? error}`);
     }
+    if (state.disposed) return;
 
     const agentCtx = agent.ctx;
     try {

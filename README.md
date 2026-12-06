@@ -146,7 +146,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/exec-plans/completed/feature_list.json](docs/exec-plans/completed/feature_list.json)：v1.0.0 归档功能验收清单（F01–F12）
 - [docs/exec-plans/completed/feature_list-v1.0.1.json](docs/exec-plans/completed/feature_list-v1.0.1.json)：v1.0.1 归档功能验收清单（F01–F06）
 - [docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md](docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md)：v1.0.1 里程碑方案、实现与验收记录
-- [docs/handoffs/](docs/handoffs/)：跨会话交接记录（最新：`2026-12-06-v1.0.1-acceptance.md`）
+- [docs/handoffs/](docs/handoffs/)：跨会话交接记录（最新：`2026-12-07-session-event-api-migration.md`）
 
 ## 贡献与反馈
 
@@ -158,7 +158,6 @@ dsh plugin --profile web remove dsh-tool-governance
 ## 已知限制
 
 - PTC Preset 不支持「仅保留预设自带」模式：PTC 无法枚举 Preset 自带的程序绑定，界面禁止选择该模式；策略文件被手写为该模式时，运行期降级为不裁剪并在状态页告警。
-- 宿主事件读接口 `snapshotEvents()` / `ownEvents()` 已标记 deprecated；上游移除后，PTC 子代理的装载恢复将退化为「native 请求头 + 状态文件」。
 - MCP 工具的静态提示段映射为 best-effort；工具名被宿主规范化或截断时可能漏撤回。
 - 设置面板的状态列只标注配置事实（「豁免」「自管」），**不显示任何运行态信息**：面板是 Preset 级配置面，没有会话维度。判断单个会话是否已解锁请以该会话的上下文为准；失效配置由顶部「清理失效（N）」按钮与计数体现。
 - 钉住集合在会话 attach 时计算一次后冻结：attach 时已配置为「按需」且上一轮请求头已携带的工具会被钉住，会话中途不卸载工具以保护 Prompt Cache 前缀；attach 时仍是「常驻」、之后才改为「按需」的工具，会在下一轮请求被折叠。要让旧会话也按新策略生效，请新建会话或重启宿主。

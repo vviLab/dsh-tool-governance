@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import {
+  LOADED_STATE_DEFINITION,
   collectSessionTools,
   decodeZstdFrames,
+  materializeLoadedFold,
   parseEventLines,
   replayLoads,
   scanHistory,
@@ -219,4 +221,141 @@ test('parseEventLines walks lines without splitting and matches the split-based 
   assert.deepEqual(parseEventLines('\n\n'), []);
   // No trailing newline: the last line is still parsed.
   assert.deepEqual(parseEventLines('{"x":1}'), [{ x: 1 }]);
+});
+
+test('LOADED_STATE_DEFINITION folds native calls, PTC dispatches, partial success, failures and body-less fallbacks', () => {
+  const events = [
+    { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["ignored"]}' } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          isError: false,
+          source: { callId: 'c1' },
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, loaded: ['browser_click'], alreadyLoaded: ['browser_open'] }) }],
+        },
+      },
+    },
+    { type: 'tool/call', data: { callId: 'c2', name: 'tg_load_tools', arguments: '{"names":["workflow"]}' } },
+    { type: 'tool/result', data: { message: { isError: true, source: { callId: 'c2' } } } },
+    { type: 'tool/call', data: { callId: 'c3', name: 'tg_load_tools', arguments: '{"names":["read_pdf"]}' } },
+    { type: 'tool/result', data: { message: { isError: false, source: { callId: 'c3' } } } },
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        isError: false,
+        arguments: { names: ['ignored2'] },
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['visualize'] }) }],
+      },
+    },
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        isError: false,
+        arguments: { names: ['ignored3'] },
+        result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['schedule_add'] }) }] },
+      },
+    },
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        isError: true,
+        arguments: { names: ['should_not_load'] },
+      },
+    },
+  ];
+  const expand = text => {
+    const parsed = typeof text === 'string' ? JSON.parse(text) : text;
+    return Array.isArray(parsed?.names) ? parsed.names : [];
+  };
+  let fold = LOADED_STATE_DEFINITION.init({}, 0);
+  for (const event of events) fold = LOADED_STATE_DEFINITION.apply(fold, event);
+  const materialized = materializeLoadedFold(fold, expand);
+  const replayed = replayLoads(events, expand);
+  assert.equal(materialized.readable, true);
+  assert.deepEqual([...materialized.loaded].sort(), [...replayed.loaded].sort());
+  assert.deepEqual(
+    [...materialized.loaded].sort(),
+    ['browser_click', 'browser_open', 'read_pdf', 'schedule_add', 'visualize'],
+  );
+});
+
+test('LOADED_STATE_DEFINITION returns the same state reference for unrelated events and supports incremental folds', () => {
+  const s0 = LOADED_STATE_DEFINITION.init({}, 0);
+  const s1 = LOADED_STATE_DEFINITION.apply(s0, { type: 'user/message', data: { text: 'hello' } });
+  const s2 = LOADED_STATE_DEFINITION.apply(s1, { type: 'tool/call', data: { callId: 'other', name: 'bash', arguments: '{}' } });
+  const s3 = LOADED_STATE_DEFINITION.apply(s2, { type: 'tool/result', data: { message: { isError: false, source: { callId: 'other' } } } });
+  assert.equal(s1, s0);
+  assert.equal(s2, s0);
+  assert.equal(s3, s0);
+
+  // Incremental fold across two batches keeps prior loaded names intact.
+  const firstBatch = [
+    { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{}' } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          isError: false,
+          source: { callId: 'c1' },
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['visualize'] }) }],
+        },
+      },
+    },
+  ];
+  const secondBatch = [
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        isError: false,
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['read_pdf'] }) }],
+      },
+    },
+  ];
+  let mid = s3;
+  for (const event of firstBatch) mid = LOADED_STATE_DEFINITION.apply(mid, event);
+  let end = mid;
+  for (const event of secondBatch) end = LOADED_STATE_DEFINITION.apply(end, event);
+  assert.deepEqual([...mid.loaded], ['visualize']);
+  assert.deepEqual([...end.loaded].sort(), ['read_pdf', 'visualize']);
+});
+
+test('materializeLoadedFold returns an owned Set without mutating cached fold state and rejects malformed input', () => {
+  let fold = LOADED_STATE_DEFINITION.init({}, 0);
+  fold = LOADED_STATE_DEFINITION.apply(fold, { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["read_pdf"]}' } });
+  fold = LOADED_STATE_DEFINITION.apply(fold, { type: 'tool/result', data: { message: { isError: false, source: { callId: 'c1' } } } });
+  const out = materializeLoadedFold(fold, () => ['read_pdf']);
+  assert.equal(out.readable, true);
+  assert.notEqual(out.loaded, fold.loaded);
+  assert.deepEqual([...out.loaded], ['read_pdf']);
+  assert.deepEqual([...fold.loaded], []);
+  out.loaded.add('mutated');
+  assert.equal(fold.loaded.has('mutated'), false);
+
+  assert.deepEqual(materializeLoadedFold(null, () => []), { readable: false, loaded: new Set() });
+  assert.deepEqual(materializeLoadedFold({ loaded: [], unexpandedArgs: [] }, () => []), { readable: false, loaded: new Set() });
+  assert.deepEqual(
+    [...materializeLoadedFold({ loaded: new Set(['read_pdf', 42, null]), unexpandedArgs: [] }, () => []).loaded],
+    ['read_pdf'],
+  );
+});
+
+test('LOADED_STATE_DEFINITION handles body-less PTC dispatches, orphan results, unpaired calls and null events', () => {
+  const s0 = LOADED_STATE_DEFINITION.init({}, 0);
+  assert.equal(LOADED_STATE_DEFINITION.apply(s0, null), s0);
+  assert.equal(LOADED_STATE_DEFINITION.apply(s0, { type: 'tool/result', data: { message: { isError: false, source: { callId: 'orphan' } } } }), s0);
+
+  let fold = s0;
+  fold = LOADED_STATE_DEFINITION.apply(fold, { type: 'tool/call', data: { callId: 'unpaired', name: 'tg_load_tools', arguments: '{"names":["never_finished"]}' } });
+  fold = LOADED_STATE_DEFINITION.apply(fold, {
+    type: 'tool/ptc-dispatch',
+    data: { name: 'tg_load_tools', isError: false, arguments: '{"names":["visualize"]}' },
+  });
+  const out = materializeLoadedFold(fold, text => JSON.parse(text).names);
+  assert.equal(out.readable, true);
+  assert.deepEqual([...out.loaded], ['visualize']);
 });

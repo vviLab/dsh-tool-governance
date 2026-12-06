@@ -1,0 +1,72 @@
+{
+  "project": "dsh-tool-governance",
+  "milestone": "v1.0.2-session-event-api-migration",
+  "status": "archived",
+  "note": "方案见 docs/exec-plans/completed/2026-12-06-session-event-api-migration.md（决策点已于 2026-12-06 确认；2026-12-07 实机补验通过后归档）。passes 仅在 steps 全部真实运行验收后才为 true。",
+  "features": [
+    {
+      "id": "F01",
+      "category": "core-flow",
+      "description": "单例增量状态折叠器：src/core/sessions.js 提供 LOADED_STATE_DEFINITION 与 materializeLoadedFold，支持 native tool/call+tool/result 与 tool/ptc-dispatch 双通道单遍增量折叠",
+      "steps": [
+        "在 tests/sessions.test.mjs 验证 LOADED_STATE_DEFINITION 的 init/apply 覆盖 native 成功、部分成功、isError 失败、无正文回退 expand、PTC content 与旧版 result 字段",
+        "验证无关事件直接返回原 state 引用（零分配），且分批追加事件的增量折叠结果与全量 replayLoads 完全一致",
+        "验证 materializeLoadedFold 返回全新 Set，不会原地修改折叠器内部持有的 state.loaded"
+      ],
+      "passes": true,
+      "evidence": "src/core/sessions.js 新增 LOADED_STATE_DEFINITION 与 materializeLoadedFold（含非字符串过滤防御）；tests/sessions.test.mjs 新增 4 条用例覆盖 native/PTC/部分成功/失败/无正文回退/孤立与未配对事件/null 事件/零分配引用不变/增量分批折叠/防污染拷贝与畸形输入拒绝；npm test 259/259 通过（退出码 0）。",
+      "blocker": ""
+    },
+    {
+      "id": "F02",
+      "category": "core-flow",
+      "description": "五级能力探测与异步回退链：restoreLoaded() 优先 readonlyView().evaluateState()，其次 await readEvents()，再兼容 snapshotEvents() / events() 与状态文件兜底",
+      "steps": [
+        "在 tests/plugin.test.mjs 构造仅暴露 readonlyView().evaluateState() 的宿主（无 snapshotEvents / readEvents），断言 native 与 PTC 解锁恢复正确且 state.eventSource 为 evaluateState",
+        "构造 evaluateState 缺失或抛错但提供 readEvents() 的宿主，断言异步恢复成功且 state.eventSource 为 readEvents",
+        "构造 readEvents() 挂起期间 Agent 被 dispose 的场景，断言 attachAgent 安全中止且不泄露掩码或注册器",
+        "核对旧宿主（仅 snapshotEvents）与全事件不可读（状态文件兜底）用例全部保持通过"
+      ],
+      "passes": true,
+      "evidence": "src/index.js 新增 async readLoadedFromSession() 与 async restoreLoaded()，并在 await 后补 state.disposed 竞态保护；tests/plugin.test.mjs 新增 7 条集成用例覆盖纯 evaluateState、优先级胜出、evaluateState 抛错/畸形降级 readEvents、readEvents reject 降级 snapshotEvents、挂起期间 dispose 防泄露、共享 readonlyView 单例缓存命中（foldCount === 1）以及既有旧宿主与状态文件兜底用例；npm test 259/259 通过（退出码 0）。",
+      "blocker": ""
+    },
+    {
+      "id": "F03",
+      "category": "api",
+      "description": "向后兼容与契约不变：state.restored 取值语义与 /state HTTP 响应字段集合保持不变，state.eventSource 仅作内部诊断不外泄",
+      "steps": [
+        "在 tests/plugin.test.mjs 断言 /state 行字段不包含 eventSource 且既有字段语义不变",
+        "确认事件日志可读但零匹配时，不会误回退读取 tool-governance-state.json（保护分支回退语义）"
+      ],
+      "passes": true,
+      "evidence": "tests/plugin.test.mjs 已验证 GET /api/plugins/tool-governance/state 响应中 preset 行不含 eventSource，且可读但零匹配的 evaluateState 与空数组 readEvents 均不会误读 tool-governance-state.json；npm test 259/259 通过。",
+      "blocker": ""
+    },
+    {
+      "id": "F04",
+      "category": "docs",
+      "description": "文档同步与行号核验：同步 docs/design.md、docs/spec.md、README.md 与 AGENTS.md，消除「无替代异步接口」过时限制",
+      "steps": [
+        "更新 docs/design.md §5.2 事件读取顺序与上游 API 说明，并复核全部 #L 行号引用落在有效范围",
+        "同步 docs/spec.md 与 README.md 已知限制，移除已解决的 snapshotEvents 强依赖描述"
+      ],
+      "passes": true,
+      "evidence": "已同步 docs/design.md、docs/spec.md、README.md 与 AGENTS.md；按独立只读 Review 报告（M1/M2）全量校准 docs/design.md 与 docs/spec.md 中全部 #L 源码行号引用，移除过时的 snapshotEvents 强依赖限制描述。",
+      "blocker": ""
+    },
+    {
+      "id": "F05",
+      "category": "regression",
+      "description": "全量回归与真实宿主验证：npm test 全绿，并在真实 DSH 宿主上验证 evaluateState 通道生效且无回归",
+      "steps": [
+        "运行 npm test，核对全部单元、集成与客户端渲染测试通过且退出码为 0",
+        "完成独立干净上下文 Review（只审不改）并修复全部确认缺陷",
+        "在真实 DSH 宿主上复跑一次会话恢复或解锁流程，确认主通道走 evaluateState 且功能正常"
+      ],
+      "passes": true,
+      "evidence": "步骤 1：npm test 输出 tests 259 / pass 259 / fail 0（退出码 0），node --check 通过。步骤 2：零历史只读 Subagent 独立 Review（高严重度 0 项，中严重度 2 项行号漂移，低严重度 2 项测试盲区与字符串过滤防御），全部 4 项闭环修复并重跑 259/259 通过。步骤 3（2026-12-07 实机）：在隔离 DSH_HOME 的真实 dsh headless 宿主中以 link: 加载当前工作树的临时副本（副本仅附加 TG_VERIFY_RESTORE 门控的恢复通道诊断行，diff 确认其余与仓库源码一致）。新建会话 session-84294a58-1f4f-438f-97bd-9159027f4ab6 调用 tg_load_tools({\"names\":[\"web_search\"]}) 返回 loaded:[\"web_search\"]，request/header 由 seq=12 的 23 个工具增至 seq=24 的 24 个工具；移走 tool-governance-state.json 后以 --session-id 恢复同一会话，stderr 输出 [verify] restore source=evaluateState loaded=web_search，新 request/header（seq=36）仍为 24 个工具且含 web_search 与 tg_load_tools，恢复后状态文件未重建，排除状态文件兜底。确认主通道走 evaluateState 且会话恢复无回归。",
+      "blocker": ""
+    }
+  ]
+}

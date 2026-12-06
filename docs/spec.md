@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`）。所有条款均与本仓库当前源码（`src/`）及 248 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）。所有条款均与本仓库当前源码（`src/`）及 259 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -12,7 +12,7 @@
   - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（三态按需披露）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L17]。
   - 通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native（工具数组）与 PTC（程序绑定及 `tools:sdk` 段）两种模式 [src/core/policy.js#L77-L137]。
   - 提供零构建 Web 设置页（3 步初始化向导、单行紧凑配置栏、三态工具表、按簇目录摘要编辑与数据统计视图）[src/client.js]。
-  - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L163] [src/core/sessions.js#L156-L208]。
+  - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L163] [src/core/sessions.js#L167-L321]。
 - **非目标**：
   - 不修改 DSH 上游包源码。
   - 不接管上下文压缩链路（与 `billion-context` 等压缩插件相互独立）。
@@ -27,14 +27,14 @@
 ### 2.1 Preset 作用域与三态裁剪
 
 - **三态定义**：`governance` 模式下每个工具可选 `resident`（常驻，默认不写盘）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L20]。
-- **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L77-L112] [src/index.js#L1147-L1184]；上游自管工具在 `deferred` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。
+- **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L77-L112] [src/index.js#L1186-L1223]；上游自管工具在 `deferred` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。
 - **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes ∪ 自有层豁免` 的差集施加 `deny`，不注册 `tg_load_tools`；上游自管工具与普通全局工具同属差集，面板「屏蔽」计数包含它们 [src/core/policy.js#L117-L137]。PTC 等不可枚举预设无法枚举自带绑定，面板禁止选择该模式；若手工把文件写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
 
 ### 2.2 静态分簇目录、摘要挡位与缓存保护
 
 - **内置分簇与导语**：内置 11 个工具簇及默认场景导语 [src/core/clusters.js#L10-L113]；目录头声明 `names`（≤ 20 项）与 `clusters`（整簇展开不限项）选用策略，簇头渲染对应导语 [src/core/policy.js#L293-L338]。
 - **三级摘要回退**：按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验）→ 边界感知截断（`summarize()`，≤ 120 码点）」解析 [src/core/policy.js#L240-L293]。
-- **会话内冻结**：`attachAgent` 时快照摘要与簇导语表，运行中修改摘要仅对新会话生效，不重写当前会话目录段 [src/index.js#L854-L902]。
+- **会话内冻结**：`attachAgent` 时快照摘要与簇导语表，运行中修改摘要仅对新会话生效，不重写当前会话目录段 [src/index.js#L1045-L1085]。
 - **模型联合起草**：支持 `compact`（14 字内）/ `standard`（30 字内）/ `detailed`（90 字内）三挡长度控制 [src/core/summaries.js#L33-L77]，按簇分组起草并可选回填候选簇导语（≤ 80 码点）；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次 [src/index.js#L560-L674]。
 
 ### 2.3 `tg_load_tools` 装载器与静态段撤回
@@ -45,12 +45,12 @@
 ### 2.4 子代理分级与会话恢复
 
 - **子代理范围**：`governance` 支持 `fork-only`（默认，覆盖主会话与 `isSeeded === true` 的分叉子代理）与 `all`（覆盖全部子代理）[src/core/config.js#L22-L23] [src/core/policy.js#L57-L76]；旧配置 `"skip"` 读盘时自动迁移回落至 `fork-only` 并输出告警 [src/core/config.js#L100-L106]。
-- **恢复与分支重放**：`restoreLoaded()` 在 native 视图下把 `session.requestHeader().tools` 中属于当前 `deferred` 集合的工具名记入 `state.pinned`（钉住，保持暴露但不计入已装载），已装载集合 `state.loaded` 只由 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放写入（兼容部分成功、过滤失败调用）[src/core/sessions.js#L156-L208] [src/index.js#L941-L1003]；仅事件不可读时回退本地状态文件 `tool-governance-state.json` [src/index.js#L821-L870]，该文件只记录真实解锁 [src/index.js#L1571-L1573]。
+- **恢复与分支重放**：`restoreLoaded()` 在 native 视图下把 `session.requestHeader().tools` 中属于当前 `deferred` 集合的工具名记入 `state.pinned`（钉住，保持暴露但不计入已装载），已装载集合 `state.loaded` 优先经 `session.readonlyView().evaluateState(LOADED_STATE_DEFINITION)` 增量折叠写入，依次回退 `await session.readEvents()` → `snapshotEvents()` → `events()`（统一覆盖 `tool/call` 与 `tool/ptc-dispatch` 双通道，兼容部分成功、过滤失败调用）[src/core/sessions.js#L167-L321] [src/index.js#L826-L876] [src/index.js#L973-L1042]；仅全部事件通道不可读时回退本地状态文件 `tool-governance-state.json`，该文件只记录真实解锁 [src/index.js#L1606-L1612]。
 - **钉住与已装载的分工**：`deny` 同时排除 `loaded ∪ pinned`，两者都留在 `deferred` 目录中 [src/core/policy.js#L78-L105]；`disabled` 属决策而非折叠，钉住不会复活它。请求头命中不再冒充解锁，因此把工具从 `resident` 改为 `deferred` 后，旧会话既不会被误记为已装载，也不会在会话中途被折叠。实现记录见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
 
 ### 2.5 Web UI 设置面板与初始化向导
 
-- **冷启动与初始化向导**：`tool-governance.json` 不存在时跳过启动期扫描与预热，设置页默认展示可跳过的 3 步向导（环境盘点 → 按 Preset 保守推荐 → 确认生效），经 `POST /initialize` 单次原子写盘 [src/index.js#L1465-L1521] [src/index.js#L2073-L2134]。
+- **冷启动与初始化向导**：`tool-governance.json` 不存在时跳过启动期扫描与预热，设置页默认展示可跳过的 3 步向导（环境盘点 → 按 Preset 保守推荐 → 确认生效），经 `POST /initialize` 单次原子写盘 [src/index.js#L1535-L1574] [src/index.js#L2340-L2401]。
 - **常规面板布局**：顶层为「策略配置 / 数据统计」互斥 Tab；策略配置顶部采用单行紧凑配置栏（Preset 下拉 + 治理开关 + 治理方式 + 子代理范围）；二级导航行左侧为「工具策略 / 目录摘要」，右侧内联两行草稿实时统计简报；存在未保存改动时底部浮现悬浮保存条，支持一键放弃改动 [src/client.js]。
 - **状态列语义**：状态列只渲染两枚配置事实徽标 ——「豁免」（注册在 agent 自有层，不受本插件治理）与「自管」（上游自管，由宿主按技能/状态放行，不受按需折叠治理）[src/client.js#L1654-L1662]。面板是 Preset 级配置面，不提供会话维度信息，因此不显示任何运行态徽标；判断单个会话是否已解锁须以该会话的请求头 / 上下文为准。失效配置（注册表中已不存在的名字）由顶部「清理失效（N）」按钮与计数体现，行级不再标注。
 
@@ -75,7 +75,7 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 248 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 259 条全绿），作为后续增量迭代的最小回归门禁。
 
 **缺陷修复登记**：A09 原「native 读请求头即记为已装载」会把仅出现在请求头里的工具误记为已装载，并连带点亮面板「已加载」徽标；现已拆分为 `pinned`（保持暴露）与 `loaded`（真实解锁），面板不再显示运行态徽标。实现记录与验收口径见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
 
@@ -83,11 +83,11 @@
 
 | 症状 | 机制诱因 | 排查步骤 |
 | --- | --- | --- |
-| 策略保存后提示成功但运行中会话目录未变 | 会话内目录摘要在 `attachAgent` 时冻结，避免改写系统提示前缀 [src/index.js#L854-L902] | 新建会话验证最新目录；确认无需求更改当前会话的冻结语义 |
+| 策略保存后提示成功但运行中会话目录未变 | 会话内目录摘要在 `attachAgent` 时冻结，避免改写系统提示前缀 [src/index.js#L1045-L1085] | 新建会话验证最新目录；确认无需求更改当前会话的冻结语义 |
 | 损坏策略文件导致治理未生效 | `readPolicy()` 在解析失败时降级为空策略且保留原文件 [src/core/config.js#L217-L254] | 检查 `/state` 的 `warnings` 与 `config.readable`，修复 JSON 语法后重新保存或从 `.bak` 还原 |
 | 面板在深色主题下出现白底白字 | 客户端样式引用了宿主未定义的 CSS 变量 | 运行 `npm test` 验证 `tests/client.test.mjs` 中的宿主主题变量防回归正则断言 |
 | 面板状态列看不到某个工具是否已解锁 | 状态列只渲染「豁免」「自管」两枚配置事实徽标，不显示运行态 [src/client.js#L1654-L1662] | 以本会话请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
-| 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1388]） | 属预期；如需旧会话也折叠，只能关闭该会话或重启宿主 |
+| 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1426]） | 属预期；如需旧会话也折叠，只能关闭该会话或重启宿主 |
 | 把工具从常驻改为按需后，存活会话下一轮请求不再带该工具 | 钉住集合在 attach 时冻结：attach 时该工具仍是常驻、不在钉住集合内，配置改为按需后即被折叠 | 属预期：配置变更即时作用于存活会话；请新建会话验证最新策略 |
 
 ## 附录：测试覆盖索引

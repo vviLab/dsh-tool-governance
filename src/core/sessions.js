@@ -163,6 +163,111 @@ function resultBody(message) {
   return undefined;
 }
 
+/** Copy valid tool names from a parsed `tg_load_tools` result body into `loaded`. */
+function recordLoadedFromBody(loaded, body) {
+  // Partial-success calls report ok:false alongside the valid subset in
+  // loaded/alreadyLoaded; fully refused batches leave both arrays empty.
+  for (const field of ['loaded', 'alreadyLoaded']) {
+    for (const name of Array.isArray(body[field]) ? body[field] : []) {
+      if (typeof name === 'string') loaded.add(name);
+    }
+  }
+}
+
+/**
+ * Pure single-event transition for `ReadonlySessionData.evaluateState()`.
+ *
+ * Unrelated events return the incoming state reference unchanged (zero
+ * allocation). Events belonging to `tg_load_tools` copy only the mutated
+ * collection so cached fold states remain safe for concurrent readers.
+ */
+function applyLoadedFoldEvent(state, event) {
+  if (event === null || typeof event !== 'object') return state;
+  const data = payloadOf(event);
+  if (event.type === 'tool/call') {
+    if (data?.name !== LOADER_TOOL || typeof data.callId !== 'string') return state;
+    const pendingCalls = new Map(state.pendingCalls);
+    pendingCalls.set(data.callId, data.arguments);
+    return { ...state, pendingCalls };
+  }
+  if (event.type === 'tool/result') {
+    const callId = data?.message?.source?.callId;
+    if (typeof callId !== 'string' || !state.pendingCalls.has(callId)) return state;
+    const argumentsText = state.pendingCalls.get(callId);
+    const pendingCalls = new Map(state.pendingCalls);
+    pendingCalls.delete(callId);
+    if (data.message.isError === true) return { ...state, pendingCalls };
+    const body = resultBody(data.message);
+    if (body !== undefined) {
+      const loaded = new Set(state.loaded);
+      recordLoadedFromBody(loaded, body);
+      return { ...state, loaded, pendingCalls };
+    }
+    return { ...state, unexpandedArgs: [...state.unexpandedArgs, argumentsText], pendingCalls };
+  }
+  if (event.type === 'tool/ptc-dispatch') {
+    if (data?.name !== LOADER_TOOL || data.isError !== false) return state;
+    // `tool/ptc-dispatch` reuses the `tool/result` vocabulary: the loader's
+    // answer is in `content`, and there is no `result` field. The legacy read
+    // stays as a fallback for records written by older plugin versions.
+    const message = data.content !== undefined ? data : data.result;
+    const body = resultBody(message);
+    if (body !== undefined) {
+      const loaded = new Set(state.loaded);
+      recordLoadedFromBody(loaded, body);
+      return { ...state, loaded };
+    }
+    return { ...state, unexpandedArgs: [...state.unexpandedArgs, data.arguments] };
+  }
+  return state;
+}
+
+/**
+ * Singleton `SessionStateDefinition` for `session.readonlyView().evaluateState()`.
+ *
+ * Kept module-level (independent of `presetId`) because `ReadonlySessionData`
+ * caches incremental fold progress by definition object identity.
+ */
+export const LOADED_STATE_DEFINITION = Object.freeze({
+  key: 'tool-governance:loaded',
+  init: () => ({
+    loaded: new Set(),
+    unexpandedArgs: [],
+    pendingCalls: new Map(),
+  }),
+  apply: applyLoadedFoldEvent,
+});
+
+/**
+ * Materialize an owned `Set<string>` from the read-only state returned by
+ * `evaluateState(LOADED_STATE_DEFINITION)`, expanding any body-less calls.
+ * @param {unknown} foldState - state returned by `evaluateState()`.
+ * @param {(argumentsText: unknown, clusterIds: string[]) => string[]} expand - expands one call to tool names.
+ * @returns {{ readable: boolean, loaded: Set<string> }}
+ */
+export function materializeLoadedFold(foldState, expand) {
+  if (
+    foldState === null
+    || typeof foldState !== 'object'
+    || !(foldState.loaded instanceof Set)
+    || !Array.isArray(foldState.unexpandedArgs)
+  ) {
+    return { readable: false, loaded: new Set() };
+  }
+  const loaded = new Set();
+  for (const name of foldState.loaded) {
+    if (typeof name === 'string') loaded.add(name);
+  }
+  if (typeof expand === 'function') {
+    for (const argumentsText of foldState.unexpandedArgs) {
+      for (const name of expand(argumentsText, [])) {
+        if (typeof name === 'string') loaded.add(name);
+      }
+    }
+  }
+  return { readable: true, loaded };
+}
+
 /**
  * Replay `tg_load_tools` calls from a live session's events.
  *
@@ -190,13 +295,7 @@ export function replayLoads(events, expand) {
   /** Record one call: its body when present, otherwise its expanded arguments. */
   const record = (body, argumentsText) => {
     if (body !== undefined) {
-      // Partial-success calls report ok:false alongside the valid subset in
-      // loaded/alreadyLoaded; fully refused batches leave both arrays empty.
-      for (const field of ['loaded', 'alreadyLoaded']) {
-        for (const name of Array.isArray(body[field]) ? body[field] : []) {
-          if (typeof name === 'string') loaded.add(name);
-        }
-      }
+      recordLoadedFromBody(loaded, body);
       return;
     }
     for (const name of expand(argumentsText, [])) loaded.add(name);
