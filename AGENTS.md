@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（常驻 / 按需披露 / 彻底屏蔽三态 + 静态分簇目录 + `tg_load_tools` 按需解锁）与 `preset-only`（仅保留预设自带工具与白名单），通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。v1.0.1 已发布（发布提交 `1bbba3d` 推送至 `main`，GitHub Release `v1.0.1` 由自动 Release 工作流创建），其验收 F01–F06 已归档。v1.0.2（会话事件读取迁离 deprecated API，采用 `evaluateState()` 增量投影优先 + `readEvents()` 异步回退）已完成代码、259 条自动化测试、独立只读 Review 与实机补验，F01–F05 全部通过并归档；计划与清单见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json`；验收交接见 `docs/handoffs/2026-12-07-v1.0.2-acceptance.md`；发布与推送待用户确认；v1.0.0 已发布（tag `4be666d`）。
+- **当前档位**：L2 标准道。v1.0.1 已发布（发布提交 `1bbba3d` 推送至 `main`，GitHub Release `v1.0.1` 由自动 Release 工作流创建），其验收 F01–F06 已归档。v1.0.2（会话事件读取迁离 deprecated API，采用 `evaluateState()` 增量投影优先 + `readEvents()` 异步回退）已完成代码、259 条自动化测试、独立只读 Review 与实机补验，F01–F05 全部通过并归档，改动已推送 `main`（`43e259f`），按用户决定暂不升版发布；计划与清单见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json`；验收交接见 `docs/handoffs/2026-12-07-v1.0.2-acceptance.md`；v1.0.0 已发布（tag `4be666d`）。
 
 ## 长期规则与禁区
 
