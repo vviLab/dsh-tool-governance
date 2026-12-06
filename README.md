@@ -144,7 +144,9 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html)：单文件可交互设置面板原型（浏览器直接打开，支持浅深主题切换）
 - [AGENTS.md](AGENTS.md)：项目边界、长期工程禁区与实测命令路由
 - [docs/exec-plans/completed/feature_list.json](docs/exec-plans/completed/feature_list.json)：v1.0.0 归档功能验收清单（F01–F12）
-- [docs/handoffs/](docs/handoffs/)：跨会话交接记录
+- [docs/exec-plans/completed/feature_list-v1.0.1.json](docs/exec-plans/completed/feature_list-v1.0.1.json)：v1.0.1 归档功能验收清单（F01–F06）
+- [docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md](docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md)：v1.0.1 里程碑方案、实现与验收记录
+- [docs/handoffs/](docs/handoffs/)：跨会话交接记录（最新：`2026-12-06-v1.0.1-acceptance.md`）
 
 ## 贡献与反馈
 

@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（常驻 / 按需披露 / 彻底屏蔽三态 + 静态分簇目录 + `tg_load_tools` 按需解锁）与 `preset-only`（仅保留预设自带工具与白名单），通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。v1.0.1 已发布（发布提交 `1bbba3d` 推送至 `main`，GitHub Release `v1.0.1` 由自动 Release 工作流创建），其验收 F01–F06 已于 2026-12-06 实机补完并归档：修复按需工具「已加载」语义（拆分 `loaded` / `pinned`，面板状态列只保留「豁免」「自管」）。验收清单与方案见 `docs/exec-plans/completed/feature_list-v1.0.1.json`、`docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`；最新交接见 `docs/handoffs/2026-12-06-panel-loaded-semantics.md`；v1.0.0 已发布（tag `4be666d`）。
+- **当前档位**：L2 标准道。v1.0.1 已发布（发布提交 `1bbba3d` 推送至 `main`，GitHub Release `v1.0.1` 由自动 Release 工作流创建），其验收 F01–F06 已于 2026-12-06 实机补完并归档：修复按需工具「已加载」语义（拆分 `loaded` / `pinned`，面板状态列只保留「豁免」「自管」）。验收清单与方案见 `docs/exec-plans/completed/feature_list-v1.0.1.json`、`docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`；最新交接见 `docs/handoffs/2026-12-06-v1.0.1-acceptance.md`；v1.0.0 已发布（tag `4be666d`）。
 
 ## 长期规则与禁区
 
@@ -61,8 +61,9 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha
 | 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-06-panel-loaded-semantics.md` |
-| 上一轮自动 Release 与安装文档交接（已由上一行接棒） | `docs/handoffs/2026-12-06-release-automation.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-06-v1.0.1-acceptance.md` |
+| v1.0.1 实现与补验细节交接（已由上一行接棒） | `docs/handoffs/2026-12-06-panel-loaded-semantics.md` |
+| 上一轮自动 Release 与安装文档交接 | `docs/handoffs/2026-12-06-release-automation.md` |
 | 更早一轮独立审核修复交接 | `docs/handoffs/2026-12-06-independent-review-fixes.md` |
 
 ## 后续文档存放约定（按需生长，不建空目录）
