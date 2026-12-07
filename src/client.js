@@ -160,6 +160,8 @@ window.__ModuleLoader__.load({
     function draftMetrics(rows, tools) {
       let residentChars = 0
       let residentCount = 0
+      let slimCount = 0
+      let slimSavedChars = 0
       let activeTotalCount = 0
       let totalChars = 0
       let deferredCount = 0
@@ -183,13 +185,20 @@ window.__ModuleLoader__.load({
         else if (state === 'disabled') disabledCount += 1
         else {
           residentCount += 1
-          residentChars += row.chars
+          const saved = state === 'slim' && row.slimStatus === 'ready' && typeof row.slimSavedChars === 'number'
+            ? Math.max(0, row.slimSavedChars)
+            : 0
+          if (state === 'slim' && row.slimStatus === 'ready') slimCount += 1
+          slimSavedChars += saved
+          residentChars += Math.max(0, row.chars - saved)
         }
       }
       const netSaving = totalChars > 0 ? Math.max(0, 1 - residentChars / totalChars) : 0
       return {
         residentChars,
         residentCount,
+        slimCount,
+        slimSavedChars,
         activeTotalCount,
         totalChars,
         deferredCount,
@@ -221,6 +230,8 @@ window.__ModuleLoader__.load({
       const rows = preset?.rows ?? []
       let residentChars = 0
       let residentCount = 0
+      let slimCount = 0
+      let slimSavedChars = 0
       let activeTotalCount = 0
       let deferredChars = 0
       let disabledChars = 0
@@ -290,19 +301,26 @@ window.__ModuleLoader__.load({
             disabledChars += row.chars
           } else {
             residentCount += 1
-            residentChars += row.chars
+            const saved = state === 'slim' && row.slimStatus === 'ready' && typeof row.slimSavedChars === 'number'
+              ? Math.max(0, row.slimSavedChars)
+              : 0
+            if (state === 'slim' && row.slimStatus === 'ready') slimCount += 1
+            slimSavedChars += saved
+            residentChars += Math.max(0, row.chars - saved)
           }
         }
       }
 
       const catalogChars = mode === 'governance' && deferredCount > 0 ? (preset?.catalog?.chars ?? 0) : 0
-      const totalChars = residentChars + deferredChars + disabledChars
+      const totalChars = residentChars + slimSavedChars + deferredChars + disabledChars
       const netSaving = totalChars > 0 ? Math.max(0, 1 - residentChars / totalChars) : 0
       const trueSaving = totalChars > 0 ? Math.max(0, 1 - (residentChars + catalogChars) / totalChars) : 0
       return {
         mode,
         residentChars,
         residentCount,
+        slimCount,
+        slimSavedChars,
         activeTotalCount,
         catalogChars,
         deferredChars,
@@ -519,6 +537,7 @@ window.__ModuleLoader__.load({
     }
     const STATE_LABELS = {
       resident: '常驻',
+      slim: '精简',
       deferred: '按需',
       disabled: '禁用',
     }
@@ -575,7 +594,7 @@ window.__ModuleLoader__.load({
 .dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);flex-wrap:wrap}
 .dsh-tg-cluster-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:2px 4px;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
 .dsh-tg-cluster-toggle:hover{color:var(--dsw-alias-brand-primary,#0969da)}
-.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 56px 72px 120px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
+.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 56px 72px 164px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
 .dsh-tg-tool:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
 .dsh-tg-tool-head{position:sticky;top:6px;z-index:16;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding-top:6px;padding-bottom:6px;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
 .dsh-tg-tool-head:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
@@ -931,7 +950,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Segmented({ value, onChange, disabled, title, ariaLabel, options = ['resident', 'deferred', 'disabled'], labels = STATE_LABELS }) {
+    function Segmented({ value, onChange, disabled, disabledOptions = {}, optionTitles = {}, title, ariaLabel, options = ['resident', 'deferred', 'disabled'], labels = STATE_LABELS }) {
       // Every group needs an accessible name; a row-level control without an
       // explicit label falls back to the option set it offers.
       const name = ariaLabel ?? title ?? options.map(state => labels[state]).join(' / ')
@@ -944,7 +963,8 @@ window.__ModuleLoader__.load({
             {
               key: state,
               type: 'button',
-              disabled,
+              disabled: disabled || disabledOptions[state] === true,
+              title: optionTitles[state] ?? undefined,
               'aria-pressed': value === state,
               onClick: () => onChange(state),
               className: 'dsh-tg-seg-btn',
@@ -1001,6 +1021,12 @@ window.__ModuleLoader__.load({
       const [clusterHintDraftsByPreset, setClusterHintDraftsByPreset] = useState({})
       const [clusterHintResetsByPreset, setClusterHintResetsByPreset] = useState({})
       const [summaryBusy, setSummaryBusy] = useState(false)
+      const [slimFilter, setSlimFilter] = useState('recommend')
+      const [slimDrafts, setSlimDrafts] = useState({})
+      const [slimLimitInput, setSlimLimitInput] = useState('')
+      const [slimBusy, setSlimBusy] = useState(false)
+      const [slimProgress, setSlimProgress] = useState('')
+      const [focusedSlimTool, setFocusedSlimTool] = useState(undefined)
       const [keepInput, setKeepInput] = useState('')
       const [prefixInput, setPrefixInput] = useState('')
       // Last governance strategy per preset. Toggling 治理 → 直通 → 治理 must
@@ -1187,15 +1213,20 @@ window.__ModuleLoader__.load({
       const setClusterState = useCallback((cluster, next) => {
         if (draft === undefined) return
         const tools = { ...draft.tools }
+        const presetRows = preset?.rows ?? []
         for (const item of cluster.tools) {
           // Upstream-managed tools gate themselves; deferring them would be a
           // no-op that the runtime immediately yields to.
           if (item.reserved || item.exempt || item.upstream) continue
+          if (next === 'slim') {
+            const fullRow = presetRows.find(entry => entry.name === item.name) ?? item
+            if (fullRow.stale === true || fullRow.slimEligible !== true) continue
+          }
           if (next === 'resident') delete tools[item.name]
           else tools[item.name] = next
         }
         updateDraft({ tools })
-      }, [draft, updateDraft])
+      }, [draft, preset, updateDraft])
 
       const save = useCallback(async () => {
         if (preset === undefined || draft === undefined) return
@@ -1551,6 +1582,8 @@ window.__ModuleLoader__.load({
         ),
         h('span', { className: 'dsh-tg-subnav-metrics-sub' },
           '常驻 ', h('strong', null, `${liveMetrics.residentCount} / ${liveMetrics.activeTotalCount} 项`),
+          liveMetrics.slimCount > 0 ? `（含精简 ${liveMetrics.slimCount}）` : null,
+          liveMetrics.slimSavedChars > 0 ? ` · 精简省 ${formatChars(liveMetrics.slimSavedChars)}字` : null,
           ' · 按需 ', h('strong', null, String(liveMetrics.deferredCount)),
           ' · 禁用 ', h('strong', null, String(liveMetrics.disabledCount)),
           ' · 内置 ', h('strong', null, String(liveMetrics.upstreamCount)),
@@ -1611,6 +1644,16 @@ window.__ModuleLoader__.load({
             ),
           )
 
+      const pendingSlimRows = draft?.mode === 'governance'
+        ? rows.filter(row => !row.stale && row.slimEligible === true && draftStateOf(row) === 'slim' && row.slimStatus !== 'ready')
+        : []
+      const pendingSlimSet = new Set(pendingSlimRows.map(row => row.name))
+      const openPendingSlim = toolName => {
+        setSubTab('slim')
+        setSlimFilter('pending')
+        setFocusedSlimTool(toolName)
+      }
+
       const policyView = draft?.mode === 'governance'
         ? h('div', { className: 'dsh-tg-pane', 'data-pane': 'policy', style: paneStyle('policy', subTab) },
             h('div', { style: styles.row },
@@ -1630,6 +1673,7 @@ window.__ModuleLoader__.load({
               },
                 h('option', { value: 'all' }, '全部'),
                 h('option', { value: 'resident' }, '常驻'),
+                h('option', { value: 'slim' }, '精简'),
                 h('option', { value: 'deferred' }, '按需'),
                 h('option', { value: 'disabled' }, '禁用'),
                 h('option', { value: 'configured' }, '已配置'),
@@ -1700,6 +1744,13 @@ window.__ModuleLoader__.load({
                         editable.length > 0
                           ? h(Segmented, {
                               value: clusterState ?? 'mixed',
+                              options: ['resident', 'slim', 'deferred', 'disabled'],
+                              disabledOptions: {
+                                slim: !editable.some(item => {
+                                  const fullRow = rows.find(entry => entry.name === item.name) ?? item
+                                  return fullRow.stale !== true && fullRow.slimEligible === true
+                                }),
+                              },
                               onChange: next => setClusterState(cluster, next),
                               ariaLabel: `${cluster.name} 工具簇策略`,
                             })
@@ -1708,7 +1759,9 @@ window.__ModuleLoader__.load({
                                 ? '内置自管，由宿主按技能/状态放行'
                                 : '不可配置'),
                       ),
-                      isCollapsed ? null : cluster.tools.map(item => {
+                      isCollapsed ? null : cluster.tools.map(clusterItem => {
+                        const fullRow = rows.find(entry => entry.name === clusterItem.name)
+                        const item = fullRow ? { ...clusterItem, ...fullRow } : clusterItem
                         const current = draftStateOf(item)
                         const badges = []
                         // The status column carries configuration facts only.
@@ -1718,16 +1771,54 @@ window.__ModuleLoader__.load({
                         // button above instead of a per-row badge.
                         if (item.exempt) badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: '豁免：注册在 agent 自有层，不受本插件治理' }, '豁免'))
                         if (item.upstream) badges.push(h('span', { key: 'upstream', style: styles.badge(TOKEN.warn), title: '自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理' }, '自管'))
+                        const slimEligibleRow = item.stale !== true && item.slimEligible === true
+                        const slimReady = slimEligibleRow && item.slimStatus === 'ready'
+                        const slimPending = current === 'slim' && slimEligibleRow && item.slimStatus !== 'ready'
+                        if (slimPending) {
+                          badges.push(h('button', {
+                            key: 'slim-pending',
+                            type: 'button',
+                            style: { ...styles.badge(TOKEN.warn), background: 'transparent', cursor: 'pointer' },
+                            title: '点击前往「精简描述」为该工具填写或 AI 起草文案',
+                            onClick: () => openPendingSlim(item.name),
+                          }, '待补文案 →'))
+                        }
+                        const slimDisableTitle = item.stale === true
+                          ? '失效工具不可精简'
+                          : item.slimEligible !== true
+                            ? (item.slimIneligibleReason === 'dynamic-description'
+                                ? '动态 description getter 工具不支持精简常驻'
+                                : '该工具不可精简')
+                            : item.slimStatus === 'stale'
+                              ? '原文已变更（哈希失配）：可先选中，保存前需在「精简描述」重新保存'
+                              : !slimReady
+                                ? '暂无精简文案：可先选中，保存前统一在「精简描述」手动输入或 AI 起草'
+                                : undefined
+                        const recommendMin = data?.slim?.recommendMinDesc ?? 600
+                        const showRecommendSlim = current === 'resident'
+                          && item.slimEligible === true
+                          && item.slimStatus === 'missing'
+                          && (item.descriptionChars ?? 0) >= recommendMin
+                        const effectiveChars = current === 'slim' && slimReady && typeof item.slimSavedChars === 'number'
+                          ? Math.max(0, item.chars - item.slimSavedChars)
+                          : item.chars
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
                           h('div', { className: 'dsh-tg-tool-name-cell' },
                             h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                            item.slimStatus === 'stale'
+                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: '上游原描述已变更，已回退原版' }, '精简已陈旧')
+                              : showRecommendSlim
+                                ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: `顶层描述 ${item.descriptionChars} 字（≥ ${recommendMin}），可前往「精简描述」优化` }, '可精简')
+                                : null,
                           ),
                           h('span', {
                             className: 'dsh-tg-num',
                             style: { cursor: 'help' },
-                            title: `工具定义字符数：${formatChars(item.chars)}（本工具定义原文的长度，常驻时计入首轮上下文）`,
-                            'aria-label': `工具定义字符数 ${formatChars(item.chars)}`,
-                          }, formatChars(item.chars)),
+                            title: current === 'slim' && slimReady && (item.slimSavedChars ?? 0) > 0
+                              ? `精简后字符数：${formatChars(effectiveChars)}（原文 ${formatChars(item.chars)}，省 ${formatChars(item.slimSavedChars)}）`
+                              : `工具定义字符数：${formatChars(item.chars)}（本工具定义原文的长度，常驻时计入首轮上下文）`,
+                            'aria-label': `工具定义字符数 ${formatChars(effectiveChars)}`,
+                          }, formatChars(effectiveChars)),
                           h('span', {
                             className: 'dsh-tg-num',
                             style: { cursor: 'help' },
@@ -1757,6 +1848,9 @@ window.__ModuleLoader__.load({
                                   })
                                 : h(Segmented, {
                                     value: current,
+                                    options: ['resident', 'slim', 'deferred', 'disabled'],
+                                    disabledOptions: { slim: !slimEligibleRow },
+                                    optionTitles: slimDisableTitle ? { slim: slimDisableTitle } : {},
                                     onChange: next => setToolState(item.name, next),
                                     ariaLabel: `${item.name} 策略`,
                                   }),
@@ -1768,6 +1862,372 @@ window.__ModuleLoader__.load({
             h('p', { style: styles.hint }, '目录仅列工具名与简介，会话内固定不变以保缓存；「内置自管」工具由宿主按需放行，不写入目录。'),
           )
         : null
+
+      const slimEntries = data?.slim?.entries ?? {}
+      const slimMaxLength = data?.slim?.maxLength ?? 400
+      const slimMinLength = data?.slim?.minLength ?? 80
+      const slimMaxAllowed = data?.slim?.maxAllowedLength ?? 1200
+      const slimRecommendMin = data?.slim?.recommendMinDesc ?? 600
+      const slimEligibleRows = rows.filter(row => !row.stale && row.slimEligible === true)
+      const slimReadyCount = slimEligibleRows.filter(row => row.slimStatus === 'ready').length
+      const slimVisibleRows = slimEligibleRows.filter(row => {
+        if (slimFilter === 'pending') return pendingSlimSet.has(row.name)
+        if (slimFilter === 'recommend') {
+          const st = draftStateOf(row)
+          return (row.descriptionChars ?? 0) >= slimRecommendMin && (st === 'resident' || st === 'slim' || row.slimStatus === 'stale')
+        }
+        if (slimFilter === 'ready') return row.slimStatus === 'ready'
+        if (slimFilter === 'stale') return row.slimStatus === 'stale'
+        return true
+      })
+
+      const saveSlimMaxLength = async nextCap => {
+        const parsed = Math.round(Number(nextCap))
+        if (!Number.isFinite(parsed) || parsed < slimMinLength || parsed > slimMaxAllowed) {
+          setMessage({ tone: 'error', text: `单条上限须为 ${slimMinLength}–${slimMaxAllowed} 之间的整数` })
+          return
+        }
+        setSlimBusy(true)
+        try {
+          await request('/slim-descriptions', { method: 'PUT', body: JSON.stringify({ maxLength: parsed }) })
+          if (!alive.current) return
+          setSlimLimitInput('')
+          const ok = await load()
+          if (alive.current && ok) setMessage({ tone: 'ok', text: `精简描述单条上限已更新为 ${parsed} 码点` })
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: `更新上限失败：${error?.message ?? error}` })
+        } finally {
+          if (alive.current) setSlimBusy(false)
+        }
+      }
+
+      const saveSlimEntries = async (targetRows, { alsoCommitPolicy = false } = {}) => {
+        const entries = {}
+        const missingNames = []
+        for (const row of targetRows) {
+          const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
+          const rawText = Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
+          const text = String(rawText ?? '').trim()
+          if (text.length === 0) {
+            missingNames.push(row.name)
+            continue
+          }
+          const len = Array.from(text).length
+          if (len > slimMaxLength) {
+            setMessage({ tone: 'error', text: `${row.name} 长度为 ${len} 码点，超过上限 ${slimMaxLength}` })
+            return
+          }
+          entries[row.name] = text
+        }
+        const savedNames = Object.keys(entries)
+        if (savedNames.length === 0) {
+          setMessage({ tone: 'error', text: '没有可保存的非空精简描述' })
+          return
+        }
+        if (alsoCommitPolicy && missingNames.length > 0) {
+          setMessage({ tone: 'error', text: `以下待精简工具尚未填写文案：${missingNames.join('、')}` })
+          return
+        }
+        setSlimBusy(true)
+        try {
+          await request('/slim-descriptions', {
+            method: 'PUT',
+            body: JSON.stringify({ preset: preset?.id, entries }),
+          })
+          if (!alive.current) return
+          setSlimDrafts(previous => {
+            const next = { ...previous }
+            for (const name of savedNames) delete next[name]
+            return next
+          })
+          if (alsoCommitPolicy && preset !== undefined && draft !== undefined) {
+            try {
+              await request(`/presets/${encodeURIComponent(preset.id)}`, {
+                method: 'PUT',
+                body: JSON.stringify(draft),
+              })
+            } catch (policyError) {
+              if (!alive.current) return
+              await load()
+              if (alive.current) setMessage({ tone: 'error', text: `已保存 ${savedNames.length} 条精简文案，但策略保存失败：${policyError?.message ?? policyError}` })
+              return
+            }
+            if (!alive.current) return
+            const ok = await load(preset.id)
+            if (!alive.current) return
+            setSubTab('policy')
+            setFocusedSlimTool(undefined)
+            if (ok) setMessage({ tone: 'ok', text: `已批量保存 ${savedNames.length} 条精简文案并生效策略，活动会话将在下一步生效。` })
+            return
+          }
+          const ok = await load()
+          if (alive.current && ok) {
+            setMessage({
+              tone: 'ok',
+              text: savedNames.length === 1
+                ? `已保存「${savedNames[0]}」精简描述，可在工具列表保存「精简」策略`
+                : `已批量保存 ${savedNames.length} 条精简描述`,
+            })
+          }
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: `保存精简描述失败：${error?.message ?? error}` })
+        } finally {
+          if (alive.current) setSlimBusy(false)
+        }
+      }
+
+      const saveSlimEntry = async (toolName, rawText) => {
+        const text = String(rawText ?? '').trim()
+        if (text.length === 0) {
+          setMessage({ tone: 'error', text: '精简描述不能为空；如需删除请点击「清空」' })
+          return
+        }
+        const len = Array.from(text).length
+        if (len > slimMaxLength) {
+          setMessage({ tone: 'error', text: `${toolName} 长度为 ${len} 码点，超过上限 ${slimMaxLength}` })
+          return
+        }
+        setSlimBusy(true)
+        try {
+          await request('/slim-descriptions', {
+            method: 'PUT',
+            body: JSON.stringify({ preset: preset?.id, entries: { [toolName]: text } }),
+          })
+          if (!alive.current) return
+          setSlimDrafts(previous => {
+            const next = { ...previous }
+            delete next[toolName]
+            return next
+          })
+          const ok = await load()
+          if (alive.current && ok) setMessage({ tone: 'ok', text: `已保存「${toolName}」精简描述，可在工具列表保存「精简」策略` })
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: `保存精简描述失败：${error?.message ?? error}` })
+        } finally {
+          if (alive.current) setSlimBusy(false)
+        }
+      }
+
+      const clearSlimEntry = async toolName => {
+        setSlimBusy(true)
+        try {
+          await request('/slim-descriptions', {
+            method: 'PUT',
+            body: JSON.stringify({ preset: preset?.id, entries: { [toolName]: '' } }),
+          })
+          if (!alive.current) return
+          setSlimDrafts(previous => {
+            const next = { ...previous }
+            delete next[toolName]
+            return next
+          })
+          const ok = await load()
+          if (alive.current && ok) setMessage({ tone: 'ok', text: `已清空「${toolName}」精简描述` })
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: `清空精简描述失败：${error?.message ?? error}` })
+        } finally {
+          if (alive.current) setSlimBusy(false)
+        }
+      }
+
+      const draftSlimTools = async names => {
+        if (!Array.isArray(names) || names.length === 0) return
+        setSlimBusy(true)
+        setSlimProgress(`起草中 0/${names.length}…`)
+        let totalCount = 0
+        try {
+          const CHUNK_SIZE = 8
+          for (let offset = 0; offset < names.length; offset += CHUNK_SIZE) {
+            if (!alive.current) return
+            const chunk = names.slice(offset, offset + CHUNK_SIZE)
+            const result = await request('/slim-descriptions/draft', {
+              method: 'POST',
+              body: JSON.stringify({ preset: preset?.id, names: chunk, maxLength: slimMaxLength }),
+            })
+            if (!alive.current) return
+            const nextDrafts = result?.drafts ?? {}
+            const chunkCount = Object.keys(nextDrafts).length
+            totalCount += chunkCount
+            if (chunkCount > 0) {
+              setSlimDrafts(previous => ({ ...previous, ...nextDrafts }))
+            }
+            setSlimProgress(`起草中 ${Math.min(offset + chunk.length, names.length)}/${names.length}…`)
+          }
+          if (alive.current) {
+            setMessage({
+              tone: 'ok',
+              text: totalCount > 0
+                ? `已为 ${totalCount} 个工具生成候选精简文案，核对后点击「保存全部文案」或「保存文案并生效策略」`
+                : '未生成候选文案',
+            })
+          }
+        } catch (error) {
+          if (alive.current) {
+            const partial = totalCount > 0 ? `（前 ${totalCount} 项已填入草稿）` : ''
+            setMessage({ tone: 'error', text: `AI 起草精简描述失败${partial}：${error?.message ?? error}` })
+          }
+        } finally {
+          if (alive.current) {
+            setSlimBusy(false)
+            setSlimProgress('')
+          }
+        }
+      }
+
+      const slimRowText = row => {
+        const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
+        return Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
+      }
+      const slimSavableVisibleRows = slimVisibleRows.filter(row => {
+        const text = String(slimRowText(row) ?? '').trim()
+        return text.length > 0 && Array.from(text).length <= slimMaxLength
+      })
+      const pendingSlimAllValid = pendingSlimRows.length > 0 && pendingSlimRows.every(row => {
+        const text = String(slimRowText(row) ?? '').trim()
+        return text.length > 0 && Array.from(text).length <= slimMaxLength
+      })
+
+      const slimView = h('div', {
+        className: 'dsh-tg-pane',
+        'data-pane': 'slim',
+        style: paneStyle('slim', subTab),
+      },
+        h('div', { style: styles.row },
+          h('span', { style: styles.dim }, '单条上限（码点）'),
+          h('input', {
+            className: 'dsh-tg-input',
+            style: { width: '80px' },
+            type: 'number',
+            min: slimMinLength,
+            max: slimMaxAllowed,
+            step: 20,
+            'aria-label': '精简描述单条上限',
+            value: slimLimitInput !== '' ? slimLimitInput : String(slimMaxLength),
+            disabled: slimBusy,
+            onChange: event => setSlimLimitInput(event.target.value),
+          }),
+          h('button', {
+            type: 'button',
+            className: btnClass(),
+            disabled: slimBusy,
+            onClick: () => void saveSlimMaxLength(slimLimitInput !== '' ? slimLimitInput : slimMaxLength),
+          }, '应用上限'),
+          ...[200, 400, 600].map(cap =>
+            h('button', {
+              key: cap,
+              type: 'button',
+              className: btnClass(slimMaxLength === cap ? 'primary' : undefined),
+              disabled: slimBusy,
+              onClick: () => void saveSlimMaxLength(cap),
+            }, String(cap)),
+          ),
+        ),
+        h('div', { style: styles.row },
+          ...[
+            ['pending', `待补齐（${pendingSlimRows.length}）`],
+            ['recommend', `可精简（≥${slimRecommendMin}字）`],
+            ['ready', '已有文案'],
+            ['stale', '已陈旧'],
+            ['all', '全部可遮蔽'],
+          ].map(([id, label]) =>
+            h('button', {
+              key: id,
+              type: 'button',
+              className: btnClass(slimFilter === id ? 'primary' : undefined),
+              onClick: () => { setSlimFilter(id); setFocusedSlimTool(undefined) },
+            }, label),
+          ),
+          h('button', {
+            type: 'button',
+            className: btnClass(),
+            disabled: slimBusy || slimVisibleRows.filter(r => r.slimStatus !== 'ready').length === 0,
+            onClick: () => void draftSlimTools(slimVisibleRows.filter(r => r.slimStatus !== 'ready').map(r => r.name)),
+          }, slimBusy && slimProgress ? slimProgress : `批量 AI 起草（${slimVisibleRows.filter(r => r.slimStatus !== 'ready').length}）`),
+          h('button', {
+            type: 'button',
+            className: btnClass(),
+            disabled: slimBusy || slimSavableVisibleRows.length === 0,
+            onClick: () => void saveSlimEntries(slimSavableVisibleRows),
+          }, `保存全部文案（${slimSavableVisibleRows.length}）`),
+          pendingSlimRows.length > 0
+            ? h('button', {
+                type: 'button',
+                className: btnClass('primary'),
+                disabled: busy || slimBusy || !pendingSlimAllValid,
+                title: pendingSlimAllValid ? '一次性保存所有待补精简文案并提交当前策略' : '请先为全部待补齐工具填写或起草合法长度的精简文案',
+                onClick: () => void saveSlimEntries(pendingSlimRows, { alsoCommitPolicy: true }),
+              }, '保存文案并生效策略')
+            : null,
+        ),
+        h('p', { style: styles.hint }, '仅优化工具顶层 description，参数 JSON Schema 100% 保持原样；可在工具列表自由点选「精简」，再在此页批量起草并保存生效。'),
+        slimVisibleRows.length === 0
+          ? h('p', { style: styles.hint }, slimFilter === 'pending'
+              ? '当前策略草稿中没有待补文案的「精简」工具。'
+              : '当前筛选下无工具，可切换至「全部可遮蔽」手动输入或 AI 起草精简文案。')
+          : slimVisibleRows.map(row => {
+              const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
+              const val = Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
+              const len = Array.from(String(val).trim()).length
+              const over = len > slimMaxLength
+              const origChars = row.descriptionChars ?? 0
+              const isFocused = focusedSlimTool === row.name
+              const isPending = pendingSlimSet.has(row.name)
+              return h('div', {
+                key: row.name,
+                style: isFocused ? { ...styles.card, borderColor: TOKEN.warn } : styles.card,
+                'data-slim-row': row.name,
+              },
+                h('div', { style: styles.row },
+                  h('strong', null, row.name),
+                  h('span', { style: styles.dim }, `原顶层描述 ${origChars} 字`),
+                  isPending ? h('span', { style: styles.badge(TOKEN.warn) }, '策略草稿待精简') : null,
+                  row.slimStatus === 'ready'
+                    ? h('span', { style: styles.badge(TOKEN.ok) }, '已就绪')
+                    : row.slimStatus === 'stale'
+                      ? h('span', { style: styles.badge(TOKEN.warn) }, '原文已变更')
+                      : h('span', { style: styles.badge(TOKEN.muted) }, '待编写'),
+                ),
+                h('textarea', {
+                  className: 'dsh-tg-input',
+                  rows: 3,
+                  style: { width: '100%', resize: 'vertical' },
+                  'aria-label': `${row.name} 精简描述`,
+                  placeholder: `手动输入或点击「AI 起草」生成精简描述（上限 ${slimMaxLength} 码点）…`,
+                  value: val,
+                  disabled: slimBusy,
+                  onChange: event => setSlimDrafts(previous => ({ ...previous, [row.name]: event.target.value })),
+                }),
+                h('div', { style: styles.row },
+                  h('span', { style: { ...styles.dim, color: over ? TOKEN.error : TOKEN.muted } },
+                    `${len} / ${slimMaxLength} 码点`
+                    + (origChars > 0 && len > 0
+                      ? ` · 省 ${Math.max(0, origChars - len)} 字（${Math.round(Math.max(0, origChars - len) / origChars * 100)}%）`
+                      : ''),
+                  ),
+                  h('button', {
+                    type: 'button',
+                    className: btnClass(),
+                    disabled: slimBusy,
+                    onClick: () => void draftSlimTools([row.name]),
+                  }, 'AI 起草'),
+                  h('button', {
+                    type: 'button',
+                    className: btnClass('primary'),
+                    disabled: slimBusy || len === 0 || over,
+                    onClick: () => void saveSlimEntry(row.name, val),
+                  }, '保存文案'),
+                  savedText.length > 0
+                    ? h('button', {
+                        type: 'button',
+                        className: btnClass(),
+                        disabled: slimBusy,
+                        onClick: () => void clearSlimEntry(row.name),
+                      }, '清空')
+                    : null,
+                ),
+              )
+            }),
+      )
 
       const summaryView = h('div', {
         className: 'dsh-tg-pane',
@@ -1866,10 +2326,12 @@ window.__ModuleLoader__.load({
             // Switching while a summary save/draft is in flight would mix the
             // old preset's progress into the new tab; the studio is remounted
             // on switch, so block the switch instead of losing that work.
-            disabled: summaryBusy,
-            title: summaryBusy ? '摘要保存或起草进行中，完成后可切换预设' : undefined,
+            disabled: summaryBusy || slimBusy || busy,
+            title: (summaryBusy || slimBusy || busy) ? '保存或起草进行中，完成后可切换预设' : undefined,
             onChange: event => {
               setActiveId(event.target.value)
+              setFocusedSlimTool(undefined)
+              setSlimFilter(previous => (previous === 'pending' ? 'recommend' : previous))
               setMessage(undefined)
             },
           },
@@ -2632,6 +3094,21 @@ window.__ModuleLoader__.load({
                       h('button', {
                         type: 'button',
                         role: 'tab',
+                        'aria-selected': subTab === 'slim',
+                        className: 'dsh-tg-subtab',
+                        onClick: () => {
+                          setSubTab('slim')
+                          if (pendingSlimRows.length > 0) setSlimFilter('pending')
+                        },
+                      },
+                        `精简描述（${slimReadyCount}）`,
+                        pendingSlimRows.length > 0
+                          ? h('span', { style: { ...styles.badge(TOKEN.warn), marginLeft: '4px' } }, `待补 ${pendingSlimRows.length}`)
+                          : null,
+                      ),
+                      h('button', {
+                        type: 'button',
+                        role: 'tab',
                         'aria-selected': subTab === 'summaries',
                         className: 'dsh-tg-subtab',
                         onClick: () => setSubTab('summaries'),
@@ -2650,6 +3127,7 @@ window.__ModuleLoader__.load({
                       }, `提示：当前常驻暴露工具数为 ${liveMetrics.residentCount} 项（超过 ${SPARSE_MODEL_RESIDENT_SOFT_CAP} 项建议值），可能影响稀疏/轻量模型的选工具精度；该提示不阻断保存，可直接保存或将低频工具设为「按需」。`)
                     : null,
                   policyView,
+                  slimView,
                   summaryView,
                 )
               : null,
@@ -2760,22 +3238,45 @@ window.__ModuleLoader__.load({
                   h('div', { style: styles.row },
                     h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true }),
                     h('span', { style: { fontSize: '12px', fontWeight: 500 } },
-                      inSummaryView ? '目录未保存' : '策略未保存'),
+                      inSummaryView
+                        ? '目录未保存'
+                        : pendingSlimRows.length > 0
+                          ? `策略未保存 · 还有 ${pendingSlimRows.length} 项精简待补文案`
+                          : '策略未保存'),
                   ),
                   h('div', { style: styles.row },
                     h('button', {
                       type: 'button',
                       className: btnClass(),
-                      disabled: inSummaryView ? summaryBusy : busy,
+                      disabled: inSummaryView ? summaryBusy : (busy || slimBusy),
                       onClick: () => {
                         if (inSummaryView) summaryActions.current?.discard?.()
                         else discardPolicy()
                       },
                     }, '撤销'),
+                    !inSummaryView && pendingSlimRows.length > 0
+                      ? (subTab === 'slim'
+                          ? h('button', {
+                              type: 'button',
+                              className: btnClass('primary'),
+                              disabled: busy || slimBusy || !pendingSlimAllValid,
+                              title: pendingSlimAllValid ? '一次性保存所有待补精简文案并提交当前策略' : '请先为全部待补齐工具填写或起草合法长度的精简文案',
+                              onClick: () => void saveSlimEntries(pendingSlimRows, { alsoCommitPolicy: true }),
+                            }, slimBusy ? '保存中…' : '保存文案并生效策略')
+                          : h('button', {
+                              type: 'button',
+                              className: btnClass('primary'),
+                              disabled: busy || slimBusy,
+                              onClick: () => openPendingSlim(),
+                            }, `去补齐 ${pendingSlimRows.length} 条精简文案 →`))
+                      : null,
                     h('button', {
                       type: 'button',
-                      className: btnClass('primary'),
-                      disabled: inSummaryView ? summaryBusy : busy,
+                      className: btnClass(!inSummaryView && pendingSlimRows.length > 0 ? undefined : 'primary'),
+                      disabled: inSummaryView ? summaryBusy : (busy || slimBusy || pendingSlimRows.length > 0),
+                      title: !inSummaryView && pendingSlimRows.length > 0
+                        ? `需先补齐 ${pendingSlimRows.length} 条精简文案后再保存策略`
+                        : undefined,
                       onClick: () => {
                         if (inSummaryView) summaryActions.current?.save?.()
                         else void save()

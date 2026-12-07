@@ -43,6 +43,22 @@ import {
   summariesPath,
   writeSummaries,
 } from './core/summaries.js';
+import {
+  DEFAULT_SLIM_MAX_LENGTH,
+  MAX_SLIM_MAX_LENGTH,
+  MIN_SLIM_MAX_LENGTH,
+  SLIM_DRAFT_BATCH,
+  SLIM_RECOMMEND_MIN_DESC,
+  hashSourceDescription,
+  normalizeDescription,
+  readSlimDescriptions,
+  resolveSlimMaxLength,
+  slimDraftPrompt,
+  slimEntryStatus,
+  slimPath,
+  validateSlimDescription,
+  writeSlimDescriptions,
+} from './core/slim.js';
 import { catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
 import { clustersWithFrequency, describeTools } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
@@ -169,9 +185,12 @@ export function apply(ctx, config = {}) {
   const home = profileContext?.home ?? process.env.DSH_HOME ?? join(homedir(), '.dsh');
   const policyFile = policyPath(profileContext?.dir, profileContext?.name, home);
   const summariesFile = summariesPath(profileContext?.dir, profileContext?.name, home);
+  const slimFile = slimPath(profileContext?.dir, profileContext?.name, home);
   const draftFile = draftPath(profileContext?.dir, profileContext?.name, home);
   /** Per-tool summary overrides; empty when nobody edited the panel yet. */
   let summaryState = readSummaries(summariesFile);
+  /** Per-tool slim resident description overrides and adjustable length cap. */
+  let slimState = readSlimDescriptions(slimFile);
   /** Saved drafting route; absent means "follow the profile default". */
   let draftState = readDraftRoute(draftFile);
   const stateFile = join(policyFile, '..', 'tool-governance-state.json');
@@ -581,6 +600,177 @@ export function apply(ctx, config = {}) {
       logger(`draft route backup failed: ${error?.message ?? error}`);
       return false;
     }
+  }
+
+  /** Keep the previous slim descriptions beside the file before a write. */
+  function backupSlimFile() {
+    try {
+      if (!fileExists(slimFile)) return false;
+      if (!fileReadable(slimFile)) return false;
+      copyFileAtomically(slimFile, `${slimFile}.bak`);
+      return true;
+    } catch (error) {
+      logger(`slim descriptions backup failed: ${error?.message ?? error}`);
+      return false;
+    }
+  }
+
+  /**
+   * Unwrap `EnvironmentToolRegistry` (or prior wrapper) `origin` chains to
+   * obtain the underlying registered ToolDefinition before deriving a shadow
+   * copy; re-registering an already-wrapped definition would wrap it twice.
+   */
+  function unwrapOrigin(def) {
+    let raw = def;
+    const seen = new Set();
+    while (raw && typeof raw === 'object' && raw.origin && !seen.has(raw.origin)) {
+      seen.add(raw);
+      raw = raw.origin;
+    }
+    return raw;
+  }
+
+  /** True when the tool's `description` is a dynamic getter on the definition or its prototype chain. */
+  function hasDynamicDescription(def) {
+    let cur = unwrapOrigin(def);
+    while (cur && cur !== Object.prototype) {
+      const desc = Object.getOwnPropertyDescriptor(cur, 'description');
+      if (desc !== undefined) return typeof desc.get === 'function';
+      cur = Object.getPrototypeOf(cur);
+    }
+    return false;
+  }
+
+  /**
+   * Derive a zero-loss shallow copy overriding only top-level `description`,
+   * preserving prototype, parameter schema, `execute`, `output`, `guidance`
+   * and `origin` lineage.
+   */
+  function copySlimDefinition(def, slimDescription) {
+    const raw = unwrapOrigin(def);
+    const descriptors = Object.getOwnPropertyDescriptors(raw);
+    descriptors.description = {
+      value: slimDescription,
+      enumerable: true,
+      configurable: true,
+      writable: false,
+    };
+    descriptors.origin = {
+      value: raw,
+      enumerable: true,
+      configurable: true,
+      writable: false,
+    };
+    return Object.create(Object.getPrototypeOf(raw), descriptors);
+  }
+
+  /** Resolve the original top-level description string for a tool name. */
+  function originalDescriptionOf(name, presetId, scope) {
+    const def = (scope !== undefined ? definitionOf(tools, scope, name) : undefined)
+      ?? definitionOf(tools, undefined, name);
+    if (def !== undefined) {
+      const raw = unwrapOrigin(def);
+      if (typeof raw?.description === 'string') return raw.description;
+      if (typeof def.description === 'string') return def.description;
+    }
+    const cached = presetId !== undefined ? warmOf(presetId)?.toolMap?.get(name)?.description : undefined;
+    if (typeof cached === 'string') return cached;
+    const scanned = scanCache?.descriptions !== undefined && Object.hasOwn(scanCache.descriptions, name)
+      ? scanCache.descriptions[name]
+      : undefined;
+    return typeof scanned === 'string' ? scanned : '';
+  }
+
+  /** Determine whether a tool is eligible for `slim` resident shadowing. */
+  function slimEligibilityOf(name, { exempt = false, upstream = false, definition } = {}) {
+    if (name === RESERVED_TOOL || name === LOADER_TOOL) return { eligible: false, reason: 'reserved' };
+    if (exempt) return { eligible: false, reason: 'exempt' };
+    if (upstream) return { eligible: false, reason: 'upstream' };
+    if (definition !== undefined && hasDynamicDescription(definition)) {
+      return { eligible: false, reason: 'dynamic-description' };
+    }
+    return { eligible: true, reason: null };
+  }
+
+  /**
+   * Draft concise top-level descriptions for `slim` resident tools using the
+   * configured drafting route. Returns candidate drafts without writing disk.
+   */
+  async function draftSlimDescriptions(selection, items, maxLength = DEFAULT_SLIM_MAX_LENGTH) {
+    const llm = service(ctx, 'llm');
+    const cap = resolveSlimMaxLength(maxLength).maxLength;
+    const system = slimDraftPrompt(cap);
+    const payload = items.map(item => ({
+      name: item.name,
+      description: truncateCodePoints(item.description ?? '', 4000),
+    }));
+    const outputBudget = Math.min(4000, Math.max(800, items.length * Math.ceil(cap * 1.4)));
+    const attempt = async reasoningEffort => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45_000);
+      let text = '';
+      let reasoningChars = 0;
+      let finish = 'unknown';
+      try {
+        const stream = llm.stream({
+          provider: selection.provider,
+          model: selection.model,
+          system,
+          messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] }],
+          temperature: 0.2,
+          maxTokens: outputBudget,
+          ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+          signal: controller.signal,
+          purpose: 'tool-governance-slim',
+        });
+        for await (const chunk of stream) {
+          if (chunk?.type === 'text-delta') text += chunk.text ?? '';
+          if (chunk?.type === 'reasoning-delta') reasoningChars += (chunk.text ?? '').length;
+          if (chunk?.type === 'finish') {
+            finish = chunk.reason?.kind ?? 'stop';
+            if (chunk.reason?.kind === 'error') {
+              throw new Error(chunk.reason.failure?.message ?? 'model stream failed');
+            }
+            if (chunk.reason?.kind === 'aborted') {
+              throw new Error('model stream aborted: the reply did not finish within 45 s');
+            }
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+      return { text, finish, reasoningChars };
+    };
+    let { text, finish, reasoningChars } = await attempt(undefined);
+    if (text.trim().length === 0) {
+      try {
+        const retry = await attempt('off');
+        if (retry.text.trim().length > 0) ({ text, finish, reasoningChars } = retry);
+      } catch {
+        // Keep original diagnostic.
+      }
+    }
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) {
+      throw new Error(
+        text.trim().length === 0
+          ? `model returned empty text (finish=${finish}, reasoningChars=${reasoningChars})`
+          : 'model reply did not contain a JSON object',
+      );
+    }
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('model reply JSON must be an object');
+    }
+    const wanted = new Set(items.map(item => item.name));
+    const drafts = {};
+    for (const [name, value] of Object.entries(parsed)) {
+      if (!wanted.has(name) || typeof value !== 'string') continue;
+      const cleaned = truncateCodePoints(normalizeDescription(value), cap);
+      if (cleaned.length > 0) setOwn(drafts, name, cleaned);
+    }
+    return drafts;
   }
 
   /**
@@ -1187,7 +1377,7 @@ export function apply(ctx, config = {}) {
             if (cached.reliable === true && cached.scopeComplete !== false && (cached.scopeNames?.size ?? 0) > 0) {
               const providedByPreset = new Set([...(existing ?? []), ...cached.scopeNames]);
               for (const name of viewNames) {
-                if (providedByPreset.has(name) || name === LOADER_TOOL) continue;
+                if (providedByPreset.has(name) || name === LOADER_TOOL || state.shadowedNames.has(name)) continue;
                 state.ownLayer.add(name);
               }
             }
@@ -1239,7 +1429,7 @@ export function apply(ctx, config = {}) {
           if ((cached.scopeNames?.size ?? 0) > 0 && cached.scopeComplete !== false) {
             const providedByPreset = new Set([...existing, ...cached.scopeNames]);
             for (const name of viewNames) {
-              if (providedByPreset.has(name) || name === LOADER_TOOL) continue;
+              if (providedByPreset.has(name) || name === LOADER_TOOL || state.shadowedNames.has(name)) continue;
               state.ownLayer.add(name);
             }
           }
@@ -1349,6 +1539,68 @@ export function apply(ctx, config = {}) {
     return true;
   }
 
+  /**
+   * Install Agent-scoped shadow copies for `slim` resident tools once per
+   * attachment (or preset switch), freezing them for the life of the session
+   * to protect Prompt Cache prefixes. Missing or stale entries fail-safe back
+   * to original text.
+   */
+  function applySlimShadowsOnce(state) {
+    if (state.slimApplied || state.disposed) return;
+    if (state.signature === '') return;
+    state.slimApplied = true;
+    if (state.mode !== 'governance' || state.skipped) return;
+    const agentTools = state.agent?.ctx?.tools;
+    if (agentTools === undefined || typeof agentTools.register !== 'function') return;
+    const pp = presetPolicy(policy, state.preset);
+    const upstreamSet = new Set(state.upstream ?? []);
+    for (const [name, toolState] of Object.entries(pp.tools ?? {})) {
+      if (toolState !== 'slim') continue;
+      if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
+      if (state.ownLayer.has(name) || upstreamSet.has(name)) continue;
+      const def = definitionOf(tools, state.agent, name) ?? definitionOf(tools, undefined, name);
+      if (def === undefined) continue;
+      if (hasDynamicDescription(def)) continue;
+      const raw = unwrapOrigin(def);
+      const origDesc = typeof raw?.description === 'string'
+        ? raw.description
+        : (typeof def.description === 'string' ? def.description : '');
+      const entry = Object.hasOwn(slimState.entries, name) ? slimState.entries[name] : undefined;
+      const status = slimEntryStatus(entry, hashSourceDescription(origDesc));
+      if (status !== 'ready') {
+        const msg = status === 'stale'
+          ? `精简常驻工具 "${name}" 原文已变更，已安全回退为原始完整描述`
+          : `精简常驻工具 "${name}" 缺少精简文案，已安全回退为原始完整描述`;
+        state.slimStaleWarnings.push(msg);
+        continue;
+      }
+      try {
+        const copy = copySlimDefinition(def, entry.description);
+        state.shadowedNames.add(name);
+        const off = agentTools.register(copy);
+        if (typeof off === 'function') state.shadowDisposers.push(off);
+      } catch (error) {
+        state.shadowedNames.delete(name);
+        logger(`slim shadow registration failed for "${name}": ${error?.message ?? error}`);
+      }
+    }
+  }
+
+  /** Dispose all slim shadow registrations installed for one Agent. */
+  function clearSlimShadows(state) {
+    for (const dispose of state.shadowDisposers ?? []) {
+      try {
+        dispose?.();
+      } catch {
+        // Disposal of one shadow must not block the others.
+      }
+    }
+    state.shadowDisposers = [];
+    state.shadowedNames?.clear?.();
+    state.slimApplied = false;
+    state.slimStaleWarnings = [];
+  }
+
   /** Create the per-Agent state, prompt section, and mask. */
   async function attachAgent(created) {
     const agent = created?.agent;
@@ -1400,6 +1652,11 @@ export function apply(ctx, config = {}) {
       // Names in this Agent's view that neither the global nor the preset scope provides:
       // own-layer registrations `restrict()` cannot hide.
       ownLayer: new Set(),
+      // Names shadowed in this Agent's own layer for `slim` resident descriptions.
+      shadowedNames: new Set(),
+      shadowDisposers: [],
+      slimApplied: false,
+      slimStaleWarnings: [],
       deliveredSections: new Set(),
       restored: 'none',
       eventSource: 'none',
@@ -1478,8 +1735,11 @@ export function apply(ctx, config = {}) {
     }
 
     applyAgent(state, true);
+    applySlimShadowsOnce(state);
     if (warmOf(state.preset) === undefined) {
-      void ensureWarm(state.preset).then(() => applyAgent(state));
+      void ensureWarm(state.preset)
+        .then(() => applyAgent(state))
+        .catch(error => logger(`late preset warm failed: ${error?.message ?? error}`));
     }
   }
 
@@ -1493,6 +1753,7 @@ export function apply(ctx, config = {}) {
       clearTimeout(state.retryTimer);
       state.retryTimer = undefined;
     }
+    clearSlimShadows(state);
     for (const dispose of [state.disposeMask, state.disposeLoader, state.disposeSection, state.disposeAssemble]) {
       try {
         dispose?.();
@@ -1512,6 +1773,7 @@ export function apply(ctx, config = {}) {
       const state = agentStates.get(agent.id);
       if (state === undefined) return;
       if (state.preset !== presetId) {
+        clearSlimShadows(state);
         state.everVisible.clear();
         state.catalog = undefined;
         state.withdrawnSectionTexts.clear();
@@ -1521,6 +1783,7 @@ export function apply(ctx, config = {}) {
       state.signature = '';
       const needsWarm = canPresets && warm.get(presetId) === undefined;
       applyAgent(state, true);
+      applySlimShadowsOnce(state);
       if (needsWarm) {
         void ensureWarm(presetId)
           .then(() => applyAgent(state, true))
@@ -1873,9 +2136,25 @@ export function apply(ctx, config = {}) {
         // `liveGlobal.has` test reported its fold as never effective.
         const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns && !exempt.has(toolName);
         const effectiveState = exempt.has(toolName) && state !== 'resident' ? 'resident' : state;
+        const liveDef = definitionOf(tools, undefined, toolName);
+        const elig = slimEligibilityOf(toolName, {
+          exempt: exempt.has(toolName),
+          upstream: upstream.has(toolName),
+          definition: liveDef,
+        });
+        const origDesc = typeof description === 'string' && description.length > 0
+          ? description
+          : originalDescriptionOf(toolName, presetId);
+        const descChars = codePointLength(origDesc);
+        const slimEntry = Object.hasOwn(slimState.entries, toolName) ? slimState.entries[toolName] : undefined;
+        const slimStatus = slimEntryStatus(slimEntry, hashSourceDescription(origDesc));
+        const slimChars = slimStatus === 'ready' ? codePointLength(slimEntry.description) : null;
+        const slimSavedChars = slimStatus === 'ready' ? Math.max(0, descChars - slimChars) : 0;
         rows.push({
           name: toolName,
           chars: row?.chars ?? 0,
+          description: origDesc,
+          descriptionChars: descChars,
           // The configured state stays visible in `configured`/the draft; the
           // reported `state` is the one the runtime actually applies.
           state: effectiveState,
@@ -1888,6 +2167,11 @@ export function apply(ctx, config = {}) {
           upstream: upstream.has(toolName),
           stale: stale.has(toolName) || (!knownNames.has(toolName) && cached?.scopeComplete !== false),
           configured: configured.has(toolName),
+          slimEligible: elig.eligible,
+          slimIneligibleReason: elig.reason,
+          slimStatus,
+          slimChars,
+          slimSavedChars,
           // `active` is the fold being effective in this preset; `loaded` is
           // the session having unlocked the tool. The panel badge needs the
           // latter — a loaded deferred tool is still folded for new sessions.
@@ -1903,13 +2187,17 @@ export function apply(ctx, config = {}) {
         hint: clusterHintOf(cluster.id),
         tools: cluster.tools.map(item => {
           const row = rows.find(entry => entry.name === item.name);
-          return { ...item, state: row?.state ?? 'resident', reserved: row?.reserved ?? false, exempt: row?.exempt ?? false, upstream: row?.upstream ?? false, stale: row?.stale ?? false, chars: row?.chars ?? 0, configured: row?.configured ?? false, active: row?.active ?? false, loaded: row?.loaded ?? false };
+          return { ...item, state: row?.state ?? 'resident', reserved: row?.reserved ?? false, exempt: row?.exempt ?? false, upstream: row?.upstream ?? false, stale: row?.stale ?? false, chars: row?.chars ?? 0, configured: row?.configured ?? false, active: row?.active ?? false, loaded: row?.loaded ?? false, slimEligible: row?.slimEligible ?? false, slimStatus: row?.slimStatus ?? 'missing' };
         }),
       }));
       // Upstream-managed rows are not resident: they enter the request only
       // after their own gate opens. Counting them as resident inflated the
       // resident footprint and understated the saving.
-      const residentChars = rows.filter(row => row.state === 'resident' && !row.upstream).reduce((sum, row) => sum + row.chars, 0);
+      const slimRows = rows.filter(row => row.state === 'slim' && !row.upstream && row.slimStatus === 'ready');
+      const slimSavedCharsTotal = slimRows.reduce((sum, row) => sum + row.slimSavedChars, 0);
+      const residentChars = rows
+        .filter(row => (row.state === 'resident' || row.state === 'slim') && !row.upstream)
+        .reduce((sum, row) => sum + Math.max(0, row.chars - (row.state === 'slim' && row.slimStatus === 'ready' ? row.slimSavedChars : 0)), 0);
       const deferredChars = rows.filter(row => row.state === 'deferred' && !row.upstream).reduce((sum, row) => sum + row.chars, 0);
       const disabledChars = rows.filter(row => row.state === 'disabled').reduce((sum, row) => sum + row.chars, 0);
       const upstreamChars = rows.filter(row => row.upstream && row.state !== 'disabled').reduce((sum, row) => sum + row.chars, 0);
@@ -1953,6 +2241,8 @@ export function apply(ctx, config = {}) {
           toolCount: rows.length,
           totalChars,
           residentChars,
+          slimCount: slimRows.length,
+          slimSavedChars: slimSavedCharsTotal,
           deferredChars,
           disabledChars,
           upstreamChars,
@@ -1962,6 +2252,7 @@ export function apply(ctx, config = {}) {
         warnings: [
           ...(pp.mode === 'preset-only' && cached !== undefined && !cached.reliable ? ['该 Preset 使用 PTC 根，preset-only 无法枚举预设自带绑定，已降级为不裁剪'] : []),
           ...active.flatMap(state => (state.warning ? [state.warning] : [])),
+          ...active.flatMap(state => state.slimStaleWarnings ?? []),
           ...conflictsOf(candidate),
         ],
       });
@@ -1969,12 +2260,30 @@ export function apply(ctx, config = {}) {
 
     const liveActive = [...agentStates.values()];
     const activeMainAgents = liveActive.filter(state => !isSubagent(state.agent)).length;
+    const staleSlimNames = [];
+    for (const [name, entry] of Object.entries(slimState.entries ?? {})) {
+      const origDesc = originalDescriptionOf(name);
+      if (origDesc.length > 0 && slimEntryStatus(entry, hashSourceDescription(origDesc)) === 'stale') {
+        staleSlimNames.push(name);
+      }
+    }
     return {
       ok: true,
       generatedAt: new Date().toISOString(),
       profile: { name: profileContext?.name ?? null, dir: profileContext?.dir ?? null, policyPath: policyFile },
       config: { schemaVersion: policy.schemaVersion, updatedAt: policy.updatedAt ?? null, exists: policyState.exists, corrupt: policyState.corrupt, readable: policyState.readable !== false },
       policy,
+      slim: {
+        maxLength: slimState.maxLength,
+        minLength: MIN_SLIM_MAX_LENGTH,
+        maxAllowedLength: MAX_SLIM_MAX_LENGTH,
+        recommendMinDesc: SLIM_RECOMMEND_MIN_DESC,
+        readable: slimState.readable,
+        corrupt: slimState.corrupt,
+        entries: slimState.entries,
+        staleNames: staleSlimNames.sort(),
+        warnings: slimState.warnings,
+      },
       stalePresets,
       activeAgents: liveActive.length,
       activeMainAgents,
@@ -2019,6 +2328,52 @@ export function apply(ctx, config = {}) {
     return error;
   }
 
+  /**
+   * Enforce text-before-enable gate for `slim` in `governance` mode across
+   * both `PUT /presets/:id` and `POST /initialize`.
+   */
+  function validatePresetSlimGate(presetId, nextPreset) {
+    if (nextPreset?.mode !== 'governance') return;
+    const slimToolEntries = Object.entries(nextPreset.tools ?? {}).filter(([, st]) => st === 'slim');
+    if (slimToolEntries.length === 0) return;
+    slimState = readSlimDescriptions(slimFile);
+    const activePresetAgents = agentsOfPreset(presetId);
+    const exemptSet = new Set(activePresetAgents.flatMap(state => [...(state.ownLayer ?? [])]));
+    const upstreamSet = new Set(activePresetAgents.flatMap(state => state.upstream ?? []));
+    const cached = warmOf(presetId);
+    const liveGlobal = globalNames() ?? new Set();
+    if (cached?.reliable === true && cached.scopeComplete !== false && (cached.scopeNames?.size ?? 0) > 0) {
+      for (const name of liveGlobal) {
+        if (!cached.scopeNames.has(name)) upstreamSet.add(name);
+      }
+    }
+    const slimErrors = [];
+    for (const [toolName] of slimToolEntries) {
+      const liveDef = definitionOf(tools, undefined, toolName)
+        ?? (activePresetAgents[0] !== undefined ? definitionOf(tools, activePresetAgents[0].agent, toolName) : undefined);
+      const elig = slimEligibilityOf(toolName, {
+        exempt: exemptSet.has(toolName),
+        upstream: upstreamSet.has(toolName),
+        definition: liveDef,
+      });
+      if (!elig.eligible) {
+        slimErrors.push(`tool "${toolName}" is not eligible for slim (${elig.reason})`);
+        continue;
+      }
+      const origDesc = originalDescriptionOf(toolName, presetId, activePresetAgents[0]?.agent);
+      const entry = Object.hasOwn(slimState.entries, toolName) ? slimState.entries[toolName] : undefined;
+      const st = slimEntryStatus(entry, hashSourceDescription(origDesc));
+      if (st !== 'ready') {
+        slimErrors.push(
+          st === 'stale'
+            ? `tool "${toolName}" slim description is stale; re-save it before enabling slim`
+            : `tool "${toolName}" requires a saved slim description before enabling slim`,
+        );
+      }
+    }
+    if (slimErrors.length > 0) throw httpError(400, slimErrors.join('; '));
+  }
+
   /** Persist one preset policy after validation and reapply its Agents. */
   function savePreset(presetId, body) {
     refreshPolicyIfNeeded();
@@ -2026,7 +2381,9 @@ export function apply(ctx, config = {}) {
     if (problems.length > 0) throw new Error(problems.join('; '));
     const normalized = normalizePolicy({ schemaVersion: 1, presets: { [presetId]: body } });
     if (normalized.corrupt) throw new Error('invalid preset policy');
-    const next = withPreset(policy, presetId, normalized.policy.presets[presetId]);
+    const nextPreset = normalized.policy.presets[presetId];
+    validatePresetSlimGate(presetId, nextPreset);
+    const next = withPreset(policy, presetId, nextPreset);
     // An unreadable file is a conflict with the outside world, not a bad
     // request: report 409 so the client does not invite a retry of the body.
     if (policyState.exists === true && policyState.readable === false) {
@@ -2276,6 +2633,146 @@ export function apply(ctx, config = {}) {
         draftState = readDraftRoute(draftFile);
         return sendJson(res, 200, { ok: true, route, backup, draft: draftPlan() });
       }
+      if (tail === '/slim-descriptions' && req.method === 'GET') {
+        slimState = readSlimDescriptions(slimFile);
+        return sendJson(res, 200, {
+          ok: true,
+          maxLength: slimState.maxLength,
+          minLength: MIN_SLIM_MAX_LENGTH,
+          maxAllowedLength: MAX_SLIM_MAX_LENGTH,
+          entries: slimState.entries,
+          warnings: slimState.warnings,
+          readable: slimState.readable,
+          corrupt: slimState.corrupt,
+        });
+      }
+      if (tail === '/slim-descriptions' && req.method === 'PUT') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          return sendError(res, 400, 'body must be an object');
+        }
+        slimState = readSlimDescriptions(slimFile);
+        if (slimState.exists === true && (slimState.readable === false || slimState.corrupt === true)) {
+          return sendError(res, 409, 'slim descriptions file exists but is unreadable, corrupt, or newer than supported; refusing to overwrite');
+        }
+        let nextMaxLength = slimState.maxLength;
+        if (body.maxLength !== undefined) {
+          const cap = resolveSlimMaxLength(body.maxLength);
+          if (!cap.valid) {
+            return sendError(res, 400, `maxLength must be an integer between ${MIN_SLIM_MAX_LENGTH} and ${MAX_SLIM_MAX_LENGTH}`);
+          }
+          nextMaxLength = cap.maxLength;
+        }
+        const nextEntries = { ...slimState.entries };
+        if (body.entries !== undefined) {
+          if (body.entries === null || typeof body.entries !== 'object' || Array.isArray(body.entries)) {
+            return sendError(res, 400, 'entries must be an object');
+          }
+          const presetId = typeof body.preset === 'string' && body.preset.length > 0 ? body.preset : undefined;
+          if (presetId !== undefined && canPresets) await ensureWarm(presetId).catch(() => {});
+          if (scanCache === undefined && canScan) await ensureScan().catch(() => {});
+          const presetAgent = presetId !== undefined ? agentsOfPreset(presetId)[0]?.agent : undefined;
+          for (const [toolName, value] of Object.entries(body.entries)) {
+            if (!isValidToolName(toolName)) return sendError(res, 400, `invalid tool name ${JSON.stringify(toolName)}`);
+            if (value === null || value === '') {
+              delete nextEntries[toolName];
+              continue;
+            }
+            if (typeof value !== 'string') return sendError(res, 400, `slim description for "${toolName}" must be a string`);
+            const cleaned = normalizeDescription(value);
+            if (cleaned.length === 0) {
+              delete nextEntries[toolName];
+              continue;
+            }
+            const liveDef = definitionOf(tools, undefined, toolName)
+              ?? (presetAgent !== undefined ? definitionOf(tools, presetAgent, toolName) : undefined);
+            if (liveDef !== undefined && hasDynamicDescription(liveDef)) {
+              return sendError(res, 400, `tool "${toolName}" has a dynamic description getter and cannot be slimmed`);
+            }
+            const problem = validateSlimDescription(cleaned, nextMaxLength);
+            if (problem !== null) return sendError(res, 400, `${toolName}: ${problem}`);
+            const origDesc = originalDescriptionOf(toolName, presetId, presetAgent);
+            if (origDesc.length === 0) {
+              return sendError(res, 400, `no original description is available for tool "${toolName}"`);
+            }
+            setOwn(nextEntries, toolName, {
+              description: cleaned,
+              sourceHash: hashSourceDescription(origDesc),
+            });
+          }
+        }
+        const backup = backupSlimFile();
+        if (backup !== true && fileExists(slimFile)) {
+          return sendError(res, 500, 'slim descriptions file exists but cannot be backed up; refusing to overwrite');
+        }
+        writeSlimDescriptions(slimFile, { maxLength: nextMaxLength, entries: nextEntries });
+        slimState = readSlimDescriptions(slimFile);
+        return sendJson(res, 200, {
+          ok: true,
+          backup,
+          maxLength: slimState.maxLength,
+          entries: slimState.entries,
+          warnings: slimState.warnings,
+        });
+      }
+      if (tail === '/slim-descriptions/draft' && req.method === 'POST') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        const requested = Array.isArray(body?.names)
+          ? [...new Set(body.names.filter(name => typeof name === 'string' && name.length > 0))]
+          : [];
+        if (requested.length === 0) return sendError(res, 400, 'names must be a non-empty array of tool names');
+        if (requested.length > SLIM_DRAFT_BATCH) {
+          return sendError(res, 400, `at most ${SLIM_DRAFT_BATCH} tools can be drafted per slim request`);
+        }
+        const presetId = typeof body?.preset === 'string' && body.preset.length > 0 ? body.preset : undefined;
+        if (presetId !== undefined && canPresets) {
+          const registry = await presetList();
+          if (!registry.some(preset => preset.id === presetId)) {
+            return sendError(res, 400, `unknown preset ${presetId}`);
+          }
+        }
+        const plan = draftPlan();
+        if (plan.enabled !== true) return sendJson(res, 501, { ok: false, reason: plan.reason, draft: plan });
+        const capRes = body?.maxLength !== undefined ? resolveSlimMaxLength(body.maxLength) : { maxLength: slimState.maxLength, valid: true };
+        if (!capRes.valid) {
+          return sendError(res, 400, `maxLength must be an integer between ${MIN_SLIM_MAX_LENGTH} and ${MAX_SLIM_MAX_LENGTH}`);
+        }
+        if (presetId !== undefined && canPresets) await ensureWarm(presetId).catch(() => {});
+        if (scanCache === undefined && canScan) await ensureScan().catch(() => {});
+        const items = [];
+        for (const toolName of requested) {
+          const liveDef = definitionOf(tools, undefined, toolName);
+          if (liveDef !== undefined && hasDynamicDescription(liveDef)) continue;
+          const description = originalDescriptionOf(toolName, presetId);
+          if (description.length > 0) items.push({ name: toolName, description });
+        }
+        if (items.length === 0) return sendError(res, 400, 'no static description is available for the requested tools');
+        try {
+          const drafts = await draftSlimDescriptions(
+            { provider: plan.provider, model: plan.model },
+            items,
+            capRes.maxLength,
+          );
+          return sendJson(res, 200, {
+            ok: true,
+            drafts,
+            maxLength: capRes.maxLength,
+            model: { provider: plan.provider, model: plan.model },
+          });
+        } catch (error) {
+          return sendError(res, 502, `slim drafting failed: ${error?.message ?? error}`);
+        }
+      }
       if (tail === '/summaries/draft' && req.method === 'POST') {
         let body;
         try {
@@ -2376,6 +2873,13 @@ export function apply(ctx, config = {}) {
         // must be all-or-nothing, never half a policy.
         const normalized = normalizePolicy({ schemaVersion: 1, presets: { ...preserved, ...presets } });
         if (normalized.corrupt) return sendError(res, 400, normalized.warnings.join('; ') || 'invalid preset policies');
+        for (const [presetId, nextPreset] of Object.entries(normalized.policy.presets ?? {})) {
+          try {
+            validatePresetSlimGate(presetId, nextPreset);
+          } catch (error) {
+            return sendError(res, error?.httpStatus ?? 400, `${presetId}: ${error?.message ?? error}`);
+          }
+        }
         const backup = backupPolicyFile();
         if (backup !== true && policyFileExists()) {
           return sendError(res, 500, 'policy file exists but cannot be backed up; refusing to overwrite');

@@ -77,6 +77,7 @@ export function shouldGovernAgent(agent, subagents = 'fork-only') {
  */
 export function governanceSets({ tools, existing, upstreamHidden, presetViewReliable, loaded, pinned }) {
   const deny = new Set();
+  const slim = [];
   const deferred = [];
   const disabled = [];
   const stale = [];
@@ -93,6 +94,14 @@ export function governanceSets({ tools, existing, upstreamHidden, presetViewReli
       disabled.push(name);
       continue;
     }
+    if (state === 'slim') {
+      if (upstreamHiddenBySource) {
+        upstream.push(name);
+        continue;
+      }
+      slim.push(name);
+      continue;
+    }
     if (state !== 'deferred') continue;
     if (upstreamHiddenBySource) {
       upstream.push(name);
@@ -101,7 +110,7 @@ export function governanceSets({ tools, existing, upstreamHidden, presetViewReli
     if (!loaded.has(name) && pinned?.has(name) !== true) deny.add(name);
     deferred.push(name);
   }
-  return { deny, deferred: deferred.sort(), disabled: disabled.sort(), stale: stale.sort(), upstream: upstream.sort() };
+  return { deny, slim: slim.sort(), deferred: deferred.sort(), disabled: disabled.sort(), stale: stale.sort(), upstream: upstream.sort() };
 }
 
 /**

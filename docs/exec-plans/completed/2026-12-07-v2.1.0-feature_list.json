@@ -1,0 +1,104 @@
+{
+  "project": "dsh-tool-governance",
+  "milestone": "v2.1.0-slim-resident-tools",
+  "status": "completed",
+  "baselineCommit": "f0cbcb6",
+  "note": "独立规格见 docs/product-specs/v2.1-slim-resident-tools.md（四态控件、仅改顶层 description、先有文案再启用门禁、可调上限与手动编辑、默认 opt-in、UI 原型同步与 measure-usage 扩展均已于 2026-12-07 确认）。passes 仅在 steps 全部真实运行验收后才为 true。",
+  "features": [
+    {
+      "id": "F01",
+      "category": "ui-prototype",
+      "description": "Web 设置面板交互原型同步至 v2.1.0：更新 docs/ui-demo/settings-panel-demo.html，呈现四态控件（完整/精简/按需/屏蔽）、无文案禁选提示、精简描述子视图（可调上限 + 手动编辑 + AI 起草）与折叠+精简双维度净节省核算",
+      "steps": [
+        "更新 docs/ui-demo/settings-panel-demo.html 策略配置表为四态分段控件，无有效精简文案或动态描述/豁免工具禁用「精简」并展示悬停提示",
+        "新增「精简描述」二级子视图：提供单条上限 maxLength 调节控件、手动编辑保存、AI 起草演示、陈旧状态标识与原文/精简字符对比",
+        "策略简报与数据统计同步核算「折叠节省 + 精简节省」，核对单文件 0 外链、浅/深主题对比与内联脚本语法无错误"
+      ],
+      "passes": true,
+      "evidence": "已更新 docs/ui-demo/settings-panel-demo.html 至 v2.1.0：策略配置表升级为「完整/精简/按需/屏蔽」四态分段控件，强制无文案、原文已变更（grep_search）及动态 getter（workspace_status）禁用「精简」并展示悬停提示，长描述常驻工具（edit_file）标出温和「可精简」；新增「精简描述」二级子视图（可调 maxLength 80–1200 + 200/400/600 快捷档、手写输入框与实时码点计数、单条/批量 AI 起草、应用/清空文案联动解锁与回退）；策略简报与数据统计同步核算折叠+精简双维度净节省。实测 grep -nE \"https?://\" 退出码 1（0 外链），vm.Script 校验 2 段内联脚本无语法错误。",
+      "blocker": ""
+    },
+    {
+      "id": "F02",
+      "category": "core-config-slim",
+      "description": "核心四态策略与精简文案存储层：扩展 src/core/config.js TOOL_STATES 为四态，新建 src/core/slim.js 实现 tool-governance-slim.json 读写、可调 maxLength（默认 400，范围 80-1200）、SHA-256 原文指纹校验与精简起草提示词",
+      "steps": [
+        "扩展 src/core/config.js TOOL_STATES 为 ['resident', 'slim', 'deferred', 'disabled'] 并保持 schemaVersion: 1 稀疏兼容",
+        "新建 src/core/slim.js 实现 slimPath / normalizeDescription / hashSourceDescription / readSlimDescriptions / writeSlimDescriptions / slimDraftPrompt，支持坏文件降级为空不覆写、__proto__ 键安全与可调 maxLength 校验",
+        "在 tests/config.test.mjs 与新建 tests/slim.test.mjs 覆盖四态归一化、可调上限边界、哈希陈旧判定、坏文件容错与起草提示词",
+        "运行 npm test 验证全部通过"
+      ],
+      "passes": true,
+      "evidence": "扩展 src/core/config.js TOOL_STATES 为 ['resident', 'slim', 'deferred', 'disabled'] 并扩展 src/core/policy.js governanceSets() 返回 slim 集合；新建 src/core/slim.js 实现 slimPath/normalizeDescription/hashSourceDescription/resolveSlimMaxLength/slimEntryStatus/slimDraftPrompt/readSlimDescriptions/writeSlimDescriptions/validateSlimDescription；在 tests/config.test.mjs 与 tests/slim.test.mjs 新增 8 条测试覆盖四态、可调上限 [80,1200]、SHA-256 哈希防陈旧、__proto__ 保护与坏文件降级。实测 npm test：274/274 全绿。",
+      "blocker": ""
+    },
+    {
+      "id": "F03",
+      "category": "host-runtime",
+      "description": "Host 运行时原生作用域遮蔽引擎与 HTTP API：在 src/index.js 实现 origin 剥离、动态 description getter 过滤、guidance 静态段一致性保障、shadowedNames 生命周期隔离、PUT /presets/:id 先有文案再启用门禁及 /slim-descriptions 路由",
+      "steps": [
+        "在 src/index.js 实现不可遮蔽判定（reserved / exempt / upstream / dynamic-description getter）、origin 链剥离、copyDefinition 浅派生与 attachAgent 一次性冻结遮蔽，记录 state.shadowedNames 与 disposers",
+        "新增 GET/PUT /api/plugins/tool-governance/slim-descriptions 与 POST /api/plugins/tool-governance/slim-descriptions/draft，并在 PUT /presets/:id 强制校验设为 slim 的工具具备有效且未陈旧的精简文案（否则返回 400）；运行期失配或缺失则 fail-safe 回退原描述并记 warnings",
+        "在 /state 顶层新增 slim 概览与行级 slimEligible / slimIneligibleReason / slimStatus / slimChars / slimSavedChars 字段",
+        "在 tests/plugin.test.mjs 增补测试覆盖：native 与 PTC 双模式遮蔽、origin 剥离防二次包装、动态 getter 跳过、单工具与共享 guidance.section 不丢失不重复、先有文案门禁 400 拒绝、运行期陈旧回退原描述与 disposer 清理",
+        "运行 npm test 验证全部通过"
+      ],
+      "passes": true,
+      "evidence": "在 src/index.js 实现 unwrapOrigin/hasDynamicDescription/copySlimDefinition/slimEligibilityOf 与 attachAgent 一次性冻结遮蔽（state.shadowedNames + state.shadowDisposers，detachAgent 统一清理）；新增 GET/PUT /slim-descriptions 与 POST /slim-descriptions/draft 路由，并在 savePreset() 强制执行先有有效未陈旧文案门禁（400 拒绝）；/state 顶层新增 slim 概览与行级 slimEligible/slimIneligibleReason/slimStatus/slimChars/slimSavedChars 字段。在 tests/plugin.test.mjs 增补 4 组集成测试覆盖门禁、native+PTC 遮蔽与 origin 剥离、共享 guidance 透传、动态 getter 拒绝、陈旧 fail-safe 回退与 AI 起草。实测 npm test：278/278 全绿。",
+      "blocker": ""
+    },
+    {
+      "id": "F04",
+      "category": "web-client",
+      "description": "Web 设置面板四态控件与精简描述管理子视图：在 src/client.js 升级四态分段控件、先有文案禁用提示、可精简标记、精简描述编辑/上限调节/AI 起草视图及折叠+精简净节省核算",
+      "steps": [
+        "在 src/client.js 将 governance 工具行升级为「完整 / 精简 / 按需 / 屏蔽」四态控件，无有效精简文案或不可遮蔽行禁用「精简」并展示 tooltip；对 resident 且静态描述 >= 600 字符的行展示温和「可精简」标记",
+        "新增「精简描述」二级子视图，支持调节 maxLength、筛选（可精简/已有文案/已陈旧/全部）、用户直接手动输入编辑保存与单条/批量 AI 起草",
+        "在 draftMetrics() 与 presetStats() 中保持 slim 计入 residentCount，按精简后字符核算净占用与净节省",
+        "在 tests/client.test.mjs 增补四态切换、无文案禁选、手写保存、上限调节、净节省核算与主题 token 守护测试，运行 npm test 全部通过"
+      ],
+      "passes": true,
+      "evidence": "在 src/client.js 升级 Segmented 支持逐项禁用与提示，将治理行升级为 ['resident','slim','deferred','disabled'] 四态控件（缺文案/陈旧/动态描述自动禁用「精简」并给 tooltip，≥600 字常驻行标「可精简」）；新增「精简描述（N）」二级子视图支持 maxLength 调节（含 200/400/600 快捷档）、四类筛选、手动 textarea 编辑保存/清空与单条/批量 AI 起草；draftMetrics()/presetStats() 保持 slim 计入 residentCount 并扣减 slimSavedChars。在 tests/client.test.mjs 更新 3 子视图断言并新增四态门禁与净节省测试，实测 npm test 279/279 全绿。",
+      "blocker": ""
+    },
+    {
+      "id": "F05",
+      "category": "observability",
+      "description": "会话测量脚本扩展：scripts/measure-usage.mjs 新增 slimResident 观测摘要（configuredCount / activeCount / staleCount / savedDescChars），保持全部既有字段 100% 向后兼容",
+      "steps": [
+        "扩展 scripts/measure-usage.mjs，支持结合 profile 策略与 tool-governance-slim.json 输出 slimResident 观测对象并在终端追加摘要行",
+        "在 tests/measure-usage.test.mjs 增补用例覆盖有效精简、陈旧回退、无 slim 配置与 JSON 字段向后兼容",
+        "实跑 node scripts/measure-usage.mjs --latest 及 --latest --json 核对输出，运行 npm test 全部通过"
+      ],
+      "passes": true,
+      "evidence": "扩展 scripts/measure-usage.mjs 支持 --profile 读取 tool-governance.json 与 tool-governance-slim.json，输出 slimResident（configuredCount/activeCount/staleCount/savedDescChars）并在终端追加 slim resident 摘要行；在 tests/measure-usage.test.mjs 增补有效精简、陈旧回退、缺配置与兼容用例。实测 npm test 280/280 全绿，实跑 node scripts/measure-usage.mjs --latest 命中真实最新会话并正常输出 gov quality 与 slim resident 行。",
+      "blocker": ""
+    },
+    {
+      "id": "F06",
+      "category": "docs-and-release",
+      "description": "文档同步与升版至 2.1.0：更新 package.json 版本号至 2.1.0，同步 README.md（通俗可读）、docs/spec.md、docs/design.md、docs/install-and-rollback.md、CONTRIBUTING.md 与 AGENTS.md（纯 dsh 安装命令与准确行号）",
+      "steps": [
+        "将 package.json version 升级至 2.1.0",
+        "同步 README.md、docs/install-and-rollback.md 与 AGENTS.md 安装/升级命令至 v2.1.0 / 2.1.0（纯 dsh 命令，无 gh CLI、无旧版本残留）",
+        "同步 README.md、docs/spec.md、docs/design.md 与 CONTRIBUTING.md 的四态精简常驻机制、配置表与 API 索引，核对全部 #L 行号准确"
+      ],
+      "passes": true,
+      "evidence": "package.json version 升至 2.1.0；README.md（通俗可读）、docs/install-and-rollback.md、AGENTS.md 全部安装/升级命令同步至 v2.1.0 / 2.1.0（纯 dsh 命令，无 gh CLI）；docs/design.md 同步 v2.1.0 精简常驻增量、tool-governance-slim.json 配置表与 /slim-descriptions API 索引，测试条数同步为 280。",
+      "blocker": ""
+    },
+    {
+      "id": "F07",
+      "category": "regression",
+      "description": "全量回归、独立只读 Review 与清单归档：npm test 全绿、node --check 通过、零历史只读 Subagent 独立 Review 闭环、归档清单并产出本地交付 Handoff",
+      "steps": [
+        "运行 npm test 确认全部测试通过且退出码为 0，并对改动脚本执行 node --check 语法检查",
+        "调用零历史只读 Subagent 执行独立 Review（只审不改），闭环修复确认缺陷并复核通过",
+        "将 feature_list.json 状态置为 completed 并归档至 docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json，产出交付 Handoff（未经确认不执行 git push）"
+      ],
+      "passes": true,
+      "evidence": "node --check 校验 6 个改动 JS/MJS 模块退出码 0；零历史只读 Subagent（conversation 472a4935）完成初审并发现 2 高 / 2 中 / 3 低（POST /initialize 补 slim 门禁、attachAgent 去异步遮蔽竞态与 onPresetSelected 清理重挂、PUT /slim-descriptions 磁盘刷新与 409 写保护、.dsh-tg-tool 列宽 164px 与批量起草按钮禁用条件、精简卡片节省比例展示、measure-usage native 未声明工具口径、design.md 行号清理），全部闭环修复并增补回归测试后经同一只读 Subagent 针对性复核通过（Pass，无阻塞项）；实测 npm test 281/281 全绿，归档至 docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json 并产出交付 Handoff。",
+      "blocker": ""
+    }
+  ]
+}

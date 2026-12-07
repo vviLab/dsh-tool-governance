@@ -2,7 +2,7 @@
 
 > **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（频次感知推荐、常驻暴露工具数与软阈值提示、精准加载引导及 `measure-usage.mjs` 质量指标，独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）。所有机制与行号均核对自本仓库 `src/` 当前源码与 266 条自动化测试（`npm test` 实测），不含本地私有环境数据。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)），并新增 v2.1.0 精简常驻工具定义（四态渐进式披露、DSH 原生近层作用域遮蔽、先有文案再启用门禁与可调上限手写/AI 起草，独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）。所有机制均核对自本仓库 `src/` 当前源码与 280 条自动化测试（`npm test` 实测），不含本地私有环境数据。
 
 ## 1. 系统分层与数据流
 
@@ -91,6 +91,7 @@
 | --- | :---: | --- |
 | `tool-governance.json` | `1` | 写前备份 `.bak`（原子复制）、临时文件 + 原子重命名；文件不存在为未初始化零干预态；运行期文件不可读、损坏或 `schemaVersion` 过新时，若已采纳过有效策略则保留旧掩码而非 fail-open [src/core/config.js#L176-L330] [src/index.js#L485-L503] |
 | `tool-governance-summaries.json` | `1` | 存储可选 `entries`（≤ 120 码点）与 `clusters`（≤ 80 码点）；部分更新合并、损坏降级为空表且不覆写原文件 [src/core/summaries.js#L221-L353] |
+| `tool-governance-slim.json` | `1` | 存储 `slim` 常驻工具精简顶层描述、可调上限 `maxLength`（默认 400，范围 80–1200）及规范化原文 SHA-256 指纹 `sourceHash`；坏文件降级为空不覆写 [src/core/slim.js] |
 | `tool-governance-draft.json` | `1` | 持久化摘要起草模型路线与长度挡位；缺失或未知挡位回落 `standard` 并记告警 [src/core/draft.js#L61-L153] |
 | `tool-governance-state.json` | 无（`{ [sessionId]: string[] }`） | 仅记录主会话装载集合（跳过子代理落盘），最多保留 200 个会话；串行化原子写入并执行目录 `fsync` [src/index.js#L920-L970] |
 
@@ -113,14 +114,16 @@
 
 | 端点 / 模块 | 源码位置 | 说明 |
 | --- | --- | --- |
-| `GET /api/plugins/tool-governance/state` | `src/index.js#L2114-L2116` | 返回未初始化轻量快照或完整环境扫描、策略与指标快照 |
-| `GET / PUT /api/plugins/tool-governance/summaries` | `src/index.js#L2117-L2201` | 读取或部分更新工具摘要与簇导语覆盖表 |
-| `PUT /api/plugins/tool-governance/draft-tier` | `src/index.js#L2202-L2229` | 持久化摘要起草长度挡位（`compact` / `standard` / `detailed`） |
-| `PUT /api/plugins/tool-governance/draft-route` | `src/index.js#L2230-L2278` | 校验并持久化摘要起草模型路线（支持 `reset` 回落） |
-| `POST /api/plugins/tool-governance/summaries/draft` | `src/index.js#L2279-L2339` | 按簇分批调用模型联合起草工具摘要与可选簇导语 |
-| `POST /api/plugins/tool-governance/initialize` | `src/index.js#L2340-L2401` | 初始化向导单次原子写盘全部预设策略并重算活动 Agent |
-| `POST /api/plugins/tool-governance/rescan` | `src/index.js#L2402-L2407` | 强制重新扫描历史会话日志并刷新频次统计 |
-| `PUT /api/plugins/tool-governance/presets/:id` | `src/index.js#L2424-L2439` | 校验并保存单个 Preset 策略，触发活动 Agent 掩码重算 |
-| `POST /api/plugins/tool-governance/presets/:id/clean-stale` | `src/index.js#L2421-L2423` | 清理已消失 Preset 或失效工具条目（仅在作用域视图完整时允许） |
+| `GET /api/plugins/tool-governance/state` | `src/index.js` | 返回未初始化轻量快照或完整环境扫描、策略与指标快照 |
+| `GET / PUT /api/plugins/tool-governance/summaries` | `src/index.js` | 读取或部分更新工具摘要与簇导语覆盖表 |
+| `GET / PUT /api/plugins/tool-governance/slim-descriptions` | `src/index.js` | 读取或部分更新精简常驻顶层描述与可调上限 `maxLength`（自动写入原文 SHA-256） |
+| `POST /api/plugins/tool-governance/slim-descriptions/draft` | `src/index.js` | 按批调用已配置模型路线起草精简顶层描述（不自动写盘） |
+| `PUT /api/plugins/tool-governance/draft-tier` | `src/index.js` | 持久化摘要起草长度挡位（`compact` / `standard` / `detailed`） |
+| `PUT /api/plugins/tool-governance/draft-route` | `src/index.js` | 校验并持久化摘要起草模型路线（支持 `reset` 回落） |
+| `POST /api/plugins/tool-governance/summaries/draft` | `src/index.js` | 按簇分批调用模型联合起草工具摘要与可选簇导语 |
+| `POST /api/plugins/tool-governance/initialize` | `src/index.js` | 初始化向导单次原子写盘全部预设策略并重算活动 Agent |
+| `POST /api/plugins/tool-governance/rescan` | `src/index.js` | 强制重新扫描历史会话日志并刷新频次统计 |
+| `PUT /api/plugins/tool-governance/presets/:id` | `src/index.js` | 校验并保存单个 Preset 策略，触发活动 Agent 掩码重算 |
+| `POST /api/plugins/tool-governance/presets/:id/clean-stale` | `src/index.js` | 清理已消失 Preset 或失效工具条目（仅在作用域视图完整时允许） |
 | 核心策略与目录生成 | `src/core/policy.js#L77-L559` | `governanceSets`、`presetOnlySets`、`catalogText`、`expandLoadRequest`、`hiddenStaticSections` |
 | 客户端设置页组件 | `src/client.js` | 初始化向导、单行紧凑配置栏、策略配置/按簇摘要/数据统计视图 |

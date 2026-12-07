@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>dsh-tool-governance · Web 设置面板交互原型（v2.0.0）</title>
+  <title>dsh-tool-governance · Web 设置面板交互原型（v2.1.0）</title>
   <style>
     :root, :root[data-theme="light"] {
       color-scheme: light;
@@ -34,6 +34,8 @@
       --focus: #0f62fe;
       --badge-resident-bg: #defbe6;
       --badge-resident-fg: #198038;
+      --badge-slim-bg: #e8daff;
+      --badge-slim-fg: #491d8b;
       --badge-deferred-bg: #d0e2ff;
       --badge-deferred-fg: #002d9c;
       --badge-disabled-bg: #fff1f1;
@@ -95,6 +97,8 @@
       --focus: #4589ff;
       --badge-resident-bg: #0e2b1a;
       --badge-resident-fg: #42be65;
+      --badge-slim-bg: #2b174c;
+      --badge-slim-fg: #d4bbff;
       --badge-deferred-bg: #002d9c;
       --badge-deferred-fg: #d0e2ff;
       --badge-disabled-bg: #2d0b10;
@@ -426,9 +430,70 @@
       font-weight: 500;
     }
     .tag-resident { background: var(--badge-resident-bg); color: var(--badge-resident-fg); }
+    .tag-slim { background: var(--badge-slim-bg); color: var(--badge-slim-fg); }
     .tag-deferred { background: var(--badge-deferred-bg); color: var(--badge-deferred-fg); }
     .tag-disabled { background: var(--badge-disabled-bg); color: var(--badge-disabled-fg); }
     .tag-upstream { background: var(--badge-upstream-bg); color: var(--badge-upstream-fg); }
+    .tag-hint { background: var(--warning-bg); color: var(--warning); margin-left: 6px; }
+    .tag-stale { background: var(--error-bg); color: var(--error); margin-left: 6px; }
+    .slim-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      padding: var(--space-sm) var(--space-md);
+      background: var(--surface-container-low);
+      border: var(--rule);
+    }
+    .slim-limit-input {
+      width: 84px;
+      min-height: 32px;
+      padding: 0 var(--space-sm);
+      background: var(--background);
+      border: var(--field-rule);
+      font-family: var(--font-label);
+      font-size: 0.875rem;
+    }
+    .slim-textarea {
+      width: 100%;
+      min-height: 76px;
+      padding: var(--space-sm);
+      background: var(--background);
+      border: var(--field-rule);
+      font-size: 0.875rem;
+      line-height: 1.5;
+      resize: vertical;
+    }
+    .slim-textarea.is-over {
+      border-color: var(--error);
+    }
+    .slim-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+    .slim-meta .is-over { color: var(--error); font-weight: 600; }
+    .slim-orig-details summary {
+      cursor: pointer;
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+    .slim-orig-pre {
+      margin: var(--space-xs) 0 0;
+      padding: var(--space-sm);
+      background: var(--background);
+      border: var(--rule);
+      font-size: 0.8125rem;
+      white-space: pre-wrap;
+      color: var(--on-surface-variant);
+    }
     .seg-group {
       display: inline-flex;
       border: var(--rule);
@@ -631,13 +696,13 @@
           <button type="button" class="theme-btn" data-theme-set="dark" aria-pressed="false">深色</button>
         </div>
       </div>
-      <h1><strong>dsh-tool-governance</strong> Web 设置面板交互原型（v2.0.0）</h1>
-      <p class="prose">本页呈现插件 v2.0.0 的双目标界面结构（降低无关工具噪声以提升稀疏/轻量模型工具选择与推理表现 + 降低上下文占用并保护 Prompt Cache），包含频次感知推荐、常驻暴露工具数指标与超阈温和提示；所有示例数据均为脱敏演示样例，不依赖外部网络资源。</p>
+      <h1><strong>dsh-tool-governance</strong> Web 设置面板交互原型（v2.1.0）</h1>
+      <p class="prose">本页呈现插件 v2.1.0 的四态渐进式披露界面（完整常驻 / 精简常驻 / 按需 / 屏蔽）：在保留 v2.0.0 频次感知推荐、常驻暴露工具数软提示与双目标口径基础上，新增「精简常驻（仅优化顶层 description、参数 Schema 零改动）」、先有文案再启用门禁、可调上限手写/AI 起草视图及折叠+精简双维度净节省核算；所有示例数据均为脱敏演示样例，不依赖外部网络资源。</p>
       <div class="meta-strip">
-        <span class="mono-label">VERSION: 2.0.0</span>
-        <span class="mono-label">SYNCED WITH: src/client.js &amp; src/index.js</span>
+        <span class="mono-label">VERSION: 2.1.0</span>
+        <span class="mono-label">SYNCED WITH: docs/product-specs/v2.1-slim-resident-tools.md</span>
         <span class="mono-label">DATE: 2026-12-07</span>
-        <span class="mono-label">DUAL-GOAL: SPARSE MODEL + CACHE</span>
+        <span class="mono-label">4-STATE: FULL / SLIM / DEFERRED / DISABLED</span>
       </div>
       <nav class="toc-nav" aria-label="章节导航">
         <a href="#sec-01">01 架构与裁剪链路</a>
@@ -666,8 +731,8 @@
           <rect x="20" y="34" width="210" height="148" fill="var(--surface-container)" stroke="var(--outline)" stroke-width="1.5"></rect>
           <text x="125" y="66" text-anchor="middle" font-size="14" font-weight="600" fill="var(--on-surface)">Web 设置面板</text>
           <text x="125" y="92" text-anchor="middle" font-size="12" fill="var(--on-surface-variant)">src/client.js</text>
-          <text x="125" y="122" text-anchor="middle" font-size="11" fill="var(--on-surface-variant)">单行配置栏 · 三态策略</text>
-          <text x="125" y="144" text-anchor="middle" font-size="11" fill="var(--on-surface-variant)">分簇目录摘要 · 统计视图</text>
+          <text x="125" y="122" text-anchor="middle" font-size="11" fill="var(--on-surface-variant)">单行配置栏 · 四态策略</text>
+          <text x="125" y="144" text-anchor="middle" font-size="11" fill="var(--on-surface-variant)">精简描述 · 分簇目录 · 统计</text>
           <text x="125" y="166" text-anchor="middle" font-size="11" fill="var(--on-surface-variant)">3 步初始化向导</text>
 
           <line x1="230" y1="108" x2="294" y2="108" stroke="var(--primary)" stroke-width="2" marker-end="url(#arrow-main)"></line>
@@ -677,7 +742,7 @@
           <text x="435" y="54" text-anchor="middle" font-size="14" font-weight="600" fill="var(--on-surface)">Host 运行时与核心层</text>
           <text x="435" y="78" text-anchor="middle" font-size="12" fill="var(--on-surface-variant)">src/index.js + src/core/*</text>
           <rect x="320" y="94" width="230" height="36" fill="var(--background)" stroke="var(--outline-variant)" stroke-width="1"></rect>
-          <text x="435" y="117" text-anchor="middle" font-size="11" fill="var(--on-surface)">restrict({ deny }) 事务掩码</text>
+          <text x="435" y="117" text-anchor="middle" font-size="11" fill="var(--on-surface)">restrict({ deny }) + 近层遮蔽</text>
           <rect x="320" y="140" width="230" height="36" fill="var(--background)" stroke="var(--outline-variant)" stroke-width="1"></rect>
           <text x="435" y="163" text-anchor="middle" font-size="11" fill="var(--on-surface)">静态目录冻结 · 撤段与回执</text>
 
@@ -701,9 +766,9 @@
         <span class="mono-label">02</span>
         <h2><strong>交互式设置面板</strong>（对齐最终版 UI）</h2>
       </div>
-      <p class="prose">下方模拟器完整复现 <strong>策略配置</strong>、<strong>目录摘要</strong>、<strong>数据统计</strong> 与 <strong>3 步初始化向导</strong> 四类视图；切换 Preset、治理方式或行内三态将即时重算占用指标并触发底部保存条。</p>
+      <p class="prose">下方模拟器完整复现 <strong>工具策略（四态）</strong>、<strong>精简描述（可调上限 + 手写/AI 起草）</strong>、<strong>目录摘要</strong>、<strong>数据统计</strong> 与 <strong>3 步初始化向导</strong>；无有效精简文案或动态描述工具自动禁用「精简」按钮，切态或保存精简文案将即时重算折叠+精简双维度净节省。</p>
 
-      <div id="demo-feedback" class="g-count" aria-live="polite">当前状态：已载入「标准模式（governance · 按需加载）」，可在下方切换预设、修改工具三态或查看分簇摘要与统计视图。</div>
+      <div id="demo-feedback" class="g-count" aria-live="polite">当前状态：已载入「标准模式（governance · 按需加载）」，其中 read_file 已启用「精简常驻」，edit_file 尚无精简文案（禁用「精简」），grep_search 原文已变更（回退原版），workspace_status 为动态描述工具（不可精简）。</div>
 
       <div class="demo-shell" aria-label="工具治理设置面板模拟容器">
         <div class="demo-topbar">
@@ -757,6 +822,7 @@
               <div class="subnav-row">
                 <div class="seg-group" role="group" aria-label="治理二级子视图">
                   <button type="button" class="seg-btn" data-sub-tab="policy" aria-pressed="true">工具策略</button>
+                  <button type="button" class="seg-btn" data-sub-tab="slim" aria-pressed="false">精简描述</button>
                   <button type="button" class="seg-btn" data-sub-tab="summaries" aria-pressed="false">目录摘要</button>
                 </div>
                 <div class="metrics-compact" id="subnav-metrics">
@@ -773,9 +839,10 @@
                   <input id="tool-search" class="g-search" type="search" placeholder="按工具名或簇名搜索，如 jobs / browser">
                   <div class="btn-row" role="group" aria-label="按状态过滤">
                     <button type="button" class="btn-carbon" data-filter="all" aria-pressed="true">全部</button>
-                    <button type="button" class="btn-carbon" data-filter="resident" aria-pressed="false">常驻</button>
+                    <button type="button" class="btn-carbon" data-filter="resident" aria-pressed="false">完整</button>
+                    <button type="button" class="btn-carbon" data-filter="slim" aria-pressed="false">精简</button>
                     <button type="button" class="btn-carbon" data-filter="deferred" aria-pressed="false">按需</button>
-                    <button type="button" class="btn-carbon" data-filter="disabled" aria-pressed="false">禁用</button>
+                    <button type="button" class="btn-carbon" data-filter="disabled" aria-pressed="false">屏蔽</button>
                   </div>
                 </div>
 
@@ -808,6 +875,29 @@
                     </tbody>
                   </table>
                 </div>
+              </div>
+
+              <div id="subpane-slim" class="is-hidden">
+                <div class="slim-toolbar">
+                  <div class="btn-row">
+                    <label class="mono-label" for="slim-max-length">单条上限（码点）</label>
+                    <input id="slim-max-length" class="slim-limit-input" type="number" min="80" max="1200" step="20" value="400">
+                    <button type="button" class="btn-carbon" data-slim-limit="200">200</button>
+                    <button type="button" class="btn-carbon" data-slim-limit="400">400</button>
+                    <button type="button" class="btn-carbon" data-slim-limit="600">600</button>
+                  </div>
+                  <div class="btn-row">
+                    <div class="seg-group" role="group" aria-label="精简文案筛选">
+                      <button type="button" class="seg-btn" data-slim-filter="recommend" aria-pressed="true">可精简长描述 (≥600)</button>
+                      <button type="button" class="seg-btn" data-slim-filter="ready" aria-pressed="false">已有文案</button>
+                      <button type="button" class="seg-btn" data-slim-filter="stale" aria-pressed="false">已陈旧</button>
+                      <button type="button" class="seg-btn" data-slim-filter="all" aria-pressed="false">全部可遮蔽</button>
+                    </div>
+                    <button type="button" class="btn-carbon is-primary" id="btn-slim-draft-batch">批量 AI 起草（演示）</button>
+                  </div>
+                </div>
+                <div class="callout-strip">仅优化工具顶层 <code>description</code>，参数 JSON Schema 100% 保持原样；保存文案时自动记录规范化原文 SHA-256 指纹，并在「工具策略」解锁对应工具的「精简」选项。</div>
+                <div id="slim-editor-list" style="display: grid; gap: var(--space-md);"></div>
               </div>
 
               <div id="subpane-summaries" class="is-hidden">
@@ -970,12 +1060,24 @@
   <script>
     (function () {
       var SPARSE_MODEL_RESIDENT_SOFT_CAP = 20;
+      var SLIM_RECOMMEND_MIN_DESC = 600;
+      var SLIM_MIN_LIMIT = 80;
+      var SLIM_MAX_LIMIT = 1200;
+
+      function codePointLen(str) {
+        return Array.from(String(str || "")).length;
+      }
+
+      function truncateCodePoints(str, max) {
+        var arr = Array.from(String(str || ""));
+        return arr.length <= max ? String(str || "") : arr.slice(0, max).join("");
+      }
 
       function buildHeavyTools() {
         var list = [
-          { name: "read_file", cluster: "core", clusterName: "基础文件", chars: 1820, rate: 92, visibleSessions: 14, state: "resident", kind: "normal", summary: "读取指定路径的文件内容" },
-          { name: "edit_file", cluster: "core", clusterName: "基础文件", chars: 2140, rate: 84, visibleSessions: 14, state: "resident", kind: "normal", summary: "按精确文本片段替换文件内容" },
-          { name: "bash", cluster: "core", clusterName: "基础文件", chars: 2680, rate: 76, visibleSessions: 14, state: "resident", kind: "exempt", summary: "在工作区执行 Shell 命令" }
+          { name: "read_file", cluster: "core", clusterName: "基础文件", chars: 1820, descChars: 1120, rate: 92, visibleSessions: 14, state: "slim", kind: "normal", summary: "读取指定路径的文件内容", origDesc: "Read the contents of a file on disk. Supports text, image, PDF, audio, and video files. Always pass an absolute path. For large files, prefer specifying StartLine and EndLine in bounded chunks to avoid truncation. If content exceeds byte limits, continue with ByteOffset..." },
+          { name: "edit_file", cluster: "core", clusterName: "基础文件", chars: 2140, descChars: 1380, rate: 84, visibleSessions: 14, state: "resident", kind: "normal", summary: "按精确文本片段替换文件内容", origDesc: "Apply targeted exact-text replacements to an existing file. Supply Target and Replacement for a single edit, or Edits array for multiple non-overlapping replacements in one atomic call. Target must match existing whitespace verbatim..." },
+          { name: "bash", cluster: "core", clusterName: "基础文件", chars: 2680, descChars: 1640, rate: 76, visibleSessions: 14, state: "resident", kind: "exempt", summary: "在工作区执行 Shell 命令" }
         ];
         for (var i = 1; i <= 19; i++) {
           list.push({
@@ -983,16 +1085,18 @@
             cluster: "mcp",
             clusterName: "扩展 MCP",
             chars: 980 + i * 25,
+            descChars: 640 + i * 18,
             rate: 12,
             visibleSessions: 10,
             state: "resident",
             kind: "normal",
-            summary: "扩展 MCP 能力 #" + i
+            summary: "扩展 MCP 能力 #" + i,
+            origDesc: "Execute extended MCP capability #" + i + " against the connected remote service. Includes verbose usage guidance, legacy fallback examples, pagination caveats, and troubleshooting notes..."
           });
         }
         list.push(
-          { name: "browser_open", cluster: "browser", clusterName: "浏览器自动化", chars: 4860, rate: 8, visibleSessions: 14, state: "deferred", kind: "normal", summary: "打开目标网页并等待加载完成" },
-          { name: "browser_click", cluster: "browser", clusterName: "浏览器自动化", chars: 3640, rate: 7, visibleSessions: 14, state: "deferred", kind: "normal", summary: "点击页面上的指定交互元素" }
+          { name: "browser_open", cluster: "browser", clusterName: "浏览器自动化", chars: 4860, descChars: 2420, rate: 8, visibleSessions: 14, state: "deferred", kind: "normal", summary: "打开目标网页并等待加载完成" },
+          { name: "browser_click", cluster: "browser", clusterName: "浏览器自动化", chars: 3640, descChars: 1890, rate: 7, visibleSessions: 14, state: "deferred", kind: "normal", summary: "点击页面上的指定交互元素" }
         );
         return list;
       }
@@ -1006,18 +1110,20 @@
           subagents: "fork-only",
           catalogChars: 920,
           tools: [
-            { name: "read_file", cluster: "core", clusterName: "基础文件", chars: 1820, rate: 94, visibleSessions: 12, state: "resident", kind: "normal", summary: "读取指定路径的文件内容" },
-            { name: "edit_file", cluster: "core", clusterName: "基础文件", chars: 2140, rate: 86, visibleSessions: 12, state: "resident", kind: "normal", summary: "按精确文本片段替换文件内容" },
-            { name: "bash", cluster: "core", clusterName: "基础文件", chars: 2680, rate: 79, visibleSessions: 12, state: "resident", kind: "exempt", summary: "在工作区执行 Shell 命令" },
-            { name: "quick_ping", cluster: "misc", clusterName: "诊断工具", chars: 180, rate: 5, visibleSessions: 12, state: "deferred", kind: "normal", summary: "短定义低频探活工具（样本充足且 <20% 推荐按需）" },
-            { name: "beta_export", cluster: "docs", clusterName: "文档导出", chars: 420, rate: 50, visibleSessions: 2, state: "deferred", kind: "normal", summary: "低样本工具（<3 次会话，回退 >=300 字符折叠）" },
-            { name: "job_list", cluster: "jobs", clusterName: "后台任务", chars: 2460, rate: 12, visibleSessions: 12, state: "deferred", kind: "normal", summary: "列出当前运行中的后台任务" },
-            { name: "job_output", cluster: "jobs", clusterName: "后台任务", chars: 2290, rate: 10, visibleSessions: 12, state: "deferred", kind: "normal", summary: "获取后台任务最新标准输出" },
-            { name: "job_kill", cluster: "jobs", clusterName: "后台任务", chars: 1980, rate: 4, visibleSessions: 12, state: "deferred", kind: "normal", summary: "终止指定后台任务进程" },
-            { name: "browser_open", cluster: "browser", clusterName: "浏览器自动化", chars: 4860, rate: 8, visibleSessions: 12, state: "deferred", kind: "normal", summary: "打开目标网页并等待加载完成" },
-            { name: "browser_click", cluster: "browser", clusterName: "浏览器自动化", chars: 3640, rate: 7, visibleSessions: 12, state: "deferred", kind: "normal", summary: "点击页面上的指定交互元素" },
-            { name: "legacy_dump", cluster: "misc", clusterName: "其他工具", chars: 3120, rate: 0, visibleSessions: 12, state: "disabled", kind: "normal", summary: "导出旧版调试转储快照" },
-            { name: "skill_sheet", cluster: "upstream", clusterName: "上游自管", chars: 4200, rate: 5, visibleSessions: 12, state: "upstream", kind: "upstream", summary: "由上游技能按需激活的表格工具" }
+            { name: "read_file", cluster: "core", clusterName: "基础文件", chars: 1820, descChars: 1120, rate: 94, visibleSessions: 12, state: "slim", kind: "normal", summary: "读取指定路径的文件内容", origDesc: "Read the contents of a text, image, PDF, video, or audio file on disk. Each call returns up to 800 lines or 46KB. Always pass an absolute path. For large files, pass StartLine and EndLine in bounded chunks instead of reading the entire file at once. When truncated by bytes, resume with ByteOffset. Detailed examples and legacy notes omitted in demo..." },
+            { name: "edit_file", cluster: "core", clusterName: "基础文件", chars: 2140, descChars: 1380, rate: 86, visibleSessions: 12, state: "resident", kind: "normal", summary: "按精确文本片段替换文件内容", origDesc: "Modify an existing file by exact substring replacement. Use Target and Replacement for a single change, or Edits for multiple independent replacements in one call. Target must match existing text including indentation and line endings verbatim. Never overlap targets in Edits. If any target fails to match, no edits are applied and all failures are reported..." },
+            { name: "grep_search", cluster: "core", clusterName: "基础文件", chars: 1960, descChars: 1240, rate: 72, visibleSessions: 12, state: "resident", kind: "normal", summary: "在工作区按正则或字面量检索文本", origDesc: "Search file contents across a directory using ripgrep semantics. Supports literal strings, regular expressions, glob filters, case sensitivity flags, and bounded match caps. [Upstream v0.2.5 added: binary files are skipped automatically unless explicitly included.]" },
+            { name: "workspace_status", cluster: "core", clusterName: "基础文件", chars: 1420, descChars: 860, rate: 64, visibleSessions: 12, state: "resident", kind: "normal", dynamicDesc: true, summary: "返回当前工作区目录与沙箱状态", origDesc: "[动态 getter 描述：随当前 cwd 与 sandboxMode 实时变化，不可静态遮蔽]" },
+            { name: "bash", cluster: "core", clusterName: "基础文件", chars: 2680, descChars: 1640, rate: 79, visibleSessions: 12, state: "resident", kind: "exempt", summary: "在工作区执行 Shell 命令" },
+            { name: "quick_ping", cluster: "misc", clusterName: "诊断工具", chars: 180, descChars: 110, rate: 5, visibleSessions: 12, state: "deferred", kind: "normal", summary: "短定义低频探活工具（样本充足且 <20% 推荐按需）" },
+            { name: "beta_export", cluster: "docs", clusterName: "文档导出", chars: 420, descChars: 280, rate: 50, visibleSessions: 2, state: "deferred", kind: "normal", summary: "低样本工具（<3 次会话，回退 >=300 字符折叠）" },
+            { name: "job_list", cluster: "jobs", clusterName: "后台任务", chars: 2460, descChars: 1480, rate: 12, visibleSessions: 12, state: "deferred", kind: "normal", summary: "列出当前运行中的后台任务", origDesc: "List all active and recently finished background jobs managed by the current session, including status, elapsed runtime, and exit codes..." },
+            { name: "job_output", cluster: "jobs", clusterName: "后台任务", chars: 2290, descChars: 1320, rate: 10, visibleSessions: 12, state: "deferred", kind: "normal", summary: "获取后台任务最新标准输出" },
+            { name: "job_kill", cluster: "jobs", clusterName: "后台任务", chars: 1980, descChars: 1150, rate: 4, visibleSessions: 12, state: "deferred", kind: "normal", summary: "终止指定后台任务进程" },
+            { name: "browser_open", cluster: "browser", clusterName: "浏览器自动化", chars: 4860, descChars: 2420, rate: 8, visibleSessions: 12, state: "deferred", kind: "normal", summary: "打开目标网页并等待加载完成" },
+            { name: "browser_click", cluster: "browser", clusterName: "浏览器自动化", chars: 3640, descChars: 1890, rate: 7, visibleSessions: 12, state: "deferred", kind: "normal", summary: "点击页面上的指定交互元素" },
+            { name: "legacy_dump", cluster: "misc", clusterName: "其他工具", chars: 3120, descChars: 1760, rate: 0, visibleSessions: 12, state: "disabled", kind: "normal", summary: "导出旧版调试转储快照" },
+            { name: "skill_sheet", cluster: "upstream", clusterName: "上游自管", chars: 4200, descChars: 2200, rate: 5, visibleSessions: 12, state: "upstream", kind: "upstream", summary: "由上游技能按需激活的表格工具" }
           ]
         },
         heavy: {
@@ -1037,9 +1143,10 @@
           subagents: "fork-only",
           catalogChars: 540,
           tools: [
-            { name: "run_code", cluster: "core", clusterName: "基础执行", chars: 3200, rate: 98, state: "resident", kind: "exempt", summary: "执行程序化工具编排脚本" },
-            { name: "async_parse_pdf", cluster: "docs", clusterName: "文档解析", chars: 4120, rate: 9, state: "deferred", kind: "normal", summary: "异步解析 PDF 文档文本与表格" },
-            { name: "plugin_manager", cluster: "system", clusterName: "插件管理", chars: 3580, rate: 6, state: "deferred", kind: "normal", summary: "查询与管理已安装的插件列表" }
+            { name: "run_code", cluster: "core", clusterName: "基础执行", chars: 3200, descChars: 1900, rate: 98, state: "resident", kind: "exempt", summary: "执行程序化工具编排脚本" },
+            { name: "read_file", cluster: "core", clusterName: "基础文件", chars: 1820, descChars: 1120, rate: 88, visibleSessions: 12, state: "slim", kind: "normal", summary: "读取指定路径的文件内容", origDesc: "Read the contents of a file on disk in PTC tools:sdk bindings..." },
+            { name: "async_parse_pdf", cluster: "docs", clusterName: "文档解析", chars: 4120, descChars: 2300, rate: 9, state: "deferred", kind: "normal", summary: "异步解析 PDF 文档文本与表格", origDesc: "Asynchronously parse PDF documents into structured text and tables..." },
+            { name: "plugin_manager", cluster: "system", clusterName: "插件管理", chars: 3580, descChars: 1980, rate: 6, state: "deferred", kind: "normal", summary: "查询与管理已安装的插件列表" }
           ]
         },
         minimal: {
@@ -1050,9 +1157,9 @@
           subagents: "fork-only",
           catalogChars: 0,
           tools: [
-            { name: "bash", cluster: "core", clusterName: "预设自带", chars: 2680, rate: 92, state: "resident", kind: "exempt", summary: "预设自带命令执行工具" },
-            { name: "read_image", cluster: "core", clusterName: "预设自带", chars: 1420, rate: 31, state: "resident", kind: "exempt", summary: "预设自带图片读取工具" },
-            { name: "browser_open", cluster: "browser", clusterName: "全局工具", chars: 4860, rate: 0, state: "disabled", kind: "normal", summary: "非预设自带工具，默认屏蔽" }
+            { name: "bash", cluster: "core", clusterName: "预设自带", chars: 2680, descChars: 1640, rate: 92, state: "resident", kind: "exempt", summary: "预设自带命令执行工具" },
+            { name: "read_image", cluster: "core", clusterName: "预设自带", chars: 1420, descChars: 820, rate: 31, state: "resident", kind: "exempt", summary: "预设自带图片读取工具" },
+            { name: "browser_open", cluster: "browser", clusterName: "全局工具", chars: 4860, descChars: 2420, rate: 0, state: "disabled", kind: "normal", summary: "非预设自带工具，默认屏蔽" }
           ]
         },
         cordis: {
@@ -1063,9 +1170,23 @@
           subagents: "fork-only",
           catalogChars: 0,
           tools: [
-            { name: "read_file", cluster: "core", clusterName: "基础文件", chars: 1820, rate: 80, state: "resident", kind: "normal", summary: "直通模式不做任何裁剪" },
-            { name: "browser_open", cluster: "browser", clusterName: "浏览器自动化", chars: 4860, rate: 18, state: "resident", kind: "normal", summary: "直通模式不做任何裁剪" }
+            { name: "read_file", cluster: "core", clusterName: "基础文件", chars: 1820, descChars: 1120, rate: 80, state: "resident", kind: "normal", summary: "直通模式不做任何裁剪" },
+            { name: "browser_open", cluster: "browser", clusterName: "浏览器自动化", chars: 4860, descChars: 2420, rate: 18, state: "resident", kind: "normal", summary: "直通模式不做任何裁剪" }
           ]
+        }
+      };
+
+      var SLIM_STORE = {
+        maxLength: 400,
+        entries: {
+          read_file: {
+            description: "按绝对路径读取文本或媒体文件；大文件用 StartLine/EndLine 分段读取，截断时用 ByteOffset 续读。",
+            stale: false
+          },
+          grep_search: {
+            description: "在目录中按正则或字面量检索匹配行，支持 glob 与匹配条数上限。",
+            stale: true
+          }
         }
       };
 
@@ -1082,12 +1203,15 @@
       var draft = clone(PRESETS);
       var savedHints = clone(CLUSTER_HINTS);
       var draftHints = clone(CLUSTER_HINTS);
+      var savedSlim = clone(SLIM_STORE);
+      var draftSlim = clone(SLIM_STORE);
 
       var state = {
         topTab: "config",
         subTab: "policy",
         presetId: "standard",
         filter: "all",
+        slimFilter: "recommend",
         search: "",
         tier: "standard",
         wizStep: 1
@@ -1108,6 +1232,8 @@
       var elSoftCapNotice = document.getElementById("resident-soft-cap-notice");
       var elToolTbody = document.getElementById("tool-tbody");
       var elSearch = document.getElementById("tool-search");
+      var elSlimLimit = document.getElementById("slim-max-length");
+      var elSlimList = document.getElementById("slim-editor-list");
       var elClusterList = document.getElementById("cluster-editor-list");
       var elCatalogPre = document.getElementById("catalog-preview");
       var elAnalyticsKpis = document.getElementById("analytics-kpis");
@@ -1118,8 +1244,50 @@
         if (elFeedback) elFeedback.textContent = msg;
       }
 
+      function slimEligibility(t) {
+        if (t.name === "run_code") return { eligible: false, reason: "保留入口 run_code 不可遮蔽" };
+        if (t.kind === "exempt") return { eligible: false, reason: "Agent 自有豁免工具不可精简" };
+        if (t.kind === "upstream") return { eligible: false, reason: "上游自管工具不可精简" };
+        if (t.dynamicDesc) return { eligible: false, reason: "动态 description getter 工具不支持精简" };
+        return { eligible: true, reason: "" };
+      }
+
+      function slimEntryOf(name) {
+        return Object.prototype.hasOwnProperty.call(draftSlim.entries, name) ? draftSlim.entries[name] : null;
+      }
+
+      function slimStatusOf(t) {
+        var el = slimEligibility(t);
+        if (!el.eligible) return "ineligible";
+        var entry = slimEntryOf(t.name);
+        if (!entry || !entry.description || !entry.description.trim()) return "missing";
+        if (entry.stale) return "stale";
+        return "ready";
+      }
+
+      function slimSavedCharsFor(t) {
+        if (t.state !== "slim") return 0;
+        if (slimStatusOf(t) !== "ready") return 0;
+        var entry = slimEntryOf(t.name);
+        var orig = typeof t.descChars === "number" ? t.descChars : Math.round(t.chars * 0.6);
+        return Math.max(0, orig - codePointLen(entry.description));
+      }
+
+      function aiDraftFor(t, limit) {
+        var presets = {
+          read_file: "按绝对路径读取文本或媒体文件；大文件用 StartLine/EndLine 分段读取，截断时用 ByteOffset 续读。",
+          edit_file: "按精确片段原子替换已有文件内容；单处用 Target/Replacement，多处非重叠改动用 Edits，任一失配则整批不写入。",
+          grep_search: "在目标目录按正则或字面量检索文本行，支持 glob 过滤与结果数上限；默认跳过二进制文件。",
+          job_list: "列出当前会话活跃与近期结束的后台任务状态、耗时及退出码。"
+        };
+        var base = presets[t.name] || (t.summary + "。仅在明确需要该能力时调用，保持原参数结构不变。");
+        return truncateCodePoints(base, limit);
+      }
+
       function isDirty() {
-        return JSON.stringify(draft) !== JSON.stringify(saved) || JSON.stringify(draftHints) !== JSON.stringify(savedHints);
+        return JSON.stringify(draft) !== JSON.stringify(saved) ||
+          JSON.stringify(draftHints) !== JSON.stringify(savedHints) ||
+          JSON.stringify(draftSlim) !== JSON.stringify(savedSlim);
       }
 
       function calcMetrics(preset) {
@@ -1136,17 +1304,19 @@
             deferred: 0,
             disabled: 0,
             upstream: 0,
+            slimSaved: 0,
             catalog: 0,
             pct: 0,
             residentCount: activeAll,
+            slimCount: 0,
             activeTotalCount: activeAll,
             defCount: 0,
             disCount: 0,
             upCount: 0
           };
         }
-        var resident = 0, deferred = 0, disabled = 0, upstream = 0;
-        var residentCount = 0, activeTotalCount = 0, defCount = 0, disCount = 0, upCount = 0;
+        var resident = 0, deferred = 0, disabled = 0, upstream = 0, slimSaved = 0;
+        var residentCount = 0, slimCount = 0, activeTotalCount = 0, defCount = 0, disCount = 0, upCount = 0;
         var presetOnly = preset.mode === "preset-only";
         preset.tools.forEach(function (t) {
           if (t.kind === "upstream" && t.state !== "disabled" && !presetOnly) {
@@ -1162,22 +1332,29 @@
             disabled += t.chars;
             disCount += 1;
           } else {
-            resident += t.chars;
+            var savedBySlim = preset.mode === "governance" ? slimSavedCharsFor(t) : 0;
+            if (preset.mode === "governance" && t.state === "slim" && slimStatusOf(t) === "ready") {
+              slimCount += 1;
+            }
+            slimSaved += savedBySlim;
+            resident += Math.max(0, t.chars - savedBySlim);
             residentCount += 1;
           }
         });
-        var governable = resident + deferred + disabled;
+        var governable = resident + slimSaved + deferred + disabled;
         var catalog = preset.mode === "governance" && defCount > 0 ? preset.catalogChars : 0;
-        var netSaved = Math.max(0, deferred + disabled - catalog);
+        var netSaved = Math.max(0, deferred + disabled + slimSaved - catalog);
         var pct = governable > 0 ? Math.round((netSaved / governable) * 100) : 0;
         return {
           resident: resident,
           deferred: deferred,
           disabled: disabled,
           upstream: upstream,
+          slimSaved: slimSaved,
           catalog: catalog,
           pct: pct,
           residentCount: residentCount,
+          slimCount: slimCount,
           activeTotalCount: activeTotalCount,
           defCount: defCount,
           disCount: disCount,
@@ -1223,6 +1400,7 @@
         var rows = preset.tools.filter(function (t) {
           if (state.filter !== "all") {
             if (state.filter === "resident" && t.state !== "resident") return false;
+            if (state.filter === "slim" && t.state !== "slim") return false;
             if (state.filter === "deferred" && t.state !== "deferred") return false;
             if (state.filter === "disabled" && t.state !== "disabled") return false;
           }
@@ -1243,16 +1421,40 @@
 
         rows.forEach(function (t) {
           var tr = document.createElement("tr");
-          // In preset-only the mask denies upstream-gated rows too, so the badge
-          // follows the applied state rather than the row's own tri-state.
+          var elig = slimEligibility(t);
+          var sStatus = slimStatusOf(t);
+          var savedSlim = slimSavedCharsFor(t);
           var upstreamKept = t.kind === "upstream" && t.state !== "disabled" && preset.mode !== "preset-only";
-          var tagClass = upstreamKept ? "tag-upstream" : t.state === "deferred" && preset.mode !== "preset-only" ? "tag-deferred" : (t.state === "disabled" || (preset.mode === "preset-only" && t.kind !== "exempt")) ? "tag-disabled" : "tag-resident";
-          var tagText = t.kind === "exempt" ? "豁免" : upstreamKept ? "内置自管" : tagClass === "tag-deferred" ? "按需" : tagClass === "tag-disabled" ? "禁用" : "常驻";
+          var isSlimEffective = t.state === "slim" && sStatus === "ready" && preset.mode === "governance";
+          var tagClass = upstreamKept ? "tag-upstream"
+            : isSlimEffective ? "tag-slim"
+            : t.state === "deferred" && preset.mode !== "preset-only" ? "tag-deferred"
+            : (t.state === "disabled" || (preset.mode === "preset-only" && t.kind !== "exempt")) ? "tag-disabled"
+            : "tag-resident";
+          var tagText = t.kind === "exempt" ? "豁免"
+            : upstreamKept ? "内置自管"
+            : tagClass === "tag-slim" ? "精简常驻"
+            : tagClass === "tag-deferred" ? "按需"
+            : tagClass === "tag-disabled" ? "屏蔽"
+            : "完整常驻";
+
+          var extraHint = "";
+          if (sStatus === "stale") {
+            extraHint = "<span class=\"tag tag-stale\" title=\"上游原描述已变更，已回退完整原版，请前往精简描述重新起草或保存\">原文已变更</span>";
+          } else if (t.state === "resident" && elig.eligible && (t.descChars || 0) >= SLIM_RECOMMEND_MIN_DESC && sStatus === "missing") {
+            extraHint = "<span class=\"tag tag-hint\" title=\"顶层描述 ≥ 600 字符，可在「精简描述」中起草或手写后启用精简常驻\">可精简</span>";
+          } else if (t.dynamicDesc) {
+            extraHint = "<span class=\"tag tag-upstream\" style=\"margin-left:6px;\" title=\"动态 description getter 工具不支持静态遮蔽\">动态描述</span>";
+          }
 
           var td1 = document.createElement("td");
-          td1.innerHTML = "<strong>" + t.name + "</strong> <span class=\"mono-label\">" + t.clusterName + "</span>";
+          td1.innerHTML = "<strong>" + t.name + "</strong> <span class=\"mono-label\">" + t.clusterName + "</span>" + extraHint;
           var td2 = document.createElement("td");
-          td2.textContent = t.chars.toLocaleString();
+          if (isSlimEffective && savedSlim > 0) {
+            td2.innerHTML = "<strong>" + (t.chars - savedSlim).toLocaleString() + "</strong> <span class=\"mono-label\">(-" + savedSlim.toLocaleString() + ")</span>";
+          } else {
+            td2.textContent = t.chars.toLocaleString();
+          }
           var td3 = document.createElement("td");
           td3.textContent = t.rate + "%";
           var td4 = document.createElement("td");
@@ -1262,8 +1464,13 @@
           var seg = document.createElement("div");
           seg.className = "seg-group";
           var opts = t.kind === "upstream"
-            ? [{ id: "upstream", label: "内置" }, { id: "disabled", label: "禁用" }]
-            : [{ id: "resident", label: "常驻" }, { id: "deferred", label: "按需" }, { id: "disabled", label: "禁用" }];
+            ? [{ id: "upstream", label: "内置" }, { id: "disabled", label: "屏蔽" }]
+            : [
+                { id: "resident", label: "完整" },
+                { id: "slim", label: "精简" },
+                { id: "deferred", label: "按需" },
+                { id: "disabled", label: "屏蔽" }
+              ];
 
           opts.forEach(function (opt) {
             var b = document.createElement("button");
@@ -1272,11 +1479,25 @@
             b.textContent = opt.label;
             var active = t.state === opt.id;
             b.setAttribute("aria-pressed", active ? "true" : "false");
-            if (t.kind === "exempt") b.disabled = true;
+            if (t.kind === "exempt") {
+              b.disabled = true;
+              b.title = "Agent 自有豁免工具不可修改策略";
+            } else if (opt.id === "slim") {
+              if (!elig.eligible) {
+                b.disabled = true;
+                b.title = elig.reason;
+              } else if (sStatus === "missing") {
+                b.disabled = true;
+                b.title = "请先在「精简描述」中手动输入或 AI 起草文案后再启用精简常驻";
+              } else if (sStatus === "stale") {
+                b.disabled = true;
+                b.title = "工具原描述已变更（哈希失配），请先在「精简描述」重新起草或保存后再启用";
+              }
+            }
             b.addEventListener("click", function () {
               t.state = opt.id;
               renderAll();
-              setFeedback("已将「" + preset.label + " / " + t.name + "」切换为「" + opt.label + "」，常驻占用与预计净节省已实时重算。");
+              setFeedback("已将「" + preset.label + " / " + t.name + "」切换为「" + opt.label + "」，常驻占用与折叠+精简净节省已实时重算。");
             });
             seg.appendChild(b);
           });
@@ -1287,6 +1508,167 @@
           tr.appendChild(td4);
           tr.appendChild(td5);
           elToolTbody.appendChild(tr);
+        });
+      }
+
+      function renderSlimPane(preset) {
+        if (!elSlimList) return;
+        var limit = draftSlim.maxLength;
+        if (elSlimLimit && Number(elSlimLimit.value) !== limit) elSlimLimit.value = String(limit);
+        document.querySelectorAll("[data-slim-filter]").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-slim-filter") === state.slimFilter ? "true" : "false");
+        });
+        document.querySelectorAll("[data-slim-limit]").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", Number(btn.getAttribute("data-slim-limit")) === limit ? "true" : "false");
+        });
+
+        var eligibleTools = preset.tools.filter(function (t) { return slimEligibility(t).eligible; });
+        var rows = eligibleTools.filter(function (t) {
+          var st = slimStatusOf(t);
+          if (state.slimFilter === "recommend") {
+            return (t.descChars || 0) >= SLIM_RECOMMEND_MIN_DESC && (t.state === "resident" || t.state === "slim" || st === "stale");
+          }
+          if (state.slimFilter === "ready") return st === "ready";
+          if (state.slimFilter === "stale") return st === "stale";
+          return true;
+        });
+
+        elSlimList.innerHTML = "";
+        if (!rows.length) {
+          elSlimList.innerHTML = "<div class=\"callout-strip\">当前筛选条件下无可展示的精简描述条目，可切换至「全部可遮蔽」查看全部支持精简的工具。</div>";
+          return;
+        }
+
+        rows.forEach(function (t) {
+          var entry = slimEntryOf(t.name);
+          var st = slimStatusOf(t);
+          var origChars = typeof t.descChars === "number" ? t.descChars : Math.round(t.chars * 0.6);
+          var currentText = entry ? entry.description : "";
+          var curLen = codePointLen(currentText);
+          var overLimit = curLen > limit;
+
+          var card = document.createElement("div");
+          card.className = "cluster-card";
+
+          var head = document.createElement("div");
+          head.className = "cluster-head";
+          var statusBadge = st === "ready"
+            ? (overLimit ? "<span class=\"tag tag-stale\">超当前上限</span>" : "<span class=\"tag tag-slim\">文案已就绪</span>")
+            : st === "stale" ? "<span class=\"tag tag-stale\">原文已变更 · 需重存</span>"
+            : "<span class=\"tag tag-hint\">待起草 / 待手写</span>";
+          var stateBadge = t.state === "slim" ? " <span class=\"tag tag-slim\">当前：精简常驻</span>" : " <span class=\"mono-label\">当前：" + (t.state === "resident" ? "完整常驻" : t.state === "deferred" ? "按需" : "屏蔽") + "</span>";
+          head.innerHTML = "<div><strong>" + t.name + "</strong> <span class=\"mono-label\">" + t.clusterName + " · 原顶层描述 " + origChars.toLocaleString() + " 字</span> " + statusBadge + stateBadge + "</div>";
+
+          var details = document.createElement("details");
+          details.className = "slim-orig-details";
+          var sum = document.createElement("summary");
+          sum.textContent = "查看原始顶层 description（参数 JSON Schema 100% 保持原样）";
+          var pre = document.createElement("pre");
+          pre.className = "slim-orig-pre";
+          pre.textContent = t.origDesc || (t.summary + "（示例原始长描述，约 " + origChars + " 字符）");
+          details.appendChild(sum);
+          details.appendChild(pre);
+
+          var ta = document.createElement("textarea");
+          ta.className = "slim-textarea" + (overLimit ? " is-over" : "");
+          ta.placeholder = "可直接手动输入精简后的顶层 description（上限 " + limit + " 码点），或点击下方「AI 起草」生成后微调……";
+          ta.value = currentText;
+          ta.setAttribute("aria-label", t.name + " 精简描述输入框");
+
+          var meta = document.createElement("div");
+          meta.className = "slim-meta";
+          var countSpan = document.createElement("span");
+          function refreshMeta(val) {
+            var n = codePointLen(val.trim());
+            var savedC = n > 0 ? Math.max(0, origChars - n) : 0;
+            var ratio = origChars > 0 && n > 0 ? Math.round((savedC / origChars) * 100) : 0;
+            countSpan.className = n > limit ? "is-over" : "";
+            countSpan.textContent = n + " / " + limit + " 码点" + (n > 0 ? " · 预计较原描述省 " + savedC.toLocaleString() + " 字 (-" + ratio + "%)" : "");
+            ta.classList.toggle("is-over", n > limit);
+          }
+          refreshMeta(currentText);
+          ta.addEventListener("input", function () {
+            refreshMeta(ta.value);
+          });
+
+          var btnRow = document.createElement("div");
+          btnRow.className = "btn-row";
+
+          var btnDraft = document.createElement("button");
+          btnDraft.type = "button";
+          btnDraft.className = "btn-carbon";
+          btnDraft.textContent = "AI 起草";
+          btnDraft.addEventListener("click", function () {
+            ta.value = aiDraftFor(t, limit);
+            refreshMeta(ta.value);
+            setFeedback("已为「" + t.name + "」生成 AI 精简候选文案（" + codePointLen(ta.value) + "/" + limit + " 码点），请核对后点击「应用文案」。");
+          });
+
+          var btnApply = document.createElement("button");
+          btnApply.type = "button";
+          btnApply.className = "btn-carbon is-primary";
+          btnApply.textContent = "应用文案";
+          btnApply.addEventListener("click", function () {
+            var val = ta.value.trim();
+            if (!val) {
+              setFeedback("精简文案不能为空；如需移除文案请点击「清空文案」。");
+              return;
+            }
+            var n = codePointLen(val);
+            if (n > limit) {
+              setFeedback("保存被拒：「" + t.name + "」文案长度为 " + n + " 码点，超过当前上限 " + limit + " 码点，请精简或调大上限。");
+              return;
+            }
+            draftSlim.entries[t.name] = { description: val, stale: false };
+            renderAll();
+            setFeedback("已应用「" + t.name + "」精简文案（已刷新原文 SHA-256 指纹），工具策略中的「精简」选项已解锁。");
+          });
+
+          var btnClear = document.createElement("button");
+          btnClear.type = "button";
+          btnClear.className = "btn-carbon";
+          btnClear.textContent = "清空文案";
+          btnClear.disabled = !entry;
+          btnClear.addEventListener("click", function () {
+            delete draftSlim.entries[t.name];
+            var reverted = false;
+            Object.keys(draft).forEach(function (pid) {
+              draft[pid].tools.forEach(function (item) {
+                if (item.name === t.name && item.state === "slim") {
+                  item.state = "resident";
+                  reverted = true;
+                }
+              });
+            });
+            renderAll();
+            setFeedback("已清空「" + t.name + "」精简文案" + (reverted ? "，并将相关预设中该工具自动回退为「完整常驻」。" : "。"));
+          });
+
+          btnRow.appendChild(btnDraft);
+          btnRow.appendChild(btnApply);
+          btnRow.appendChild(btnClear);
+
+          if (st === "ready" && !overLimit && t.state !== "slim") {
+            var btnEnable = document.createElement("button");
+            btnEnable.type = "button";
+            btnEnable.className = "btn-carbon";
+            btnEnable.textContent = "设为精简常驻";
+            btnEnable.addEventListener("click", function () {
+              t.state = "slim";
+              renderAll();
+              setFeedback("已将「" + preset.label + " / " + t.name + "」切换为「精简常驻」，预计净节省已同步更新。");
+            });
+            btnRow.appendChild(btnEnable);
+          }
+
+          meta.appendChild(countSpan);
+          meta.appendChild(btnRow);
+
+          card.appendChild(head);
+          card.appendChild(details);
+          card.appendChild(ta);
+          card.appendChild(meta);
+          elSlimList.appendChild(card);
         });
       }
 
@@ -1383,18 +1765,19 @@
           var m = calcMetrics(p);
           if (p.mode !== "passthrough") governedCount += 1;
           totalResident += m.resident;
-          totalSaved += Math.max(0, m.deferred + m.disabled - m.catalog);
+          totalSaved += Math.max(0, m.deferred + m.disabled + m.slimSaved - m.catalog);
 
           var tr = document.createElement("tr");
           var warnBadge = p.mode === "governance" && m.residentCount > SPARSE_MODEL_RESIDENT_SOFT_CAP
             ? " <span class=\"tag tag-disabled\">超 20</span>"
             : "";
+          var slimNote = m.slimCount > 0 ? " <span class=\"tag tag-slim\">含精简 " + m.slimCount + "</span>" : "";
           tr.innerHTML = "<td><strong>" + p.label + "</strong></td>" +
             "<td>" + modeLabel(p.mode) + "</td>" +
-            "<td><strong>" + m.residentCount + " / " + m.activeTotalCount + "</strong>" + warnBadge + "</td>" +
+            "<td><strong>" + m.residentCount + " / " + m.activeTotalCount + "</strong>" + slimNote + warnBadge + "</td>" +
             "<td>" + m.resident.toLocaleString() + " 字符</td>" +
             "<td>" + m.catalog.toLocaleString() + " 字符</td>" +
-            "<td><strong>" + m.pct + "%</strong></td>";
+            "<td><strong>" + m.pct + "%</strong>" + (m.slimSaved > 0 ? " <span class=\"mono-label\">(精简省 " + m.slimSaved.toLocaleString() + ")</span>" : "") + "</td>";
           elAnalyticsTbody.appendChild(tr);
         });
 
@@ -1484,11 +1867,13 @@
           btn.setAttribute("aria-pressed", btn.getAttribute("data-sub-tab") === state.subTab ? "true" : "false");
         });
         document.getElementById("subpane-policy").classList.toggle("is-hidden", state.subTab !== "policy");
+        document.getElementById("subpane-slim").classList.toggle("is-hidden", state.subTab !== "slim");
         document.getElementById("subpane-summaries").classList.toggle("is-hidden", state.subTab !== "summaries");
 
+        var foldSaved = Math.max(0, m.deferred + m.disabled - m.catalog);
         elSubnavMetrics.innerHTML =
-          "<div>常驻 <strong>" + m.residentCount + " / " + m.activeTotalCount + " 项</strong> · <strong>" + m.resident.toLocaleString() + " 字符</strong> · 预计净省 <strong>" + m.pct + "%</strong></div>" +
-          "<div>按需 " + m.defCount + " 项 · 禁用 " + m.disCount + " 项 · 内置自管 " + m.upCount + " 项</div>";
+          "<div>常驻 <strong>" + m.residentCount + " / " + m.activeTotalCount + " 项</strong>" + (m.slimCount > 0 ? "（含精简 " + m.slimCount + " 项）" : "") + " · <strong>" + m.resident.toLocaleString() + " 字符</strong> · 预计净省 <strong>" + m.pct + "%</strong></div>" +
+          "<div>折叠省 " + foldSaved.toLocaleString() + " 字 · 精简省 " + m.slimSaved.toLocaleString() + " 字 · 按需 " + m.defCount + " 项 · 屏蔽 " + m.disCount + " 项</div>";
 
         if (preset.mode === "governance" && m.residentCount > SPARSE_MODEL_RESIDENT_SOFT_CAP) {
           elSoftCapNotice.classList.remove("is-hidden");
@@ -1506,6 +1891,7 @@
         });
 
         renderTools(preset);
+        renderSlimPane(preset);
         renderSummaries(preset);
         renderAnalytics();
         renderWizard();
@@ -1584,17 +1970,65 @@
           setFeedback("初始化向导已切换至「" + btn.textContent + "」。");
         });
       });
+      if (elSlimLimit) {
+        elSlimLimit.addEventListener("change", function () {
+          var v = Math.round(Number(elSlimLimit.value));
+          if (!isFinite(v) || v < SLIM_MIN_LIMIT || v > SLIM_MAX_LIMIT) {
+            elSlimLimit.value = String(draftSlim.maxLength);
+            setFeedback("单条上限须在 " + SLIM_MIN_LIMIT + "–" + SLIM_MAX_LIMIT + " 码点之间，已保持为 " + draftSlim.maxLength + "。");
+            return;
+          }
+          draftSlim.maxLength = v;
+          renderAll();
+          setFeedback("精简描述单条上限已调整为 " + v + " 码点（不截断既有条目，新保存与新起草按新上限校验）。");
+        });
+      }
+      document.querySelectorAll("[data-slim-limit]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          draftSlim.maxLength = Number(btn.getAttribute("data-slim-limit"));
+          renderAll();
+          setFeedback("精简描述单条上限已快捷设为 " + draftSlim.maxLength + " 码点。");
+        });
+      });
+      document.querySelectorAll("[data-slim-filter]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.slimFilter = btn.getAttribute("data-slim-filter");
+          renderSlimPane(draft[state.presetId]);
+          setFeedback("精简描述列表已按「" + btn.textContent + "」筛选。");
+        });
+      });
+      var btnBatchSlim = document.getElementById("btn-slim-draft-batch");
+      if (btnBatchSlim) {
+        btnBatchSlim.addEventListener("click", function () {
+          var preset = draft[state.presetId];
+          var count = 0;
+          preset.tools.forEach(function (t) {
+            if (!slimEligibility(t).eligible) return;
+            var st = slimStatusOf(t);
+            if (st === "missing" || st === "stale") {
+              if ((t.descChars || 0) >= SLIM_RECOMMEND_MIN_DESC || st === "stale") {
+                draftSlim.entries[t.name] = { description: aiDraftFor(t, draftSlim.maxLength), stale: false };
+                count += 1;
+              }
+            }
+          });
+          renderAll();
+          setFeedback(count > 0 ? "已批量为 " + count + " 项工具生成并应用 AI 精简文案（上限 " + draftSlim.maxLength + " 码点），对应「精简」选项已全部解锁。" : "当前预设无待起草或已陈旧的长描述工具。");
+        });
+      }
       document.getElementById("btn-discard").addEventListener("click", function () {
         draft = clone(saved);
         draftHints = clone(savedHints);
+        draftSlim = clone(savedSlim);
         renderAll();
-        setFeedback("已放弃全部未保存草稿，界面已回滚至上次保存态。");
+        setFeedback("已放弃全部未保存草稿（含策略、精简文案与簇导语），界面已回滚至上次保存态。");
       });
       document.getElementById("btn-save").addEventListener("click", function () {
         saved = clone(draft);
         savedHints = clone(draftHints);
+        savedSlim = clone(draftSlim);
         renderAll();
-        setFeedback("策略与簇导语已保存（演示态）；真实环境下将原子写盘并保留 .bak 备份。");
+        setFeedback("策略、精简文案与簇导语已保存（演示态）；真实环境下将分别原子写入 tool-governance.json 与 tool-governance-slim.json 并保留 .bak 备份。");
       });
 
       renderThemeButtons();

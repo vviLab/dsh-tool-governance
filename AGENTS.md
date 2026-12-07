@@ -4,9 +4,9 @@
 
 ## 项目目标与边界
 
-- **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（常驻 / 按需披露 / 彻底屏蔽三态 + 静态分簇目录 + `tg_load_tools` 按需解锁）与 `preset-only`（仅保留预设自带工具与白名单），通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
+- **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。v2.0.0（稀疏模型性能治理与质量可观测）已完成 F01–F07 全部实现、266/266 测试、独立只读 Review 复核及清单归档（`package.json` 已升至 `2.0.0`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.0.0-feature_list.json`，最新接棒交接见 `docs/handoffs/2026-12-07-v2.0.0-sparse-model-performance.md`，当前在本地工作树待确认提交并推送 `main` 以触发 `v2.0.0` 自动 Release）。此前 v1.0.2（会话事件读取迁离 deprecated API）已完成验收归档并推送 `main`（`43e259f`），v1.0.1 已发布（`1bbba3d`，GitHub Release `v1.0.1`），v1.0.0 已发布（tag `4be666d`）。
+- **当前档位**：L2 标准道。**v2.1.0（精简常驻工具定义 / Slim Resident）**已完成 F01–F07 全部实现、方案 A 交互重构（草稿态自由点选 + 待补文案保存门禁 + 批量起草与一键生效）、283/283 测试、两轮零历史只读 Subagent 独立 Review 闭环复核与清单归档（`package.json` 已升至 `2.1.0`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`，最新接棒交接见 `docs/handoffs/2026-12-07-v2.1.0-slim-resident-tools.md`）。此前 v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -27,10 +27,10 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（266 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（283 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
-# 测量最近一次 DSH 会话的工具定义字符数、首轮占用与质量侧指标（governanceQuality）
+# 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
 npm run measure -- --latest
 
 # 以 link 方式安装到目标 profile 并检查组合配置
@@ -38,10 +38,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.0.0/dsh-tool-governance-2.0.0.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.0/dsh-tool-governance-2.1.0.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.0.0
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.1.0
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
@@ -54,6 +54,8 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.0.0
 | --- | --- |
 | 了解项目定位、安装与配置概览 | `README.md` |
 | 核对需求规格、边界与验收条件 | `docs/spec.md` |
+| 核对 v2.1.0 精简常驻工具定义独立规格 | `docs/product-specs/v2.1-slim-resident-tools.md` |
+| 核对 v2.1.0 已归档验收清单（F01–F07） | `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json` |
 | 核对 v2.0.0 稀疏模型性能与质量可观测独立规格 | `docs/product-specs/v2.0-sparse-model-performance.md` |
 | 核对 v2.0.0 已归档验收清单（稀疏模型性能与质量可观测） | `docs/exec-plans/completed/2026-12-07-v2.0.0-feature_list.json` |
 | 核对分层架构、机制细节与排障指引 | `docs/design.md` |
@@ -62,11 +64,13 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.0.0
 | 核对本地 `link:` 安装、`<commit-sha>` 取值与 pnpm `allowBuilds` 处理 | `CONTRIBUTING.md` |
 | 核对开发命令、目录结构、提交约定、发布流程（含升版文档检查项）与运行期配置文件落盘位置 | `CONTRIBUTING.md` |
 | 核对自动 Release 触发规则、门禁与打包内容 | `.github/workflows/release.yml` |
-| 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html` |
+| 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html`、`docs/ui-demo/slim-ux-proposals-demo.html` |
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-07-v2.0.0-sparse-model-performance.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-07-v2.1.0-slim-resident-tools.md` |
+| v2.1.0 需求对齐与清单定稿交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.1.0-spec-and-plan.md` |
+| v2.0.0 交付与发布交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.0.0-sparse-model-performance.md` |
 | v2.0.0 需求对齐与清单定稿交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.0.0-spec-and-plan.md` |
 | v1.0.2 验收与归档交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v1.0.2-acceptance.md` |
 | v1.0.2 实现与独立 Review 交接（已由上一行接棒） | `docs/handoffs/2026-12-07-session-event-api-migration.md` |

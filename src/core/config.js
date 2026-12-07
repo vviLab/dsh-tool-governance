@@ -17,7 +17,7 @@ export const SCHEMA_VERSION = 1;
 export const MODES = Object.freeze(['passthrough', 'governance', 'preset-only']);
 
 /** Per-tool states inside `governance`. */
-export const TOOL_STATES = Object.freeze(['resident', 'deferred', 'disabled']);
+export const TOOL_STATES = Object.freeze(['resident', 'slim', 'deferred', 'disabled']);
 
 /** Governance scope over subagents (`fork-only` default, or `all`). */
 export const SUBAGENT_SCOPES = Object.freeze(['fork-only', 'all']);

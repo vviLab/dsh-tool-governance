@@ -1,0 +1,290 @@
+/**
+ * Local slim-resident tool descriptions (`tool-governance-slim.json`).
+ *
+ * Stores user-authored or AI-drafted concise top-level `description` overrides
+ * for `slim` resident tools, alongside an adjustable `maxLength` code-point cap
+ * and the SHA-256 hash of each tool's normalized original description to detect
+ * upstream changes safely.
+ * @module tool-governance/core/slim
+ */
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { setOwn } from './config.js';
+import { codePointLength, isValidToolName } from './summaries.js';
+
+/** Supported slim descriptions file schema version. */
+export const SLIM_SCHEMA_VERSION = 1;
+
+/** Default single-entry code-point cap. */
+export const DEFAULT_SLIM_MAX_LENGTH = 400;
+
+/** Minimum allowed configurable code-point cap. */
+export const MIN_SLIM_MAX_LENGTH = 80;
+
+/** Maximum allowed configurable code-point cap. */
+export const MAX_SLIM_MAX_LENGTH = 1200;
+
+/** Soft UI hint threshold (original top-level description chars) for suggesting slimming. */
+export const SLIM_RECOMMEND_MIN_DESC = 600;
+
+/** Batch size for one slim drafting LLM request. */
+export const SLIM_DRAFT_BATCH = 8;
+
+const HEX_SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * Resolve the slim descriptions file path for one profile directory.
+ * @param {string | undefined} profileDir - `ctx.profileContext.dir` when available.
+ * @param {string | undefined} profileName - `ctx.profileContext.name`.
+ * @param {string} home - DSH home directory.
+ * @returns {string} absolute slim descriptions path.
+ */
+export function slimPath(profileDir, profileName, home) {
+  if (typeof profileDir === 'string' && profileDir.length > 0) {
+    return join(profileDir, 'tool-governance-slim.json');
+  }
+  const name = typeof profileName === 'string' && profileName.length > 0 ? profileName : 'web';
+  return join(home, 'profiles', name, 'tool-governance-slim.json');
+}
+
+/**
+ * Normalize a user-authored or drafted slim description: strip control
+ * characters (keeping newlines and tabs), normalize line endings, and trim.
+ * @param {unknown} text - raw text.
+ * @returns {string} cleaned description.
+ */
+export function normalizeDescription(text) {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim();
+}
+
+/**
+ * Compute the SHA-256 fingerprint of a tool's original description after
+ * collapsing whitespace runs so harmless formatting differences do not spuriously
+ * invalidate entries while real wording changes always do.
+ * @param {unknown} text - original tool top-level description.
+ * @returns {string} 64-char lowercase hex SHA-256 digest.
+ */
+export function hashSourceDescription(text) {
+  const normalized = normalizeDescription(typeof text === 'string' ? text : '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return createHash('sha256').update(normalized, 'utf8').digest('hex');
+}
+
+/**
+ * Whether a value is a valid 64-char lowercase hex SHA-256 digest.
+ * @param {unknown} value - candidate hash.
+ * @returns {boolean} true when valid.
+ */
+export function isValidSourceHash(value) {
+  return typeof value === 'string' && HEX_SHA256.test(value);
+}
+
+/**
+ * Validate and resolve a `maxLength` setting.
+ * @param {unknown} value - candidate limit.
+ * @returns {{ maxLength: number, valid: boolean, warning?: string }} resolved cap.
+ */
+export function resolveSlimMaxLength(value) {
+  if (value === undefined || value === null) {
+    return { maxLength: DEFAULT_SLIM_MAX_LENGTH, valid: true };
+  }
+  if (typeof value === 'number' && Number.isInteger(value) && value >= MIN_SLIM_MAX_LENGTH && value <= MAX_SLIM_MAX_LENGTH) {
+    return { maxLength: value, valid: true };
+  }
+  return {
+    maxLength: DEFAULT_SLIM_MAX_LENGTH,
+    valid: false,
+    warning: `slim maxLength ${JSON.stringify(value)} is outside [${MIN_SLIM_MAX_LENGTH}, ${MAX_SLIM_MAX_LENGTH}]; using ${DEFAULT_SLIM_MAX_LENGTH}`,
+  };
+}
+
+/**
+ * Whether an entry matches the current original description hash.
+ * @param {{ description?: string, sourceHash?: string } | undefined | null} entry - stored entry.
+ * @param {string} currentSourceHash - SHA-256 of the tool's current original description.
+ * @returns {'ready' | 'stale' | 'missing'} status.
+ */
+export function slimEntryStatus(entry, currentSourceHash) {
+  if (!entry || typeof entry.description !== 'string' || entry.description.trim().length === 0) return 'missing';
+  if (!isValidSourceHash(entry.sourceHash) || entry.sourceHash !== currentSourceHash) return 'stale';
+  return 'ready';
+}
+
+/**
+ * System prompt for drafting concise top-level tool descriptions.
+ * @param {number} [maxLength] - code-point cap.
+ * @returns {string} prompt text.
+ */
+export function slimDraftPrompt(maxLength = DEFAULT_SLIM_MAX_LENGTH) {
+  const cap = resolveSlimMaxLength(maxLength).maxLength;
+  return [
+    '你在为 DeepSeek Harness 的常驻工具优化顶层 description（参数 JSON Schema 保持原样，不修改参数定义）。',
+    `规则：不超过 ${cap} 个字符（Unicode 码点）；高信噪比，优先保留「核心用途 + 适用/触发条件 + 关键约束或禁区」；删去冗长示例、重复客套与废话；严禁杜撰原描述不存在的参数、模式或能力；不重复工具名。`,
+    '只输出一个 JSON 对象，键是工具名，值是精简后的 description 字符串，不要任何解释或代码块。',
+  ].join('\n');
+}
+
+/**
+ * Read `tool-governance-slim.json` synchronously. Missing files return an empty
+ * store; malformed or newer-schema files degrade cleanly without overwriting.
+ * @param {string} path - slim store path.
+ * @returns {{ maxLength: number, entries: Record<string, { description: string, sourceHash: string }>, warnings: string[], exists: boolean, readable: boolean, corrupt: boolean }}
+ */
+export function readSlimDescriptions(path) {
+  const empty = {
+    maxLength: DEFAULT_SLIM_MAX_LENGTH,
+    entries: {},
+    warnings: [],
+    exists: false,
+    readable: true,
+    corrupt: false,
+  };
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return empty;
+    return {
+      ...empty,
+      exists: true,
+      readable: false,
+      corrupt: true,
+      warnings: [`cannot read slim descriptions file ${path}: ${error?.message ?? error}`],
+    };
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    return {
+      ...empty,
+      exists: true,
+      corrupt: true,
+      warnings: [`slim descriptions file ${path} is not valid JSON: ${error?.message ?? error}`],
+    };
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ...empty,
+      exists: true,
+      corrupt: true,
+      warnings: [`slim descriptions file ${path} must be a JSON object`],
+    };
+  }
+  if (raw.schemaVersion !== SLIM_SCHEMA_VERSION) {
+    return {
+      ...empty,
+      exists: true,
+      corrupt: true,
+      warnings: [`slim descriptions schemaVersion ${JSON.stringify(raw.schemaVersion)} is not supported (${SLIM_SCHEMA_VERSION})`],
+    };
+  }
+  const warnings = [];
+  const cap = resolveSlimMaxLength(raw.maxLength);
+  if (cap.warning) warnings.push(cap.warning);
+  const entries = {};
+  if (raw.entries !== undefined) {
+    if (raw.entries === null || typeof raw.entries !== 'object' || Array.isArray(raw.entries)) {
+      warnings.push('slim descriptions "entries" is not an object; ignored');
+    } else {
+      for (const [name, item] of Object.entries(raw.entries)) {
+        if (!isValidToolName(name)) continue;
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+        const description = normalizeDescription(item.description);
+        if (description.length === 0) continue;
+        const sourceHash = isValidSourceHash(item.sourceHash) ? item.sourceHash : '';
+        setOwn(entries, name, { description, sourceHash });
+      }
+    }
+  }
+  return {
+    maxLength: cap.maxLength,
+    entries,
+    warnings,
+    exists: true,
+    readable: true,
+    corrupt: false,
+  };
+}
+
+/**
+ * Atomically write `tool-governance-slim.json`. Removes the file when there are
+ * no entries and `maxLength` is back to default.
+ * @param {string} path - slim store path.
+ * @param {{ maxLength?: number, entries?: Record<string, { description: string, sourceHash: string }> }} data - store data.
+ * @returns {{ maxLength: number, entries: Record<string, { description: string, sourceHash: string }> }} persisted data.
+ */
+export function writeSlimDescriptions(path, data = {}) {
+  const cap = resolveSlimMaxLength(data.maxLength);
+  if (!cap.valid) {
+    throw new Error(`maxLength must be an integer in [${MIN_SLIM_MAX_LENGTH}, ${MAX_SLIM_MAX_LENGTH}]`);
+  }
+  const entries = {};
+  const rawEntries = data.entries && typeof data.entries === 'object' ? data.entries : {};
+  for (const name of Object.keys(rawEntries).sort()) {
+    if (!isValidToolName(name)) continue;
+    const item = rawEntries[name];
+    if (!item || typeof item !== 'object') continue;
+    const description = normalizeDescription(item.description);
+    if (description.length === 0) continue;
+    const sourceHash = isValidSourceHash(item.sourceHash) ? item.sourceHash : '';
+    setOwn(entries, name, { description, sourceHash });
+  }
+
+  if (Object.keys(entries).length === 0 && cap.maxLength === DEFAULT_SLIM_MAX_LENGTH) {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // ignore missing file
+    }
+    return { maxLength: cap.maxLength, entries };
+  }
+
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true });
+  const payload = `${JSON.stringify({
+    schemaVersion: SLIM_SCHEMA_VERSION,
+    maxLength: cap.maxLength,
+    entries,
+  }, null, 2)}\n`;
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  let fd;
+  try {
+    fd = openSync(tmp, 'wx', 0o600);
+    writeSync(fd, payload, null, 'utf8');
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, path);
+    try {
+      const dfd = openSync(dir, 'r');
+      try { fsyncSync(dfd); } finally { closeSync(dfd); }
+    } catch {
+      // Directory fsync is best-effort on non-POSIX filesystems.
+    }
+  } catch (error) {
+    if (fd !== undefined) try { closeSync(fd); } catch {}
+    try { unlinkSync(tmp); } catch {}
+    throw error;
+  }
+  return { maxLength: cap.maxLength, entries };
+}
+
+/**
+ * Validate a single candidate slim description against `maxLength`.
+ * @param {string} description - normalized candidate text.
+ * @param {number} maxLength - active code-point cap.
+ * @returns {string | null} error message, or null when acceptable.
+ */
+export function validateSlimDescription(description, maxLength) {
+  const len = codePointLength(description);
+  if (len === 0) return 'slim description must not be empty';
+  if (len > maxLength) return `slim description exceeds maxLength (${len} > ${maxLength})`;
+  return null;
+}

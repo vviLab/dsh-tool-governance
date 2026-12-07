@@ -301,6 +301,7 @@ test('measure extracts governanceQuality across native tool/call+result and PTC 
     'firstTotalTokens',
     'governanceQuality',
     'session',
+    'slimResident',
     'toolCalls',
     'toolCount',
   ]);
@@ -383,4 +384,48 @@ test('measure governanceQuality avoids Chinese 未注册 false positives and cov
     rejectedCount: 0,
     unknownToolErrors: 2,
   });
+});
+
+test('measure reports slimResident active, stale and savedDescChars while keeping existing fields compatible', () => {
+  const events = [
+    {
+      type: 'request/header',
+      data: {
+        tools: [
+          { name: 'read_file', description: '按路径分段读取文件。', parameters: { type: 'object', properties: {} } },
+          { name: 'grep_search', description: 'Original verbose description after upstream update', parameters: { type: 'object', properties: {} } },
+        ],
+      },
+    },
+  ];
+  const res = measure(events, 'slim-session', {
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { read_file: 'slim', grep_search: 'slim', missing_tool: 'slim' } },
+      },
+    },
+    slim: {
+      maxLength: 400,
+      entries: {
+        read_file: { description: '按路径分段读取文件。', sourceHash: 'a'.repeat(64) },
+        grep_search: { description: '旧版精简检索。', sourceHash: 'b'.repeat(64) },
+      },
+    },
+    originalDescriptions: {
+      read_file: 'A'.repeat(200),
+    },
+  });
+  assert.equal(res.carrier, 'native');
+  assert.equal(res.toolCount, 2);
+  assert.deepEqual(res.slimResident, {
+    configuredCount: 3,
+    activeCount: 1,
+    staleCount: 2,
+    savedDescChars: 200 - Array.from('按路径分段读取文件。').length,
+  });
+
+  // Without slim/policy options, slimResident defaults to zeros cleanly.
+  const empty = measure(events, 'no-slim');
+  assert.deepEqual(empty.slimResident, { configuredCount: 0, activeCount: 0, staleCount: 0, savedDescChars: 0 });
 });

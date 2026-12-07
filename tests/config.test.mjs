@@ -174,3 +174,18 @@ test('package exports the locale meta and icon the host Plugin Manager reads', (
   const icon = readFileSync(new URL('../icon.svg', import.meta.url), 'utf8');
   assert.match(icon, /^<svg[^>]+viewBox="0 0 24 24"/u);
 });
+
+test('four-state TOOL_STATES accepts slim sparsely while preserving schemaVersion 1', () => {
+  assert.deepEqual(validatePresetBody({ mode: 'governance', tools: { read_file: 'slim', job_list: 'deferred', legacy: 'disabled', keep_me: 'resident' } }), []);
+  const { policy, warnings } = normalizePolicy({
+    schemaVersion: SCHEMA_VERSION,
+    presets: {
+      standard: {
+        mode: 'governance',
+        tools: { read_file: 'slim', keep_me: 'resident', job_list: 'deferred', legacy: 'disabled' },
+      },
+    },
+  });
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(policy.presets.standard.tools, { read_file: 'slim', job_list: 'deferred', legacy: 'disabled' });
+});

@@ -123,8 +123,8 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
   });
 
   const scopedTools = agent => ({
-    getAll: () => [...agentVisible(agent)].map(name => defOf(name)).filter(Boolean),
-    get: name => defOf(name),
+    getAll: () => [...agentVisible(agent)].map(name => ownOfAgent(agent.id).get(name) ?? defOf(name)).filter(Boolean),
+    get: name => ownOfAgent(agent.id).get(name) ?? defOf(name),
     register: tool => {
       ownOfAgent(agent.id).set(tool.name, tool);
       emit('tools/change');
@@ -166,7 +166,7 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
       // in the real host: `get` answers for the restricted view, not the preset.
       get: (name, scope) => (scope === undefined
         ? unscopedGet(name)
-        : (denyByAgent.get(scope.id)?.has(name) === true ? undefined : defOf(name))),
+        : (ownOfAgent(scope.id).get(name) ?? (denyByAgent.get(scope.id)?.has(name) === true ? undefined : defOf(name)))),
       register: tool => {
         definitions.set(tool.name, tool);
         registered.add(tool.name);
@@ -3641,6 +3641,264 @@ test('tg_load_tools description prioritizes precise names loading and reserves c
     assert.match(loaderDef.parameters.properties.names.description, /优先使用/);
     assert.match(loaderDef.parameters.properties.clusters.description, /仅当确需整套配套能力时使用/);
     assert.match(loaderDef.parameters.properties.clusters.description, /整簇展开不受 20 项限制/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('slim-descriptions routes enforce text-before-enable gate and expose slim metadata in /state', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    host.definitions.set('read', {
+      name: 'read',
+      description: 'Read a file from disk with many verbose usage examples and caveats that take up hundreds of characters.',
+      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    });
+    apply(host.ctx, {});
+    const route = host.routes[0];
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await route.handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return { status: res.status, json: JSON.parse(res.body) };
+    };
+
+    // Gate: enabling `slim` without saved slim description must fail with 400.
+    const blocked = await call('PUT', '/presets/standard', {
+      mode: 'governance',
+      tools: { read: 'slim', workflow: 'deferred' },
+    });
+    assert.equal(blocked.status, 400);
+    assert.match(blocked.json.error, /requires a saved slim description/);
+
+    // Save slim description with adjustable maxLength.
+    const savedSlim = await call('PUT', '/slim-descriptions', {
+      maxLength: 200,
+      entries: { read: '按绝对路径读取文件内容。' },
+    });
+    assert.equal(savedSlim.status, 200);
+    assert.equal(savedSlim.json.maxLength, 200);
+    assert.equal(savedSlim.json.entries.read.description, '按绝对路径读取文件内容。');
+
+    // Now enabling `slim` succeeds.
+    const allowed = await call('PUT', '/presets/standard', {
+      mode: 'governance',
+      tools: { read: 'slim', workflow: 'deferred' },
+    });
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.json.preset.tools.read, 'slim');
+
+    // /state exposes slim overview and row-level slim fields.
+    const st = await call('GET', '/state');
+    assert.equal(st.status, 200);
+    assert.equal(st.json.slim.maxLength, 200);
+    const std = st.json.presets.find(p => p.id === 'standard');
+    const readRow = std.rows.find(r => r.name === 'read');
+    assert.equal(readRow.state, 'slim');
+    assert.equal(readRow.slimEligible, true);
+    assert.equal(readRow.slimStatus, 'ready');
+    assert.equal(readRow.slimChars, Array.from('按绝对路径读取文件内容。').length);
+    assert.ok(readRow.slimSavedChars > 0);
+    assert.equal(std.metrics.slimCount, 1);
+    assert.equal(std.metrics.slimSavedChars, readRow.slimSavedChars);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('slim runtime shadowing unwraps origin, preserves schema and shared guidance, covers PTC, and disposes cleanly', async () => {
+  for (const kind of ['native', 'ptc']) {
+    const host = makeHost({
+      kind,
+      policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { read: 'slim', workflow: 'deferred' } } } },
+    });
+    try {
+      const execFn = () => 'ok';
+      const sharedGuidance = { section: 'tool:fs', text: names => `FS guidance: ${names.join(',')}` };
+      const rawRead = {
+        name: 'read',
+        description: 'Verbose raw read description for origin unwrapping test.',
+        parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        execute: execFn,
+        guidance: sharedGuidance,
+      };
+      // Simulate an EnvironmentToolRegistry wrapper with `origin` pointing to rawRead.
+      const envWrappedRead = Object.create(Object.prototype, {
+        ...Object.getOwnPropertyDescriptors(rawRead),
+        origin: { value: rawRead, enumerable: true, configurable: true, writable: false },
+        environmentWrapped: { value: true, enumerable: true, configurable: true, writable: false },
+      });
+      host.definitions.set('read', envWrappedRead);
+
+      const { createHash } = await import('node:crypto');
+      const sourceHash = createHash('sha256').update(rawRead.description, 'utf8').digest('hex');
+      writeFileSync(join(host.dir, 'tool-governance-slim.json'), JSON.stringify({
+        schemaVersion: 1,
+        maxLength: 400,
+        entries: { read: { description: '精简读取文件。', sourceHash } },
+      }));
+
+      apply(host.ctx, {});
+      const agent = await host.createAgentAsync('a1');
+      const shadowed = agent.ctx.tools.get('read', agent);
+      assert.ok(shadowed !== undefined, `${kind}: shadowed read must be registered in agent scope`);
+      assert.equal(shadowed.description, '精简读取文件。');
+      assert.equal(shadowed.origin, rawRead, `${kind}: origin must point to unwrapped raw definition`);
+      assert.equal(shadowed.environmentWrapped, undefined, `${kind}: wrapper property must not be double-copied`);
+      assert.deepEqual(shadowed.parameters, rawRead.parameters);
+      assert.equal(shadowed.execute, execFn);
+      assert.equal(shadowed.guidance, sharedGuidance);
+
+      // Disposing the agent cleans up the shadow registration.
+      host.emit('agent/disposed', { agent });
+      const afterDispose = agent.ctx.tools.get('read', agent);
+      assert.notEqual(afterDispose?.description, '精简读取文件。');
+    } finally {
+      host.dispose();
+    }
+  }
+});
+
+test('dynamic description getter tools are ineligible for slim and stale disk hashes fail-safe to original', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { read: 'slim', edit: 'slim' } } } },
+  });
+  try {
+    // `edit` has a dynamic getter description.
+    const dynamicEdit = {
+      name: 'edit',
+      get description() { return 'Dynamic cwd-dependent description'; },
+      parameters: { type: 'object', properties: {} },
+    };
+    host.definitions.set('edit', dynamicEdit);
+    // `read` has a stale hash on disk.
+    writeFileSync(join(host.dir, 'tool-governance-slim.json'), JSON.stringify({
+      schemaVersion: 1,
+      maxLength: 400,
+      entries: { read: { description: '旧版精简文案', sourceHash: '0'.repeat(64) } },
+    }));
+
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+
+    // Neither dynamic getter nor stale hash should be shadowed.
+    assert.equal(agent.ctx.tools.get('read', agent).description, 'desc of read');
+    assert.equal(agent.ctx.tools.get('edit', agent).description, 'Dynamic cwd-dependent description');
+
+    const route = host.routes[0];
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await route.handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return { status: res.status, json: JSON.parse(res.body) };
+    };
+
+    const rejectDyn = await call('PUT', '/slim-descriptions', { entries: { edit: '试图精简动态工具' } });
+    assert.equal(rejectDyn.status, 400);
+    assert.match(rejectDyn.json.error, /dynamic description getter/);
+
+    const st = await call('GET', '/state');
+    const std = st.json.presets.find(p => p.id === 'standard');
+    const editRow = std.rows.find(r => r.name === 'edit');
+    const readRow = std.rows.find(r => r.name === 'read');
+    assert.equal(editRow.slimEligible, false);
+    assert.equal(editRow.slimIneligibleReason, 'dynamic-description');
+    assert.equal(readRow.slimStatus, 'stale');
+    assert.ok(st.json.slim.staleNames.includes('read'));
+    assert.ok(std.warnings.some(w => w.includes('原文已变更')));
+  } finally {
+    host.dispose();
+  }
+});
+
+test('POST /slim-descriptions/draft drafts candidate slim descriptions via LLM without writing disk', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: {} } } },
+  });
+  try {
+    // Wire a mock llm + agentDefaultModel on host.ctx.
+    const origGet = host.ctx.get;
+    host.ctx.get = key => {
+      if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) };
+      if (key === 'llm') {
+        return {
+          async *stream() {
+            yield { type: 'text-delta', text: JSON.stringify({ read: '按路径读取文件内容，支持分段。' }) };
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          },
+        };
+      }
+      return origGet(key);
+    };
+    apply(host.ctx, {});
+    const route = host.routes[0];
+    const res = fakeResponse();
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/slim-descriptions/draft', {
+      preset: 'standard',
+      names: ['read'],
+      maxLength: 200,
+    }), res);
+    assert.equal(res.status, 200);
+    const json = JSON.parse(res.body);
+    assert.equal(json.ok, true);
+    assert.equal(json.maxLength, 200);
+    assert.equal(json.drafts.read, '按路径读取文件内容，支持分段。');
+    assert.equal(existsSync(join(host.dir, 'tool-governance-slim.json')), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('review regressions: /initialize enforces slim gate, onPresetSelected clears old shadows, and PUT /slim-descriptions guards corrupt/future files', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { read: 'slim' } },
+        minimal: { mode: 'passthrough' },
+      },
+    },
+  });
+  try {
+    const { createHash } = await import('node:crypto');
+    const sourceHash = createHash('sha256').update('desc of read', 'utf8').digest('hex');
+    writeFileSync(join(host.dir, 'tool-governance-slim.json'), JSON.stringify({
+      schemaVersion: 1,
+      maxLength: 400,
+      entries: { read: { description: '精简 read。', sourceHash } },
+    }));
+    apply(host.ctx, {});
+    const route = host.routes[0];
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await route.handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return { status: res.status, json: JSON.parse(res.body) };
+    };
+
+    // 1. POST /initialize must enforce the slim gate (edit has no slim description).
+    const initBlocked = await call('POST', '/initialize', {
+      presets: { standard: { mode: 'governance', tools: { edit: 'slim' } } },
+    });
+    assert.equal(initBlocked.status, 400);
+    assert.match(initBlocked.json.error, /requires a saved slim description/);
+
+    // 2. Switching preset from governance(slim) to passthrough clears old slim shadow.
+    const agent = await host.createAgentAsync('a1');
+    assert.equal(agent.ctx.tools.get('read', agent).description, '精简 read。');
+    host.emit('agent-preset/selected', agent.session.id, 'minimal');
+    assert.equal(agent.ctx.tools.get('read', agent).description, 'desc of read');
+
+    // 3. PUT /slim-descriptions rejects unknown tool with no original description.
+    const noOrig = await call('PUT', '/slim-descriptions', { entries: { totally_unknown_tool: '文案' } });
+    assert.equal(noOrig.status, 400);
+    assert.match(noOrig.json.error, /no original description/);
+
+    // 4. PUT /slim-descriptions refuses to overwrite a newer-schema file (409).
+    const futurePayload = JSON.stringify({ schemaVersion: 99, maxLength: 400, entries: {} });
+    writeFileSync(join(host.dir, 'tool-governance-slim.json'), futurePayload);
+    const conflict = await call('PUT', '/slim-descriptions', { maxLength: 300 });
+    assert.equal(conflict.status, 409);
+    assert.equal(readFileSync(join(host.dir, 'tool-governance-slim.json'), 'utf8'), futurePayload);
   } finally {
     host.dispose();
   }

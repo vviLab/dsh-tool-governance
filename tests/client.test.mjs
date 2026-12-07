@@ -411,7 +411,7 @@ test('an exempt row keeps the five-column layout with a disabled tri-state contr
   // missing control would each shrink it and shift every preceding column.
   assert.match(
     source,
-    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 56px 56px 72px 120px/,
+    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 56px 56px 72px 164px/,
   );
 
   const [normalControl, exemptControl] = rowNodes.map(node => node.props.children[4]);
@@ -559,9 +559,10 @@ test('governance panel splits policy and summary sub-views and drops the redunda
   });
 
   const subtabs = collect(element, node => node.props?.className === 'dsh-tg-subtab');
-  assert.equal(subtabs.length, 2);
+  assert.equal(subtabs.length, 3);
   assert.ok(textOf(subtabs[0]).includes('工具列表'));
-  assert.ok(textOf(subtabs[1]).includes('按需目录（1）'));
+  assert.ok(textOf(subtabs[1]).includes('精简描述（0）'));
+  assert.ok(textOf(subtabs[2]).includes('按需目录（1）'));
 
   const toolRows = collect(element, node => node.props?.className === 'dsh-tg-tool');
   assert.equal(toolRows.length, 1);
@@ -570,11 +571,13 @@ test('governance panel splits policy and summary sub-views and drops the redunda
   // Both panes are mounted, but only the active one is in flow; the policy
   // pane used to stay visible and pushed the summary editor below the fold.
   const panes = collect(element, node => node.props?.['data-pane'] !== undefined);
-  assert.equal(panes.length, 2);
+  assert.equal(panes.length, 3);
   assert.equal(panes[0].props['data-pane'], 'policy');
   assert.equal(panes[0].props.style.display, 'flex');
-  assert.equal(panes[1].props['data-pane'], 'summaries');
+  assert.equal(panes[1].props['data-pane'], 'slim');
   assert.equal(panes[1].props.style.display, 'none');
+  assert.equal(panes[2].props['data-pane'], 'summaries');
+  assert.equal(panes[2].props.style.display, 'none');
 
   const text = textOf(element);
   // No row-level 已配置 badge survives; the text only remains in a filter
@@ -2887,4 +2890,296 @@ test('regular panel 套用推荐 button applies v2.0.0 frequency-first recommend
     low_sample_long: 'deferred',
     up_tool: 'disabled',
   });
+});
+
+test('four-state governance rows gate slim on ready descriptions and deduct slimSavedChars from residentChars', async () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { draftMetrics, presetStats } = exported.__test;
+  const rows = [
+    { name: 'read_file', chars: 1800, descriptionChars: 1100, state: 'slim', slimEligible: true, slimStatus: 'ready', slimChars: 100, slimSavedChars: 1000, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
+    { name: 'edit_file', chars: 2000, descriptionChars: 1300, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+    { name: 'dyn_tool', chars: 1200, descriptionChars: 800, state: 'resident', slimEligible: false, slimIneligibleReason: 'dynamic-description', slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+    { name: 'job_list', chars: 1000, descriptionChars: 600, state: 'deferred', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
+  ];
+  const m = draftMetrics(rows, { read_file: 'slim', job_list: 'deferred' });
+  assert.equal(m.residentCount, 3);
+  assert.equal(m.slimCount, 1);
+  assert.equal(m.slimSavedChars, 1000);
+  // 1800 - 1000 + 2000 + 1200 = 4000
+  assert.equal(m.residentChars, 4000);
+  const ps = presetStats({ mode: 'governance', rows, catalog: { chars: 200 } }, { mode: 'governance', tools: { read_file: 'slim', job_list: 'deferred' }, keep: [], keepPrefixes: [] });
+  assert.equal(ps.residentCount, 3);
+  assert.equal(ps.slimCount, 1);
+  assert.equal(ps.slimSavedChars, 1000);
+  assert.equal(ps.residentChars, 4000);
+  assert.equal(ps.totalChars, 6000);
+
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-07T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: { read_file: { description: '精简读文件', sourceHash: 'a'.repeat(64) } }, staleNames: [], warnings: [] },
+    scan: { scanned: true, toolCount: 4, totalChars: 6000, sessions: 5 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      metrics: { toolCount: 4, totalChars: 6000, residentChars: 4000, slimCount: 1, slimSavedChars: 1000, deferredChars: 1000, disabledChars: 0, upstreamChars: 0, catalogChars: 200, netSaving: 0.33 },
+    }],
+  });
+
+  const segGroups = collect(element, node => typeof node.type === 'function' && node.props?.ariaLabel !== undefined);
+  const readSeg = segGroups.find(node => node.props?.ariaLabel === 'read_file 策略');
+  const editSeg = segGroups.find(node => node.props?.ariaLabel === 'edit_file 策略');
+  const dynSeg = segGroups.find(node => node.props?.ariaLabel === 'dyn_tool 策略');
+  const findSlimBtn = seg => collect(seg.type(seg.props), n => n.type === 'button' && textOf(n) === '精简')[0];
+
+  assert.deepEqual([...readSeg.props.options], ['resident', 'slim', 'deferred', 'disabled']);
+  assert.equal(findSlimBtn(readSeg).props.disabled, false);
+  // Proposal A: eligible tools without slim copy stay clickable in draft mode;
+  // only truly ineligible tools (dynamic-description / exempt / reserved) stay disabled.
+  assert.equal(findSlimBtn(editSeg).props.disabled, false);
+  assert.match(findSlimBtn(editSeg).props.title, /精简描述/);
+  assert.equal(findSlimBtn(dynSeg).props.disabled, true);
+  assert.match(findSlimBtn(dynSeg).props.title, /动态 description getter/);
+
+  const clusterSeg = segGroups.find(node => node.props?.ariaLabel === '核心 工具簇策略');
+  assert.deepEqual([...clusterSeg.props.options], ['resident', 'slim', 'deferred', 'disabled']);
+
+  const slimPane = collect(element, node => node.props?.['data-pane'] === 'slim')[0];
+  assert.ok(slimPane !== undefined, 'slim descriptions pane must be rendered');
+  const limitInput = collect(slimPane, node => node.type === 'input' && node.props?.['aria-label'] === '精简描述单条上限')[0];
+  assert.equal(limitInput.props.value, '400');
+  const textareas = collect(slimPane, node => node.type === 'textarea');
+  assert.ok(textareas.length >= 2, 'eligible recommended tools should render editable textareas');
+  const pendingFilterBtn = collect(slimPane, node => node.type === 'button' && textOf(node).startsWith('待补齐'))[0];
+  assert.ok(pendingFilterBtn !== undefined, 'slim pane must expose 待补齐 filter');
+});
+
+test('Proposal A: selecting slim on unready tools gates policy save and exposes batch pending-slim CTA', async () => {
+  const rows = [
+    { name: 'bash', chars: 900, descriptionChars: 650, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+    { name: 'edit', chars: 1100, descriptionChars: 750, state: 'resident', slimEligible: true, slimStatus: 'stale', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+    { name: 'dyn_tool', chars: 1200, descriptionChars: 800, state: 'resident', slimEligible: false, slimIneligibleReason: 'dynamic-description', slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+  ];
+  const statePayload = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-07T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: { edit: { description: '旧版编辑描述', sourceHash: '0'.repeat(64) } }, staleNames: ['edit'], warnings: [] },
+    scan: { scanned: true, toolCount: 3, totalChars: 3200, sessions: 5 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      metrics: { toolCount: 3, totalChars: 3200, residentChars: 3200, slimCount: 0, slimSavedChars: 0, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+    }],
+  };
+
+  const requests = [];
+  let sawPendingBadges = 0;
+  let sawSaveDisabled = false;
+  let sawPendingCards = [];
+
+  await renderPanel(statePayload, [
+    // Step 1: batch-select slim via cluster header
+    tree => {
+      const clusterSeg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === '核心 工具簇策略')[0];
+      if (!clusterSeg) return false;
+      clusterSeg.props.onChange('slim');
+      return true;
+    },
+    // Step 2: verify badges + save gate + click one-click jump CTA
+    tree => {
+      const pendingBadges = collect(tree, node => node.type === 'button' && textOf(node) === '待补文案 →');
+      sawPendingBadges = pendingBadges.length;
+      const floatBar = collect(tree, node => node.props?.className === 'dsh-tg-float-bar')[0];
+      if (!floatBar) return false;
+      const saveBtn = collect(floatBar, node => node.type === 'button' && textOf(node) === '保存')[0];
+      sawSaveDisabled = saveBtn?.props?.disabled === true;
+      const gotoPendingBtn = collect(floatBar, node => node.type === 'button' && textOf(node).includes('去补齐 2 条精简文案'))[0];
+      if (!gotoPendingBtn) return false;
+      gotoPendingBtn.props.onClick();
+      return true;
+    },
+    // Step 3: verify pending filter shows only bash & edit, fill bash textarea (edit already has text)
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      if (!slimPane || slimPane.props.style?.display === 'none') return false;
+      const pendingCards = collect(slimPane, node => node.props?.['data-slim-row'] !== undefined);
+      sawPendingCards = pendingCards.map(c => c.props['data-slim-row']);
+      const bashInput = collect(slimPane, node => node.type === 'textarea' && node.props?.['aria-label'] === 'bash 精简描述')[0];
+      if (!bashInput) return false;
+      bashInput.props.onChange({ target: { value: '执行 shell 命令并返回输出。' } });
+      return true;
+    },
+    // Step 4: click "保存文案并生效策略" to batch-save slim descriptions and commit policy
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const commitBtn = collect(slimPane, node => node.type === 'button' && textOf(node) === '保存文案并生效策略')[0];
+      if (!commitBtn || commitBtn.props.disabled) return false;
+      commitBtn.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  assert.equal(sawPendingBadges, 2, 'bash and edit should show clickable 待补文案 → badge while dyn_tool is skipped');
+  assert.equal(sawSaveDisabled, true, 'policy save button must be disabled while pending slim descriptions exist');
+  assert.deepEqual(sawPendingCards, ['bash', 'edit']);
+
+  const slimPut = requests.find(r => r.method === 'PUT' && r.url.endsWith('/slim-descriptions'));
+  assert.ok(slimPut !== undefined, 'must submit batch PUT /slim-descriptions');
+  assert.equal(typeof slimPut.body, 'string', 'PUT /slim-descriptions body must be JSON-stringified');
+  const slimPayload = JSON.parse(slimPut.body);
+  assert.equal(slimPayload.entries.bash, '执行 shell 命令并返回输出。');
+  assert.equal(slimPayload.entries.edit, '旧版编辑描述');
+
+  const presetPut = requests.find(r => r.method === 'PUT' && r.url.endsWith('/presets/standard'));
+  assert.ok(presetPut !== undefined, 'must commit preset policy after saving slim descriptions');
+  const presetPayload = JSON.parse(presetPut.body);
+  assert.equal(presetPayload.tools.bash, 'slim');
+  assert.equal(presetPayload.tools.edit, 'slim');
+  assert.equal(presetPayload.tools.dyn_tool, undefined, 'ineligible dynamic-description tool must not be marked slim');
+});
+
+test('Proposal A review regressions: single slim save preserves dirty policy draft, stale rows disable slim, and AI draft chunks > 8 tools', async () => {
+  const manyRows = Array.from({ length: 10 }, (_, idx) => ({
+    name: `tool_${idx}`,
+    chars: 900,
+    descriptionChars: 700,
+    state: 'resident',
+    slimEligible: true,
+    slimStatus: 'missing',
+    slimChars: null,
+    slimSavedChars: 0,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    configured: false,
+  }));
+  manyRows.push({
+    name: 'ghost_tool',
+    chars: 500,
+    descriptionChars: 400,
+    state: 'deferred',
+    slimEligible: true,
+    slimStatus: 'missing',
+    slimChars: null,
+    slimSavedChars: 0,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: true,
+    configured: true,
+  });
+
+  const statePayload = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-07T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: {}, staleNames: [], warnings: [] },
+    scan: { scanned: true, toolCount: 11, totalChars: 9500, sessions: 5 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows: manyRows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: manyRows }],
+      metrics: { toolCount: 11, totalChars: 9500, residentChars: 9000, slimCount: 0, slimSavedChars: 0, deferredChars: 500, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+    }],
+  };
+
+  const requests = [];
+  let ghostSlimDisabled = false;
+  let dirtyPreservedAfterSingleSave = false;
+
+  await renderPanel(statePayload, [
+    // Step 1: verify stale row disables slim; mark tool_0 and tool_1 as slim in draft
+    tree => {
+      const ghostSeg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'ghost_tool 策略')[0];
+      if (!ghostSeg) return false;
+      const ghostSlimBtn = collect(ghostSeg.type(ghostSeg.props), n => n.type === 'button' && textOf(n) === '精简')[0];
+      ghostSlimDisabled = ghostSlimBtn.props.disabled === true;
+      const t0Seg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'tool_0 策略')[0];
+      t0Seg.props.onChange('slim');
+      return true;
+    },
+    tree => {
+      const t1Seg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'tool_1 策略')[0];
+      t1Seg.props.onChange('slim');
+      return true;
+    },
+    // Step 2: switch to slim tab (recommend filter shows all 10 eligible tools) and trigger batch AI draft (>8 chunking)
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const allBtn = collect(slimPane, node => node.type === 'button' && textOf(node) === '全部可遮蔽')[0];
+      allBtn.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const batchAiBtn = collect(slimPane, node => node.type === 'button' && textOf(node).startsWith('批量 AI 起草'))[0];
+      batchAiBtn.props.onClick();
+      return true;
+    },
+    // Step 3: edit tool_0 and click single-row 保存文案; verify dirty policy draft (tool_1 still pending) is preserved
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const t0Input = collect(slimPane, node => node.type === 'textarea' && node.props?.['aria-label'] === 'tool_0 精简描述')[0];
+      t0Input.props.onChange({ target: { value: '精简后的 tool_0 描述' } });
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const t0Card = collect(slimPane, node => node.props?.['data-slim-row'] === 'tool_0')[0];
+      const saveOneBtn = collect(t0Card, node => node.type === 'button' && textOf(node) === '保存文案')[0];
+      saveOneBtn.props.onClick();
+      return true;
+    },
+    tree => {
+      const floatBar = collect(tree, node => node.props?.className === 'dsh-tg-float-bar')[0];
+      dirtyPreservedAfterSingleSave = floatBar !== undefined && textOf(floatBar).includes('策略未保存');
+      return true;
+    },
+  ], {}, requests);
+
+  assert.equal(ghostSlimDisabled, true, 'stale tool row must disable slim option');
+  assert.equal(dirtyPreservedAfterSingleSave, true, 'saving a single slim description must preserve unsaved policy draft');
+
+  const draftPosts = requests.filter(r => r.method === 'POST' && r.url.endsWith('/slim-descriptions/draft'));
+  assert.equal(draftPosts.length, 2, '10 tools must be chunked into 2 POST /slim-descriptions/draft calls (8 + 2)');
+  assert.equal(JSON.parse(draftPosts[0].body).names.length, 8);
+  assert.equal(JSON.parse(draftPosts[1].body).names.length, 2);
 });

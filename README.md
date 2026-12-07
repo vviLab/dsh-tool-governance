@@ -28,9 +28,9 @@ DeepSeek Harness（DSH）的「工具精简与按需加载」插件。
 只需要 `dsh` 命令，不需要额外安装 GitHub CLI（`gh`）或手动下载压缩包：
 
 ```bash
-# 1. 一键安装当前最新正式版（v2.0.0）
+# 1. 一键安装当前最新正式版（v2.1.0）
 # 默认网页版使用 web；如果你使用的是其他配置环境，请把 web 换成对应的 profile 名称
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.0.0/dsh-tool-governance-2.0.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.0/dsh-tool-governance-2.1.0.tgz
 
 # 2. （可选）确认是否安装成功：输出里能看到 id: tool-governance 即表示已就绪
 dsh --profile web --dump-config
@@ -40,7 +40,7 @@ dsh --profile web --dump-config
 
 > **放心试用**：在你主动点「保存」之前，插件处于待命状态，不会隐藏或改动任何工具。
 >
-> 当前命令对应最新正式版 `v2.0.0`；后续若有新版本，可在 [Releases 页面](https://github.com/vviLab/dsh-tool-governance/releases) 查看版本号并替换链接。更多安装方式见 [安装、升级与卸载](#安装升级与卸载)，开发者本地源码安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+> 当前命令对应最新正式版 `v2.1.0`；后续若有新版本，可在 [Releases 页面](https://github.com/vviLab/dsh-tool-governance/releases) 查看版本号并替换链接。更多安装方式见 [安装、升级与卸载](#安装升级与卸载)，开发者本地源码安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 它解决什么问题
 
@@ -71,7 +71,7 @@ DSH 里的每个 AI 角色（Agent Preset）都可以独立选择一种模式，
 | 模式 | 效果说明 | 适用范围 |
 | --- | --- | --- |
 | **直通**（`passthrough`） | 保持原样，不隐藏任何工具 | 所有角色 |
-| **治理**（`governance`） | 把工具分成「常驻 / 按需 / 禁用」三档；设为「按需」的工具平时只留在目录里，AI 需要时自动展开，展开后在当前对话内一直可用 | 所有角色 |
+| **治理**（`governance`） | 把工具分成「常驻 / 精简 / 按需 / 禁用」四档：高频但原说明过长的工具可直接在列表或分组头点选「精简」，再一键前往「精简描述」批量手写或 AI 起草简版说明（参数定义 100% 不动）并保存生效；冷门工具设为「按需」留在目录里按需展开，展开后在当前对话内一直可用 | 所有角色 |
 | **仅保留预设自带**（`preset-only`） | 只保留该角色原本自带的工具和你手动放行的白名单工具，其余扩展工具全部关闭 | 仅普通模式角色（以代码执行方式调用工具的 PTC 角色不支持，界面会自动禁止选择） |
 
 ### 其他亮点
@@ -96,16 +96,16 @@ DSH 里的每个 AI 角色（Agent Preset）都可以独立选择一种模式，
 | **正式版安装包（推荐）** | 绝大多数用户 | 直接拉取打包好的正式版，速度最快、版本固定 |
 | **GitHub 版本标签** | 习惯从源码标签安装的用户 | 按版本标签从 GitHub 直接拉取，同样无需手动下载 |
 
-**方式一：安装正式版安装包（推荐，当前最新 `v2.0.0`）**
+**方式一：安装正式版安装包（推荐，当前最新 `v2.1.0`）**
 
 ```bash
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.0.0/dsh-tool-governance-2.0.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.0/dsh-tool-governance-2.1.0.tgz
 ```
 
 **方式二：从 GitHub 版本标签安装**
 
 ```bash
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.0.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.1.0
 ```
 
 > 如需在本地开发或用隔离环境试装，请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [docs/install-and-rollback.md](docs/install-and-rollback.md)。
@@ -121,8 +121,8 @@ dsh --profile web --dump-config   # 输出中应包含 id: tool-governance
 ### 升级与卸载
 
 ```bash
-# 升级：将下方 2.0.0 替换为 Releases 页的新版本号，再执行一次 add 即可覆盖升级，不需要先卸载
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.0.0/dsh-tool-governance-2.0.0.tgz
+# 升级：将下方 2.1.0 替换为 Releases 页的新版本号，再执行一次 add 即可覆盖升级，不需要先卸载
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.0/dsh-tool-governance-2.1.0.tgz
 
 # 卸载：移除插件及其配置挂载
 dsh plugin --profile web remove dsh-tool-governance
@@ -154,6 +154,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/install-and-rollback.md](docs/install-and-rollback.md)：隔离环境试装、验证与完整回退步骤
 - [docs/design.md](docs/design.md)：内部架构、普通 / PTC 双模式原理、缓存保护与排障指南
 - [docs/spec.md](docs/spec.md)：v1.0.0 产品与技术规格说明
+- [docs/product-specs/v2.1-slim-resident-tools.md](docs/product-specs/v2.1-slim-resident-tools.md)：v2.1.0 精简常驻工具定义（四态渐进式披露）独立规格
 - [docs/product-specs/v2.0-sparse-model-performance.md](docs/product-specs/v2.0-sparse-model-performance.md)：v2.0.0 稀疏模型性能治理与质量可观测独立规格
 - [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html)：可直接在浏览器打开的设置界面交互原型（支持浅色 / 深色主题切换）
 - [AGENTS.md](AGENTS.md)：项目开发边界、工程禁区与实测命令

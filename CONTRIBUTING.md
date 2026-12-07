@@ -7,7 +7,7 @@
 本插件零构建、零外部运行时依赖，基于 Node.js 原生测试运行器：
 
 ```bash
-# 全部单元、集成与客户端渲染测试（当前 266 条，数量随修复增长，以实际输出为准）
+# 全部单元、集成与客户端渲染测试（当前 281 条，数量随修复增长，以实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、目录体积与首轮 token 占用
@@ -47,13 +47,14 @@ npm run measure -- --latest
 
 ## 配置与运行期文件
 
-设置页的所有操作落盘到 `~/.dsh/profiles/<profile>/` 下的四个文件（除状态文件外均为 `schemaVersion: 1` 的 JSON）。文件不存在时默认全员直通；删除 `tool-governance.json` 即回到未初始化状态。
+设置页的所有操作落盘到 `~/.dsh/profiles/<profile>/` 下的五个文件（除状态文件外均为 `schemaVersion: 1` 的 JSON）。文件不存在时默认全员直通；删除 `tool-governance.json` 即回到未初始化状态。
 
 | 文件 | 作用与生效时机 |
 | --- | --- |
-| `tool-governance.json` | 各 Preset 的治理模式、工具三态、白名单与子代理范围；写入前自动备份为 `.bak` |
-| `tool-governance-summaries.json` | 本地工具摘要与分簇导语覆盖表；仅对新会话生效，运行中会话保持冻结 |
-| `tool-governance-draft.json` | AI 起草摘要时选用的模型与长度挡位（紧凑 / 标准 / 详细）偏好 |
+| `tool-governance.json` | 各 Preset 的治理模式、工具四态（`resident` / `slim` / `deferred` / `disabled`）、白名单与子代理范围；写入前自动备份为 `.bak` |
+| `tool-governance-summaries.json` | 本地按需目录摘要与分簇导语覆盖表；仅对新会话生效，运行中会话保持冻结 |
+| `tool-governance-slim.json` | 本地精简常驻工具顶层描述覆盖表、可调上限 `maxLength`（默认 400）与原文 SHA-256 指纹；仅对新会话生效，原文变更自动回退原版 |
+| `tool-governance-draft.json` | AI 起草摘要与精简描述时选用的模型路线与摘要长度挡位（紧凑 / 标准 / 详细）偏好 |
 | `tool-governance-state.json` | 会话恢复的兜底状态缓存；仅在事件日志不可读时回退使用（最多 200 个主会话） |
 
 ## 提交约定

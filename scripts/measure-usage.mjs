@@ -14,6 +14,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { decodeZstdFrames } from '../src/core/sessions.js';
+import { policyPath, readPolicy } from '../src/core/config.js';
+import { normalizeDescription, readSlimDescriptions, slimPath } from '../src/core/slim.js';
 
 const CATALOG_HEADING_RE = /(?:^|\n)(## 按需加载工具目录)(?:\n|$)/u;
 const CATALOG_MARKER = '以下工具的完整定义未在本次会话中常驻';
@@ -142,7 +144,7 @@ function measureSdkInBlock(block) {
   return tail.trimEnd().length;
 }
 
-export function measure(events, path) {
+export function measure(events, path, options = {}) {
   let carrier = 'unknown';
   let declaredTools = [];
   let firstSystemBlocks;
@@ -247,6 +249,55 @@ export function measure(events, path) {
     }
   }
 
+  const slimResident = {
+    configuredCount: 0,
+    activeCount: 0,
+    staleCount: 0,
+    savedDescChars: 0,
+  };
+  const policyPresets = options?.policy?.presets;
+  const slimEntries = options?.slim?.entries;
+  if (policyPresets && typeof policyPresets === 'object') {
+    const configuredSlim = new Set();
+    for (const [presetId, presetCfg] of Object.entries(policyPresets)) {
+      if (options.preset && presetId !== options.preset) continue;
+      if (presetCfg?.mode !== 'governance' || !presetCfg.tools || typeof presetCfg.tools !== 'object') continue;
+      for (const [toolName, toolState] of Object.entries(presetCfg.tools)) {
+        if (toolState === 'slim') configuredSlim.add(toolName);
+      }
+    }
+    slimResident.configuredCount = configuredSlim.size;
+    const declaredByName = new Map(declaredTools.filter(t => typeof t?.name === 'string').map(t => [t.name, t]));
+    const origDescs = options?.originalDescriptions ?? {};
+    for (const toolName of configuredSlim) {
+      const entry = slimEntries && Object.hasOwn(slimEntries, toolName) ? slimEntries[toolName] : undefined;
+      const slimText = normalizeDescription(entry?.description ?? '');
+      const declared = declaredByName.get(toolName);
+      if (slimText.length === 0) {
+        slimResident.staleCount += 1;
+        continue;
+      }
+      if (declared !== undefined) {
+        const declaredDesc = normalizeDescription(declared.description ?? '');
+        if (declaredDesc === slimText) {
+          slimResident.activeCount += 1;
+          const origDesc = typeof origDescs[toolName] === 'string' ? origDescs[toolName] : '';
+          if (origDesc.length > 0) {
+            slimResident.savedDescChars += Math.max(0, Array.from(origDesc).length - Array.from(slimText).length);
+          }
+        } else {
+          slimResident.staleCount += 1;
+        }
+      } else if (carrier !== 'native') {
+        slimResident.activeCount += 1;
+        const origDesc = typeof origDescs[toolName] === 'string' ? origDescs[toolName] : '';
+        if (origDesc.length > 0) {
+          slimResident.savedDescChars += Math.max(0, Array.from(origDesc).length - Array.from(slimText).length);
+        }
+      }
+    }
+  }
+
   return {
     session: path,
     carrier,
@@ -264,6 +315,7 @@ export function measure(events, path) {
       rejectedCount,
       unknownToolErrors,
     },
+    slimResident,
   };
 }
 
@@ -321,6 +373,8 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--session=')) out.session = takeEquals(arg, '--session=');
     else if (arg === '--home') { out.home = takeValue('--home', i); i += 1; }
     else if (arg.startsWith('--home=')) out.home = takeEquals(arg, '--home=');
+    else if (arg === '--profile') { out.profile = takeValue('--profile', i); i += 1; }
+    else if (arg.startsWith('--profile=')) out.profile = takeEquals(arg, '--profile=');
     else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`unknown argument ${arg}`);
   }
@@ -351,7 +405,12 @@ async function main() {
         return [];
       }
     });
-  const result = measure(events, path);
+  const policyRes = readPolicy(policyPath(undefined, args.profile, args.home));
+  const slimRes = readSlimDescriptions(slimPath(undefined, args.profile, args.home));
+  const result = measure(events, path, {
+    policy: policyRes.exists && !policyRes.corrupt ? policyRes.policy : undefined,
+    slim: slimRes.exists && !slimRes.corrupt ? slimRes : undefined,
+  });
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
     return;
@@ -367,6 +426,8 @@ async function main() {
   console.log(`tool calls        ${JSON.stringify(result.toolCalls)}`);
   const q = result.governanceQuality;
   console.log(`gov quality       loads=${q.loadCalls} clusters=${q.clusterLoadCalls} loaded=${q.loadedTools} rejected=${q.rejectedCount} unknownErr=${q.unknownToolErrors}`);
+  const sr = result.slimResident;
+  console.log(`slim resident     configured=${sr.configuredCount} active=${sr.activeCount} stale=${sr.staleCount} savedDescChars=${sr.savedDescChars}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
