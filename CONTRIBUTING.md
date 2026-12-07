@@ -70,7 +70,7 @@ npm run measure -- --latest
 
 | 条件 | 行为 |
 | --- | --- |
-| 推送 `main` 且 `package.json` 的 `version` 高于最新 Release | 依次执行 `npm test`、`npm pack`，创建带自动生成说明的 Release 与 `v<version>` 标签，并附上 `dsh-tool-governance-<version>.tgz` |
+| 推送 `main` 且 `package.json` 的 `version` 高于最新 Release | 依次执行 `npm test`、`npm pack`，从 [CHANGELOG.md](CHANGELOG.md) 截取对应版本段落作为 Release 正文（缺失时自动回退按 commit 汇总）并附上 `Full Changelog` 链接，创建 Release 与 `v<version>` 标签，附上 `dsh-tool-governance-<version>.tgz` |
 | 版本号与最新 Release 相同 | 跳过发布（`npm test` 仍会执行） |
 | 版本号低于最新 Release | 以 `::error::` 中止，工作流失败 |
 | 仓库尚无 Release | 直接发布 |
@@ -78,9 +78,10 @@ npm run measure -- --latest
 发布步骤（升版提交前须同批完成以下检查项）：
 
 1. 修改 `package.json` 的 `version`（例如升至 `X.Y.Z`）。
-2. **同步更新文档中的最新正式版命令**：将 [README.md](README.md)（快速开始、安装、升级）、[docs/install-and-rollback.md](docs/install-and-rollback.md)（2.1 / 2.2 安装命令）与 [AGENTS.md](AGENTS.md)（常用命令）中的版本号统一更新为 `vX.Y.Z` / `X.Y.Z`；安装命令只使用 `dsh` 命令（Release `.tgz` URL 或 `github:` 标签），不引入 `gh` CLI。因为 `README.md` 会随 `npm pack` 打入 Release 产物，必须在推送升版提交前同步完成。
-3. **核查 `README.md` 面向非技术用户的可读性**：若本版本新增或调整了用户可见能力，更新 `README.md` 时须使用非技术出身用户能够理解的通俗语言（讲清价值、操作步骤与限制，避免堆砌内部工程术语，同时保持事实与实测数据准确）；维护者向与内部实现细节写入 `CONTRIBUTING.md` 或 `docs/`。
-4. 本地运行 `npm test` 确认全绿后，提交并推送到 `main`，由自动工作流创建 `vX.Y.Z` Release 并附上 `.tgz` 产物。
+2. **更新 [CHANGELOG.md](CHANGELOG.md)**：在顶部新增 `## [vX.Y.Z] - YYYY-MM-DD` 节，用面向使用者的通俗语言写清本版本新增、修复与优化项（自动发布工作流会直接截取此节作为 GitHub Release 正文；即使漏写也会自动回退按 commit 汇总，不会阻断发版）。
+3. **同步更新文档中的最新正式版命令**：将 [README.md](README.md)（快速开始、安装、升级）、[docs/install-and-rollback.md](docs/install-and-rollback.md)（2.1 / 2.2 安装命令）与 [AGENTS.md](AGENTS.md)（常用命令）中的版本号统一更新为 `vX.Y.Z` / `X.Y.Z`；安装命令只使用 `dsh` 命令（Release `.tgz` URL 或 `github:` 标签），不引入 `gh` CLI。因为 `README.md` 会随 `npm pack` 打入 Release 产物，必须在推送升版提交前同步完成。
+4. **核查 `README.md` 面向非技术用户的可读性**：若本版本新增或调整了用户可见能力，更新 `README.md` 时须使用非技术出身用户能够理解的通俗语言（讲清价值、操作步骤与限制，避免堆砌内部工程术语，同时保持事实与实测数据准确）；维护者向与内部实现细节写入 `CONTRIBUTING.md` 或 `docs/`。
+5. 本地运行 `npm test` 确认全绿后，提交并推送到 `main`，由自动工作流创建 `vX.Y.Z` Release 并附上 `.tgz` 产物。
 
 补充说明：
 

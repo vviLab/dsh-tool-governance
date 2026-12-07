@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 准备 Node.js 22
         uses: actions/setup-node@v4
@@ -82,6 +84,16 @@ jobs:
           echo "已生成 $tarball，内容如下："
           tar -tzf "$tarball" | sort
 
+      - name: 生成 Release Notes（优先截取 CHANGELOG.md，缺失时回退 commit 汇总）
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          node scripts/extract-release-notes.mjs \
+            --version "${{ steps.version.outputs.version }}" \
+            --latest "${{ steps.version.outputs.latest }}" \
+            --repo "${{ github.repository }}" \
+            > release-notes.md
+          cat release-notes.md
+
       - name: 创建 GitHub Release
         if: steps.version.outputs.publish == 'true'
         env:
@@ -91,4 +103,4 @@ jobs:
             "${{ steps.pack.outputs.tarball }}" \
             --target "${GITHUB_SHA}" \
             --title "v${{ steps.version.outputs.version }}" \
-            --generate-notes
+            --notes-file release-notes.md

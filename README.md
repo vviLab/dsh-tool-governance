@@ -123,6 +123,7 @@ dsh plugin --profile web remove dsh-tool-governance
 
 ## 相关文档
 
+- [CHANGELOG.md](CHANGELOG.md) — 各版本面向使用者的更新日志
 - [docs/install-and-rollback.md](docs/install-and-rollback.md) — 隔离环境试装、验证与完整回退
 - [docs/design.md](docs/design.md) — 架构设计、native/PTC 机制、缓存保护与排障
 - [docs/spec.md](docs/spec.md) — v1.0.0 产品与技术规格
