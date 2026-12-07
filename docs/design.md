@@ -2,11 +2,11 @@
 
 > **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）。所有机制与行号均核对自本仓库 `src/` 当前源码与 259 条自动化测试（`npm test` 实测），不含本地私有环境数据。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（频次感知推荐、常驻暴露工具数与软阈值提示、精准加载引导及 `measure-usage.mjs` 质量指标，独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）。所有机制与行号均核对自本仓库 `src/` 当前源码与 266 条自动化测试（`npm test` 实测），不含本地私有环境数据。
 
 ## 1. 系统分层与数据流
 
-本插件采用「核心纯函数 + Host Cordis 运行时 + 零构建 Web 客户端」三层解耦架构，不修改 DSH 上游源码且零独立 `node_modules` 依赖。
+本插件采用「核心纯函数 + Host Cordis 运行时 + 零构建 Web 客户端」三层解耦架构，不修改 DSH 上游源码且零独立 `node_modules` 依赖，面向「降低无关工具噪声以提升稀疏/轻量模型工具选择与推理表现」与「降低上下文占用并保护 Prompt Cache」双目标。
 
 | 层级 | 关键文件 | 核心职责 |
 | --- | --- | --- |
@@ -105,7 +105,7 @@
 | 模型在 `governance` 模式下直接调用折叠工具报 `UNKNOWN_TOOL` | 模型绕过 `tg_load_tools` 直接调用了未解锁工具，或自定义提示词引导直调 | 确认当前会话系统提示包含 `tool-governance:catalog` 且对应 `tool:*` 静态段已撤回；检查 `src/core/policy.js#L569-L606` 的工具组映射是否覆盖该工具 |
 | PTC 预设下无法切换「仅自带工具（`preset-only`）」 | PTC 预设运行时无法枚举预设自带绑定，配置层主动收敛防止误屏蔽全部工具 | 属预期保护行为；如需收窄 PTC 工具集，使用 `governance` 模式按需折叠对应工具或簇 |
 | 摘要模型起草失败并提示无 JSON 正文 | 推理模型将输出令牌预算耗尽在思考阶段，导致正文为空 | 检查 `PUT /draft-route` 所选模型是否可用，或切至较小批量挡位（`detailed` 为 12 条/批）；实现已内置空正文时 `reasoningEffort: off` 单次重试 [src/index.js#L560-L674] |
-| 面板状态列看不到某个工具是否已解锁 | 状态列只渲染配置事实（「豁免」「自管」），不显示任何运行态信息 [src/client.js#L1654-L1662] | 以本会话的请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
+| 面板状态列看不到某个工具是否已解锁 | 状态列只渲染配置事实（「豁免」「自管」），不显示任何运行态信息 [src/client.js#L1715-L1722] | 以本会话的请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
 | 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1426]） | 属预期；如需让旧会话也折叠，只能关闭该会话或重启宿主 |
 | 把工具从常驻改为按需后，存活会话下一轮请求不再带该工具 | 钉住集合在 attach 时冻结：attach 时该工具仍是常驻、不在钉住集合内，配置改为按需后即被折叠（`disabled` 更是无条件进 `deny`） | 属预期：配置变更即时作用于存活会话；请新建会话验证最新策略 |
 

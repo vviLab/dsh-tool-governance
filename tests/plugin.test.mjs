@@ -3626,3 +3626,22 @@ test('a readable empty readEvents() result does not fall back to the persisted s
     host.dispose();
   }
 });
+
+test('tg_load_tools description prioritizes precise names loading and reserves clusters for full-cluster needs', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1');
+    const loaderDef = host.loaderFor(agent);
+    assert.ok(loaderDef !== undefined, 'tg_load_tools must be registered');
+    assert.match(loaderDef.description, /优先传入目标工具名（names，单批最多 20 项）精准加载/);
+    assert.match(loaderDef.description, /仅当任务确需同一簇内整套配套能力时再传工具簇标识（clusters，整簇展开不受 20 项限制）/);
+    assert.match(loaderDef.parameters.properties.names.description, /优先使用/);
+    assert.match(loaderDef.parameters.properties.clusters.description, /仅当确需整套配套能力时使用/);
+    assert.match(loaderDef.parameters.properties.clusters.description, /整簇展开不受 20 项限制/);
+  } finally {
+    host.dispose();
+  }
+});

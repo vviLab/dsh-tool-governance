@@ -7,9 +7,9 @@
 
 DeepSeek Harness（DSH）的「工具精简与按需加载」插件。
 
-当你在 DSH 里装了很多插件和外部工具（如 MCP 服务）时，AI 每次开口前都得先把所有工具的详细说明书读一遍——既挤占对话空间，又增加无谓消耗。这个插件会把平时很少用到的工具先「收进一份轻巧的目录」，等 AI 真需要时再按需展开；全程不破坏对话缓存，还支持为不同的 AI 角色（预设 / Preset）分别设置不同的精简方案。
+当你在 DSH 里装了很多插件和外部工具（如 MCP 服务）时，AI 每次开口前都得先把所有工具的详细说明书读一遍——不仅挤占对话空间、增加无谓消耗，还会让稀疏或轻量模型在几十上百个无关工具里「挑花眼」，影响选工具与推理表现。这个插件会把平时很少用到的工具先「收进一份轻巧的目录」，等 AI 真需要时再按需精准展开；全程不破坏对话缓存，还支持为不同的 AI 角色（预设 / Preset）分别设置不同的精简方案。
 
-如果你在 DSH 中装了不少扩展工具，希望对话更轻快、更省额度，同时又能按角色灵活控制哪些工具可用，这个插件就是为你准备的。
+如果你在 DSH 中装了不少扩展工具，希望**AI 选工具更准、对话更轻快、额度更省**，同时又能按角色灵活控制哪些工具可用，这个插件就是为你准备的。
 
 ## 目录
 
@@ -28,9 +28,9 @@ DeepSeek Harness（DSH）的「工具精简与按需加载」插件。
 只需要 `dsh` 命令，不需要额外安装 GitHub CLI（`gh`）或手动下载压缩包：
 
 ```bash
-# 1. 一键安装当前最新正式版（v1.0.1）
+# 1. 一键安装当前最新正式版（v2.0.0）
 # 默认网页版使用 web；如果你使用的是其他配置环境，请把 web 换成对应的 profile 名称
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.0.0/dsh-tool-governance-2.0.0.tgz
 
 # 2. （可选）确认是否安装成功：输出里能看到 id: tool-governance 即表示已就绪
 dsh --profile web --dump-config
@@ -40,13 +40,13 @@ dsh --profile web --dump-config
 
 > **放心试用**：在你主动点「保存」之前，插件处于待命状态，不会隐藏或改动任何工具。
 >
-> 当前命令对应最新正式版 `v1.0.1`；后续若有新版本，可在 [Releases 页面](https://github.com/vviLab/dsh-tool-governance/releases) 查看版本号并替换链接。更多安装方式见 [安装、升级与卸载](#安装升级与卸载)，开发者本地源码安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+> 当前命令对应最新正式版 `v2.0.0`；后续若有新版本，可在 [Releases 页面](https://github.com/vviLab/dsh-tool-governance/releases) 查看版本号并替换链接。更多安装方式见 [安装、升级与卸载](#安装升级与卸载)，开发者本地源码安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 它解决什么问题
 
-- **工具越多，AI 开场负担越重**：你在 DSH 中装的插件和外部工具越多，每次对话开场带给 AI 的「工具说明书」就越厚。哪怕这次只是简单聊两句，PDF 解析、定时任务、后台管理这类很少用到的工具说明也会照单全收，持续挤占对话记忆空间；就连原本想保持轻量的极简角色（如 `minimal`），默认也会背上全部工具。
+- **工具越多，AI 越容易挑花眼，开场负担也越重**：你在 DSH 中装的插件和外部工具越多，每次对话开场带给 AI 的「工具说明书」就越厚。哪怕这次只是简单聊两句，PDF 解析、定时任务、后台管理这类很少用到的工具说明也会照单全收，不仅持续挤占对话记忆空间，还会干扰稀疏或轻量模型判断该用哪个工具；就连原本想保持轻量的极简角色（如 `minimal`），默认也会背上全部工具。
 - **为什么不能每轮临时删减**：如果每一轮对话都按当下话题临时增删工具，就像每次说话前都重新排版说明书，会导致 AI 之前记住的对话缓存（Prompt Cache）频繁失效，反而变慢、变贵。
-- **本插件的做法**：在对话一开始就固定一份轻巧的「工具目录」（冷门工具只保留名字和一句话简介），常用工具随时待命，冷门工具先收起来，等 AI 真的用到时再当场展开完整说明。这样既大幅减负，又保护了缓存命中率，而且完全不改动 DSH 原程序。
+- **本插件的做法**：在对话一开始就固定一份轻巧的「工具目录」（冷门工具只保留名字和一句话简介），常用工具随时待命，冷门工具先收起来，等 AI 真的用到时再优先按名称精准展开。这样既减少无关工具干扰、提升选工具准确度，又大幅减负并保护缓存命中率，而且完全不改动 DSH 原程序。
 
 ### 实测效果
 
@@ -78,7 +78,7 @@ DSH 里的每个 AI 角色（Agent Preset）都可以独立选择一种模式，
 
 - **省空间也不伤缓存**：工具目录在对话开始时就固定下来，对话中途只增不减，不破坏对话缓存（Prompt Cache）。
 - **默认零改动，出错也安全**：装好后在保存方案前不会动任何工具；万一配置文件意外损坏，会自动安全兜底（启动时按默认不干预运行，运行中则保持已生效规则不变），不会覆写你的原文件，也不会让 DSH 无法使用。
-- **全图形化操作，实时看效果**：内置 3 步新手向导，自动帮你盘点常用和冷门工具并给出保守推荐；调整任何开关都会实时算出预计省下多少字数，确认后再保存，不满意随时放弃。
+- **全图形化操作，实时看数量与省空间**：内置 3 步新手向导，优先根据你的历史使用频率自动推荐哪些工具常驻、哪些按需折叠（历史样本不足时自动保守回退）；页面会同时显示「常驻工具数」和预计省下的字数，在按需模式下常驻工具超过 20 个时会给出温和提醒（不阻断保存），确认后再保存，不满意随时放弃。
 - **轻量无负担**：零外部依赖、零编译步骤，不改动 DSH 本体程序，随时可以一键卸载。
 - **同时兼容两种调用模式**：无论是直接调用工具的普通角色（native），还是通过代码统一调用工具的高级角色（PTC），都能正常生效。
 
@@ -96,16 +96,16 @@ DSH 里的每个 AI 角色（Agent Preset）都可以独立选择一种模式，
 | **正式版安装包（推荐）** | 绝大多数用户 | 直接拉取打包好的正式版，速度最快、版本固定 |
 | **GitHub 版本标签** | 习惯从源码标签安装的用户 | 按版本标签从 GitHub 直接拉取，同样无需手动下载 |
 
-**方式一：安装正式版安装包（推荐，当前最新 `v1.0.1`）**
+**方式一：安装正式版安装包（推荐，当前最新 `v2.0.0`）**
 
 ```bash
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.0.0/dsh-tool-governance-2.0.0.tgz
 ```
 
 **方式二：从 GitHub 版本标签安装**
 
 ```bash
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v1.0.1
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.0.0
 ```
 
 > 如需在本地开发或用隔离环境试装，请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [docs/install-and-rollback.md](docs/install-and-rollback.md)。
@@ -121,8 +121,8 @@ dsh --profile web --dump-config   # 输出中应包含 id: tool-governance
 ### 升级与卸载
 
 ```bash
-# 升级：将下方 1.0.1 替换为 Releases 页的新版本号，再执行一次 add 即可覆盖升级，不需要先卸载
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
+# 升级：将下方 2.0.0 替换为 Releases 页的新版本号，再执行一次 add 即可覆盖升级，不需要先卸载
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.0.0/dsh-tool-governance-2.0.0.tgz
 
 # 卸载：移除插件及其配置挂载
 dsh plugin --profile web remove dsh-tool-governance
@@ -136,7 +136,7 @@ dsh plugin --profile web remove dsh-tool-governance
 
 1. **初始化向导**：第一次打开时，插件会帮你盘点当前装了哪些工具、平时哪些用得多，按角色给出一套保守的推荐方案。你可以直接确认生效，也可以先跳过（所有角色保持原样）。
 2. **策略配置**：选定一个角色后，可以切换它的模式，把各个工具分别设为「常驻」「按需」或「禁用」，也可以按功能分组一键批量调整；在「目录摘要」子页里，还能预览和微调目录里给 AI 看的简介文字。
-3. **数据统计**：一眼对比各个角色目前的模式、工具占用字数和净节省比例（已扣除目录本身的字数），点进单个角色还能看到占用最大的前 10 个工具。
+3. **数据统计**：一眼对比各个角色目前的模式、常驻工具数、工具占用字数和净节省比例（已扣除目录本身的字数），点进单个角色还能看到占用最大的前 10 个工具。
 
 所有改动都会先在页面里实时预览节省效果，点击保存才会真正生效，随时可以放弃修改。如果对话中会用到「子代理」，默认只对继承当前上下文的分叉子代理应用同一套精简方案（以保护缓存），你也可以按需改成对所有子代理生效。
 
@@ -154,6 +154,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/install-and-rollback.md](docs/install-and-rollback.md)：隔离环境试装、验证与完整回退步骤
 - [docs/design.md](docs/design.md)：内部架构、普通 / PTC 双模式原理、缓存保护与排障指南
 - [docs/spec.md](docs/spec.md)：v1.0.0 产品与技术规格说明
+- [docs/product-specs/v2.0-sparse-model-performance.md](docs/product-specs/v2.0-sparse-model-performance.md)：v2.0.0 稀疏模型性能治理与质量可观测独立规格
 - [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html)：可直接在浏览器打开的设置界面交互原型（支持浅色 / 深色主题切换）
 - [AGENTS.md](AGENTS.md)：项目开发边界、工程禁区与实测命令
 - [CONTRIBUTING.md](CONTRIBUTING.md)：本地开发命令、目录结构、运行期文件说明与发布流程

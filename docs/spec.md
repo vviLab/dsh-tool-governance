@@ -2,11 +2,11 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）。所有条款均与本仓库当前源码（`src/`）及 259 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）。所有条款均与本仓库当前源码（`src/`）及 266 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
-本插件面向 DeepSeek Harness（DSH）多工具环境，通过按 Preset 隔离的 opt-in 工具治理机制，在不破坏 Prompt Cache 前缀的前提下降低每轮请求的工具定义上下文体积。
+本插件面向 DeepSeek Harness（DSH）多工具环境，通过按 Preset 隔离的 opt-in 工具治理机制，兼顾「降低无关工具噪声以提升稀疏/轻量模型工具选择与推理表现」与「在不破坏 Prompt Cache 前缀的前提下降低每轮请求的工具定义上下文体积」双目标（v2.0.0 增量规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）。
 
 - **核心范围**：
   - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（三态按需披露）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L17]。
@@ -52,7 +52,7 @@
 
 - **冷启动与初始化向导**：`tool-governance.json` 不存在时跳过启动期扫描与预热，设置页默认展示可跳过的 3 步向导（环境盘点 → 按 Preset 保守推荐 → 确认生效），经 `POST /initialize` 单次原子写盘 [src/index.js#L1535-L1574] [src/index.js#L2340-L2401]。
 - **常规面板布局**：顶层为「策略配置 / 数据统计」互斥 Tab；策略配置顶部采用单行紧凑配置栏（Preset 下拉 + 治理开关 + 治理方式 + 子代理范围）；二级导航行左侧为「工具策略 / 目录摘要」，右侧内联两行草稿实时统计简报；存在未保存改动时底部浮现悬浮保存条，支持一键放弃改动 [src/client.js]。
-- **状态列语义**：状态列只渲染两枚配置事实徽标 ——「豁免」（注册在 agent 自有层，不受本插件治理）与「自管」（上游自管，由宿主按技能/状态放行，不受按需折叠治理）[src/client.js#L1654-L1662]。面板是 Preset 级配置面，不提供会话维度信息，因此不显示任何运行态徽标；判断单个会话是否已解锁须以该会话的请求头 / 上下文为准。失效配置（注册表中已不存在的名字）由顶部「清理失效（N）」按钮与计数体现，行级不再标注。
+- **状态列语义**：状态列只渲染两枚配置事实徽标 ——「豁免」（注册在 agent 自有层，不受本插件治理）与「自管」（上游自管，由宿主按技能/状态放行，不受按需折叠治理）[src/client.js#L1715-L1722]。面板是 Preset 级配置面，不提供会话维度信息，因此不显示任何运行态徽标；判断单个会话是否已解锁须以该会话的请求头 / 上下文为准。失效配置（注册表中已不存在的名字）由顶部「清理失效（N）」按钮与计数体现，行级不再标注。
 
 **规格结论**：所有 UI 交互均在草稿态实时计算指标，仅在用户显式点击保存或完成向导后通过鉴权 API 原子落盘。
 
@@ -86,7 +86,7 @@
 | 策略保存后提示成功但运行中会话目录未变 | 会话内目录摘要在 `attachAgent` 时冻结，避免改写系统提示前缀 [src/index.js#L1045-L1085] | 新建会话验证最新目录；确认无需求更改当前会话的冻结语义 |
 | 损坏策略文件导致治理未生效 | `readPolicy()` 在解析失败时降级为空策略且保留原文件 [src/core/config.js#L217-L254] | 检查 `/state` 的 `warnings` 与 `config.readable`，修复 JSON 语法后重新保存或从 `.bak` 还原 |
 | 面板在深色主题下出现白底白字 | 客户端样式引用了宿主未定义的 CSS 变量 | 运行 `npm test` 验证 `tests/client.test.mjs` 中的宿主主题变量防回归正则断言 |
-| 面板状态列看不到某个工具是否已解锁 | 状态列只渲染「豁免」「自管」两枚配置事实徽标，不显示运行态 [src/client.js#L1654-L1662] | 以本会话请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
+| 面板状态列看不到某个工具是否已解锁 | 状态列只渲染「豁免」「自管」两枚配置事实徽标，不显示运行态 [src/client.js#L1715-L1722] | 以本会话请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
 | 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1426]） | 属预期；如需旧会话也折叠，只能关闭该会话或重启宿主 |
 | 把工具从常驻改为按需后，存活会话下一轮请求不再带该工具 | 钉住集合在 attach 时冻结：attach 时该工具仍是常驻、不在钉住集合内，配置改为按需后即被折叠 | 属预期：配置变更即时作用于存活会话；请新建会话验证最新策略 |
 

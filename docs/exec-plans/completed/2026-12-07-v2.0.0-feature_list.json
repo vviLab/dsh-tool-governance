@@ -1,0 +1,102 @@
+{
+  "project": "dsh-tool-governance",
+  "milestone": "v2.0.0-sparse-model-performance",
+  "status": "completed",
+  "baselineCommit": "4cc6284",
+  "note": "独立规格见 docs/product-specs/v2.0-sparse-model-performance.md（范围、阈值、UI 原型同步与 v2.0.0 版本策略已于 2026-12-07 确认）。passes 仅在 steps 全部真实运行验收后才为 true。",
+  "features": [
+    {
+      "id": "F01",
+      "category": "ui-prototype",
+      "description": "Web 设置面板交互原型同步至 v2.0.0：更新 docs/ui-demo/settings-panel-demo.html，体现频次感知推荐口径、策略简报与数据统计页的「常驻暴露工具数」指标及 governance 下常驻 > 20 的温和非阻塞提示",
+      "steps": [
+        "更新 docs/ui-demo/settings-panel-demo.html 标题、版本标识与交互逻辑：策略简报与统计总览并列展示「常驻暴露工具数」，governance 下常驻 > 20 呈现非阻塞温和提示且保存按钮可用",
+        "同步向导步骤中的频次感知推荐示例逻辑与双目标文案",
+        "核对原型浅/深主题对比与交互切换正常（单文件无外链、无 JS 报错）"
+      ],
+      "passes": true,
+      "evidence": "已更新 docs/ui-demo/settings-panel-demo.html 至 v2.0.0：新增 heavy（22 常驻）演示预设、常驻暴露工具数（N/M）简报与数据统计列、governance 下常驻 > 20 温和非阻塞提示（保存按钮可用）、步骤 2 频次感知推荐实时表与 names 优先目录头。实测 grep -nE \"https?://\" 退出码 1（0 外链），vm.Script 校验 2 段内联脚本无语法错误。",
+      "blocker": ""
+    },
+    {
+      "id": "F02",
+      "category": "core-ui",
+      "description": "频次感知初始化向导推荐：src/client.js recommendedPolicy() 在 visibleSessions >= 3 时按 rate >= 0.2 保留常驻、rate < 0.2 一律推荐 deferred（含 < 300 字符短工具）；样本不足或无样本时回退 chars >= 300",
+      "steps": [
+        "在 src/client.js 实现频次优先 + 低样本回退的 recommendedPolicy()，豁免 reserved / exempt / upstream / stale",
+        "在 tests/client.test.mjs 新增自动化测试覆盖：高样本高频长工具保常驻、高样本低频短工具推荐 deferred、低样本（< 3）与无样本（null）回退 chars >= 300、豁免与自管行不被推荐折叠",
+        "运行 npm test 验证客户端测试全部通过"
+      ],
+      "passes": true,
+      "evidence": "在 src/client.js 实现频次优先 + 低样本回退的 recommendedPolicy()（RECOMMENDED_MIN_VISIBLE_SESSIONS=3、RECOMMENDED_RESIDENT_MIN_RATE=0.2），在 tests/client.test.mjs 新增高频长工具保常驻、低频短工具折叠、边界值、低样本/无样本回退及豁免/自管/失效跳过用例。实测 npm test：260/260 通过。",
+      "blocker": ""
+    },
+    {
+      "id": "F03",
+      "category": "core-ui",
+      "description": "面板常驻暴露工具数指标与软阈值提示：computeMetrics() 输出 residentCount 与 activeTotalCount，策略草稿简报与数据统计页并列展示常驻工具数；governance 下 residentCount > 20 显示温和非阻塞提示",
+      "steps": [
+        "在 src/client.js computeMetrics() 中准确计算 residentCount 与 activeTotalCount（覆盖 passthrough / governance / preset-only 三种模式，计入 reserved/exempt、排除 stale/upstream）",
+        "在策略配置简报与数据统计总览表并列渲染常驻工具数，并在 governance 模式且 residentCount > 20 时渲染温和非阻塞提示（不禁用保存按钮）",
+        "在 tests/client.test.mjs 验证三种模式下 residentCount 计数、> 20 提示出现且保存可用、<= 20 与非 governance 不提示、深浅主题 token 守护正则继续通过",
+        "运行 npm test 验证全部通过"
+      ],
+      "passes": true,
+      "evidence": "在 src/client.js 的 draftMetrics() 与 presetStats() 中新增 residentCount 与 activeTotalCount（覆盖 passthrough / governance / preset-only 三模式），在策略简报与数据统计总览及单预设卡片展示常驻工具数，并在 governance 下 residentCount > 20（SPARSE_MODEL_RESIDENT_SOFT_CAP=20）展示温和非阻塞提示（不禁用保存按钮）。tests/client.test.mjs 新增 2 组测试覆盖三模式计数、> 20 / <= 20 / passthrough 边界与保存可用性，npm test 262/262 全通过。",
+      "blocker": ""
+    },
+    {
+      "id": "F04",
+      "category": "core-policy",
+      "description": "目录与装载器精准加载引导：catalogText() 与 tg_load_tools 描述优先引导使用 names 精准加载，仅在确需整套配套能力时传 clusters，保持静态冻结与大簇豁免契约不变",
+      "steps": [
+        "更新 src/core/policy.js catalogText() 头部引导语与 src/core/loader-tool.js 描述文案",
+        "在 tests/policy.test.mjs 与 tests/plugin.test.mjs 验证新引导语生效且既有静态冻结、部分成功、大簇豁免 20 项上限契约无回归",
+        "运行 npm test 验证全部通过"
+      ],
+      "passes": true,
+      "evidence": "更新 src/core/policy.js catalogText() 与 src/core/loader-tool.js createLoaderTool() 描述，明确优先按 names 精准加载、仅确需整套配套能力时传 clusters，并保留 20 项上限与大簇豁免契约。在 tests/policy.test.mjs 与 tests/plugin.test.mjs 增补引导语与契约回归断言，npm test 263/263 全通过。",
+      "blocker": ""
+    },
+    {
+      "id": "F05",
+      "category": "observability",
+      "description": "会话质量侧观测：scripts/measure-usage.mjs 新增 governanceQuality（loadCalls / clusterLoadCalls / loadedTools / rejectedCount / unknownToolErrors），保持既有 JSON 字段 100% 向后兼容",
+      "steps": [
+        "在 scripts/measure-usage.mjs 的 measure() 中提取 native（tool/call + tool/result）与 PTC（tool/ptc-dispatch）双通道的 tg_load_tools 调用、clusters 使用、解锁去重数、rejected 计数与未知工具报错计数",
+        "在终端可读输出追加质量摘要行，--json 输出保留全部原有顶层字段并新增 governanceQuality",
+        "在 tests/measure-usage.test.mjs 新增用例覆盖 native/PTC、整簇加载、部分成功/rejected、UNKNOWN_TOOL 错误与零调用会话",
+        "在真实历史会话或验收样例会话上实跑 node scripts/measure-usage.mjs（含 --json）核对输出"
+      ],
+      "passes": true,
+      "evidence": "在 scripts/measure-usage.mjs 实现 native/PTC 双通道 governanceQuality 提取（loadCalls / clusterLoadCalls / loadedTools / rejectedCount / unknownToolErrors），保留全部旧字段并在终端输出追加 gov quality 摘要行。tests/measure-usage.test.mjs 增补 native、PTC、整簇、部分成功/rejected、UNKNOWN_TOOL 与零调用测试，npm test 264/264 全通过；实跑 node scripts/measure-usage.mjs --latest 及 --latest --json 命中真实会话（tools=28, unknownToolErrors=1）。",
+      "blocker": ""
+    },
+    {
+      "id": "F06",
+      "category": "docs-and-release",
+      "description": "双目标文档口径同步与 v2.0.0 升版准备：更新 README.md、docs/spec.md、docs/design.md、docs/install-and-rollback.md、AGENTS.md 与 package.json 版本号至 2.0.0",
+      "steps": [
+        "将 package.json version 升级至 2.0.0",
+        "同步 README.md（保持非技术用户可读）、docs/install-and-rollback.md 与 AGENTS.md 中的正式版安装/升级版本号为 v2.0.0 / 2.0.0（仅使用 dsh 命令，无 gh CLI）",
+        "在 README.md、docs/spec.md、docs/design.md 同步双目标定位与 v2.0.0 增量链接，核对全部 #L 源码行号引用准确"
+      ],
+      "passes": true,
+      "evidence": "package.json version 升至 2.0.0；README.md（保持非技术用户可读）、docs/install-and-rollback.md 与 AGENTS.md 正式版安装/升级命令同步至 v2.0.0 / 2.0.0（grep 校验 0 残留 1.0.1 且无 gh CLI）；README.md、docs/spec.md、docs/design.md 同步双目标定位与 v2.0.0 增量链接，并核对修正 docs/product-specs/v2.0-sparse-model-performance.md 全部 #L 源码行号。",
+      "blocker": ""
+    },
+    {
+      "id": "F07",
+      "category": "regression",
+      "description": "全量回归、独立只读 Review 与交接交付：npm test 全绿、node --check 通过、零历史只读 Subagent 独立 Review 闭环并产出本地交付 Handoff",
+      "steps": [
+        "运行 npm test 确认全部测试通过且退出码为 0，并对改动脚本执行 node --check 语法检查",
+        "调用零历史只读 Subagent 执行独立 Review（只审不改），修复所有确认缺陷并复测全绿",
+        "保留 docs/exec-plans/active/feature_list.json 供核查，并产出 docs/handoffs/2026-12-07-v2.0.0-sparse-model-performance.md 本地交付交接（不未经确认执行 git push）"
+      ],
+      "passes": true,
+      "evidence": "npm test 266/266 全绿（退出码 0），node --check 校验 src/client.js、src/core/policy.js、src/core/loader-tool.js、scripts/measure-usage.mjs 退出码 0；已由零历史只读 Subagent（conversation 63a7f78d）完成独立 Review，闭环修复全部 4 项代码/文档缺陷（含高严重度常规面板「套用推荐」同步共享频次感知推荐逻辑、中严重度 UNKNOWN_TOOL_RE 中文误报收窄、错误文本合并与文档 #L 行号同步）并通过独立复核；保留 docs/exec-plans/active/feature_list.json 供核查并产出 docs/handoffs/2026-12-07-v2.0.0-sparse-model-performance.md。",
+      "blocker": ""
+    }
+  ]
+}

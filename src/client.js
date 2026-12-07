@@ -154,8 +154,13 @@ window.__ModuleLoader__.load({
      * Upstream-managed tools are counted separately: they are not part of the
      * resident character budget and only "disabled" is meaningful for them.
      */
+    /** Soft cap for resident tool count in governance mode (sparse/lightweight model guidance). */
+    const SPARSE_MODEL_RESIDENT_SOFT_CAP = 20
+
     function draftMetrics(rows, tools) {
       let residentChars = 0
+      let residentCount = 0
+      let activeTotalCount = 0
       let totalChars = 0
       let deferredCount = 0
       let disabledCount = 0
@@ -172,13 +177,27 @@ window.__ModuleLoader__.load({
           }
           continue
         }
+        activeTotalCount += 1
         totalChars += row.chars
         if (state === 'deferred') deferredCount += 1
         else if (state === 'disabled') disabledCount += 1
-        else residentChars += row.chars
+        else {
+          residentCount += 1
+          residentChars += row.chars
+        }
       }
       const netSaving = totalChars > 0 ? Math.max(0, 1 - residentChars / totalChars) : 0
-      return { residentChars, totalChars, deferredCount, disabledCount, upstreamCount, upstreamChars, netSaving }
+      return {
+        residentChars,
+        residentCount,
+        activeTotalCount,
+        totalChars,
+        deferredCount,
+        disabledCount,
+        upstreamCount,
+        upstreamChars,
+        netSaving,
+      }
     }
 
     /**
@@ -201,6 +220,8 @@ window.__ModuleLoader__.load({
       const mode = draft?.mode ?? preset?.mode ?? 'passthrough'
       const rows = preset?.rows ?? []
       let residentChars = 0
+      let residentCount = 0
+      let activeTotalCount = 0
       let deferredChars = 0
       let disabledChars = 0
       let upstreamChars = 0
@@ -215,6 +236,8 @@ window.__ModuleLoader__.load({
             upstreamCount += 1
             upstreamChars += row.chars
           } else {
+            activeTotalCount += 1
+            residentCount += 1
             residentChars += row.chars
           }
         }
@@ -225,17 +248,21 @@ window.__ModuleLoader__.load({
           .filter(prefix => typeof prefix === 'string' && prefix.length > 0)
         for (const row of rows) {
           if (row.stale) continue
+          if (!row.upstream) activeTotalCount += 1
           // Reserved and Agent-own-layer tools cannot be blocked by this layer;
           // count them as resident, never as a successful disable.
           if (row.reserved || row.exempt) {
+            if (!row.upstream) residentCount += 1
             residentChars += row.chars
             continue
           }
           // Upstream-managed rows follow the host: `presetOnlySets` denies them
           // like any other global name outside the preset view and keep-list.
           const isKept = kept.has(row.name) || prefixes.some(prefix => row.name.startsWith(prefix))
-          if (isKept) residentChars += row.chars
-          else {
+          if (isKept) {
+            if (!row.upstream) residentCount += 1
+            residentChars += row.chars
+          } else {
             disabledCount += 1
             disabledChars += row.chars
           }
@@ -254,6 +281,7 @@ window.__ModuleLoader__.load({
             }
             continue
           }
+          activeTotalCount += 1
           if (state === 'deferred') {
             deferredCount += 1
             deferredChars += row.chars
@@ -261,6 +289,7 @@ window.__ModuleLoader__.load({
             disabledCount += 1
             disabledChars += row.chars
           } else {
+            residentCount += 1
             residentChars += row.chars
           }
         }
@@ -273,6 +302,8 @@ window.__ModuleLoader__.load({
       return {
         mode,
         residentChars,
+        residentCount,
+        activeTotalCount,
         catalogChars,
         deferredChars,
         disabledChars,
@@ -331,16 +362,43 @@ window.__ModuleLoader__.load({
       minimal: 'preset-only',
     }
 
-    /** Definition size above which the recommended baseline defers a tool. */
+    /** Definition size above which the low-sample fallback defers a tool. */
     const RECOMMENDED_DEFERRED_CHARS = 300
+
+    /** Minimum visible-session sample required before frequency drives recommendations. */
+    const RECOMMENDED_MIN_VISIBLE_SESSIONS = 3
+
+    /** Minimum usage rate (callSessions / visibleSessions) that stays resident when sampled. */
+    const RECOMMENDED_RESIDENT_MIN_RATE = 0.2
+
+    /**
+     * Decide whether one eligible tool row should be recommended as `deferred`.
+     *
+     * Shared by both the initialization wizard (`recommendedPolicy`) and the
+     * regular governance panel's 「套用推荐」 action so both entry points apply
+     * the exact same v2.0.0 frequency-first + low-sample fallback rule.
+     */
+    function shouldRecommendDefer(row) {
+      const visibleSessions = typeof row?.visibleSessions === 'number' && Number.isFinite(row.visibleSessions)
+        ? row.visibleSessions
+        : null
+      if (visibleSessions !== null && visibleSessions >= RECOMMENDED_MIN_VISIBLE_SESSIONS) {
+        const rate = typeof row.rate === 'number' && Number.isFinite(row.rate) ? row.rate : 0
+        return rate < RECOMMENDED_RESIDENT_MIN_RATE
+      }
+      return (row?.chars ?? 0) >= RECOMMENDED_DEFERRED_CHARS
+    }
 
     /**
      * The wizard's default policy for one preset.
      *
-     * A governance recommendation defers every tool of at least
-     * `RECOMMENDED_DEFERRED_CHARS` definition characters, skipping what the
-     * runtime already governs itself (reserved / exempt / upstream-managed)
-     * and records that no longer exist.
+     * When history has enough samples (`visibleSessions >= 3`), usage frequency
+     * drives the decision: high-frequency tools (`rate >= 0.2`) stay resident to
+     * avoid extra load hops, while low-frequency tools (`rate < 0.2`, including
+     * short `< 300` char tools) are deferred to reduce tool-selection noise for
+     * sparse/lightweight models. When samples are missing or `< 3`, fall back to
+     * the conservative `chars >= 300` baseline. Reserved, exempt, upstream-managed
+     * and stale rows are always skipped.
      * @param {object} preset - one `/state` preset entry.
      * @returns {{ mode: string, tools: Record<string,string> }} policy draft.
      */
@@ -350,8 +408,7 @@ window.__ModuleLoader__.load({
       const tools = {}
       for (const row of preset?.rows ?? []) {
         if (row.reserved === true || row.exempt === true || row.upstream === true || row.stale === true) continue
-        if ((row.chars ?? 0) < RECOMMENDED_DEFERRED_CHARS) continue
-        tools[row.name] = 'deferred'
+        if (shouldRecommendDefer(row)) tools[row.name] = 'deferred'
       }
       return { mode, tools }
     }
@@ -1493,7 +1550,8 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, '查看统计 →'),
         ),
         h('span', { className: 'dsh-tg-subnav-metrics-sub' },
-          '按需 ', h('strong', null, String(liveMetrics.deferredCount)),
+          '常驻 ', h('strong', null, `${liveMetrics.residentCount} / ${liveMetrics.activeTotalCount} 项`),
+          ' · 按需 ', h('strong', null, String(liveMetrics.deferredCount)),
           ' · 禁用 ', h('strong', null, String(liveMetrics.disabledCount)),
           ' · 内置 ', h('strong', null, String(liveMetrics.upstreamCount)),
         ),
@@ -1595,7 +1653,7 @@ window.__ModuleLoader__.load({
                       if (currentState !== 'resident') tools[row.name] = currentState
                       continue
                     }
-                    if (row.chars >= 300) tools[row.name] = 'deferred'
+                    if (shouldRecommendDefer(row)) tools[row.name] = 'deferred'
                   }
                   updateDraft({ mode: 'governance', tools })
                 },
@@ -1912,6 +1970,7 @@ window.__ModuleLoader__.load({
                     h('thead', null, h('tr', null,
                       h('th', { scope: 'col' }, 'Agent 预设'),
                       h('th', { scope: 'col' }, '模式'),
+                      h('th', { scope: 'col', className: 'num' }, '常驻工具数'),
                       h('th', { scope: 'col', className: 'num' }, '常驻字符'),
                       h('th', { scope: 'col', className: 'num' }, '目录开销'),
                       h('th', { scope: 'col', className: 'num' }, '真实净节省'),
@@ -1924,6 +1983,7 @@ window.__ModuleLoader__.load({
                           h('strong', null, presetLabel(entry.preset)),
                           entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '含未保存草稿', style: { marginLeft: '5px' } }) : null),
                         h('td', null, h('span', { className: 'dsh-tg-pill' }, MODE_LABELS[entry.stats.mode] ?? entry.stats.mode)),
+                        h('td', { className: 'num' }, `${entry.stats.residentCount} / ${entry.stats.activeTotalCount}`),
                         h('td', { className: 'num' }, formatChars(entry.stats.residentChars)),
                         h('td', { className: 'num' }, entry.stats.catalogChars > 0 ? formatChars(entry.stats.catalogChars) : '—'),
                         h('td', { className: 'num' },
@@ -2057,7 +2117,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-tg-stats-kpis' },
               h('div', { className: 'dsh-tg-stat' },
                 h('span', { className: 'dsh-tg-stat-val' }, formatChars(stats.residentChars)),
-                h('span', { className: 'dsh-tg-stat-label' }, '常驻定义字符')),
+                h('span', { className: 'dsh-tg-stat-label' }, `常驻定义字符（${stats.residentCount} / ${stats.activeTotalCount} 项）`)),
               h('div', { className: 'dsh-tg-stat' },
                 h('span', { className: 'dsh-tg-stat-val' }, stats.catalogChars > 0 ? formatChars(stats.catalogChars) : '0'),
                 h('span', { className: 'dsh-tg-stat-label' }, '目录摘要开销')),
@@ -2582,6 +2642,13 @@ window.__ModuleLoader__.load({
                     ),
                     compactSummary,
                   ),
+                  liveMetrics.residentCount > SPARSE_MODEL_RESIDENT_SOFT_CAP
+                    ? h('div', {
+                        style: styles.alert(TOKEN.warn),
+                        role: 'status',
+                        'data-resident-soft-cap': 'true',
+                      }, `提示：当前常驻暴露工具数为 ${liveMetrics.residentCount} 项（超过 ${SPARSE_MODEL_RESIDENT_SOFT_CAP} 项建议值），可能影响稀疏/轻量模型的选工具精度；该提示不阻断保存，可直接保存或将低频工具设为「按需」。`)
+                    : null,
                   policyView,
                   summaryView,
                 )
@@ -3451,6 +3518,9 @@ window.__ModuleLoader__.load({
         initializePayload,
         RECOMMENDED_MODES,
         RECOMMENDED_DEFERRED_CHARS,
+        RECOMMENDED_MIN_VISIBLE_SESSIONS,
+        RECOMMENDED_RESIDENT_MIN_RATE,
+        SPARSE_MODEL_RESIDENT_SOFT_CAP,
         MODE_LABELS,
         TOP_MODE_LABELS,
         STRATEGY_LABELS,

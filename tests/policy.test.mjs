@@ -287,8 +287,11 @@ test('catalogText renders cluster hints and names/clusters loading strategy', ()
     summaries: { schedule_create: '新建并到期投递', mcp__gh__list: '列举仓库' },
     clusterHints: { 'mcp:gh': '需要操作 GitHub 仓库时加载' },
   });
+  assert.match(text, /优先按需传 names 精准加载/);
   assert.match(text, /单批最多 20 项/);
+  assert.match(text, /仅当任务明确需要同一簇内多个配套工具时再传 clusters/);
   assert.match(text, /整簇展开不受 20 项限制/);
+  assert.match(text, /避免无必要地膨胀工具列表/);
   assert.match(text, /定时调度 \[clusters: schedule\]（需要创建、查看或管理定时提醒任务时加载）：/);
   assert.match(text, /MCP · gh \[clusters: mcp:gh\]（需要操作 GitHub 仓库时加载）：/);
 });

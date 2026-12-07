@@ -1604,8 +1604,8 @@ function initState({ exists = false, scanned = false } = {}) {
     exempt: false,
     stale: false,
     active: false,
-    visibleSessions: 4,
-    callSessions: 2,
+    visibleSessions: 2,
+    callSessions: 1,
     rate: 0.5,
     ...extra,
   });
@@ -1681,6 +1681,66 @@ test('the wizard recommends governance only for known presets, deferring tools a
   assert.deepEqual(norm(recommendedPolicy({ id: 'cordis', rows })), { mode: 'passthrough', tools: {} });
   assert.deepEqual(norm(recommendedPolicy({ id: 'custom-preset', rows })), { mode: 'passthrough', tools: {} });
   assert.deepEqual(norm(recommendedPolicy(undefined)), { mode: 'passthrough', tools: {} });
+});
+
+test('recommendedPolicy prioritizes usage frequency when visibleSessions >= 3 and falls back to chars < 3', () => {
+  const exported = loadClient().factory(name => {
+    if (name === 'react') return { createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() };
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const {
+    recommendedPolicy,
+    RECOMMENDED_MIN_VISIBLE_SESSIONS,
+    RECOMMENDED_RESIDENT_MIN_RATE,
+  } = exported.__test;
+  const norm = value => JSON.parse(JSON.stringify(value));
+  assert.equal(RECOMMENDED_MIN_VISIBLE_SESSIONS, 3);
+  assert.equal(RECOMMENDED_RESIDENT_MIN_RATE, 0.2);
+
+  const makeRow = (name, chars, extra = {}) => ({
+    name,
+    chars,
+    state: 'resident',
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    visibleSessions: null,
+    callSessions: null,
+    rate: null,
+    ...extra,
+  });
+
+  const rows = [
+    // High sample + high frequency long tool -> stays resident.
+    makeRow('frequent_long', 2400, { visibleSessions: 10, callSessions: 6, rate: 0.6 }),
+    // Boundary: exactly 3 sessions & rate === 0.2 -> stays resident.
+    makeRow('boundary_resident', 1200, { visibleSessions: 3, callSessions: 1, rate: 0.2 }),
+    // High sample + low frequency short tool (< 300 chars) -> deferred to reduce sparse-model noise.
+    makeRow('rare_short', 120, { visibleSessions: 5, callSessions: 0, rate: 0 }),
+    // Boundary: 3 sessions & rate < 0.2 -> deferred.
+    makeRow('boundary_deferred', 180, { visibleSessions: 3, callSessions: 0, rate: 0.19 }),
+    // Low sample (< 3) -> falls back to chars >= 300.
+    makeRow('low_sample_long', 500, { visibleSessions: 2, callSessions: 2, rate: 1 }),
+    makeRow('low_sample_short', 150, { visibleSessions: 2, callSessions: 0, rate: 0 }),
+    // Missing sample (null) -> falls back to chars >= 300.
+    makeRow('no_sample_long', 300, { visibleSessions: null, rate: null }),
+    makeRow('no_sample_short', 299, { visibleSessions: null, rate: null }),
+    // Exempt / reserved / upstream / stale -> never deferred even with high sample & rate 0.
+    makeRow('reserved_tool', 1000, { reserved: true, visibleSessions: 10, rate: 0 }),
+    makeRow('exempt_tool', 1000, { exempt: true, visibleSessions: 10, rate: 0 }),
+    makeRow('upstream_tool', 1000, { upstream: true, visibleSessions: 10, rate: 0 }),
+    makeRow('stale_tool', 1000, { stale: true, visibleSessions: 10, rate: 0 }),
+  ];
+
+  const governed = recommendedPolicy({ id: 'standard', rows });
+  assert.equal(governed.mode, 'governance');
+  assert.deepEqual(norm(governed.tools), {
+    rare_short: 'deferred',
+    boundary_deferred: 'deferred',
+    low_sample_long: 'deferred',
+    no_sample_long: 'deferred',
+  });
 });
 
 test('the wizard payload omits passthrough presets and keeps the recommendation otherwise', () => {
@@ -2631,4 +2691,200 @@ test('summary editor groups deferred tools by cluster, edits cluster hints, and 
   const put = requests.find(r => r.method === 'PUT' && r.url.endsWith('/summaries'));
   assert.ok(put !== undefined, 'should submit PUT /summaries');
   assert.deepEqual(JSON.parse(put.body).clusters, { 'multi-agent': '自定义多代理簇导语' });
+});
+
+test('presetStats and draftMetrics compute residentCount and activeTotalCount across all three modes', () => {
+  const exported = loadClient().factory(name => {
+    if (name === 'react') return { createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() };
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const { presetStats, draftMetrics, SPARSE_MODEL_RESIDENT_SOFT_CAP } = exported.__test;
+  assert.equal(SPARSE_MODEL_RESIDENT_SOFT_CAP, 20);
+
+  const rows = [
+    { name: 'run_code', chars: 500, state: 'resident', reserved: true, exempt: false, upstream: false, stale: false },
+    { name: 'agent_own', chars: 400, state: 'resident', reserved: false, exempt: true, upstream: false, stale: false },
+    { name: 'read_file', chars: 600, state: 'resident', reserved: false, exempt: false, upstream: false, stale: false },
+    { name: 'browser_open', chars: 800, state: 'deferred', reserved: false, exempt: false, upstream: false, stale: false },
+    { name: 'legacy_tool', chars: 300, state: 'disabled', reserved: false, exempt: false, upstream: false, stale: false },
+    { name: 'mcp_foo', chars: 350, state: 'resident', reserved: false, exempt: false, upstream: false, stale: false },
+    { name: 'skill_sheet', chars: 700, state: 'resident', reserved: false, exempt: false, upstream: true, stale: false },
+    { name: 'gone_tool', chars: 250, state: 'deferred', reserved: false, exempt: false, upstream: false, stale: true },
+  ];
+  const preset = {
+    id: 'standard',
+    mode: 'governance',
+    presetOwn: ['read_file'],
+    keep: [],
+    keepPrefixes: ['mcp_'],
+    rows,
+    catalog: { text: 'cat', chars: 100 },
+  };
+
+  // Governance: activeTotal = 6 (excludes upstream & stale); resident = run_code, agent_own, read_file, mcp_foo (4).
+  const gov = presetStats(preset, { mode: 'governance', tools: { browser_open: 'deferred', legacy_tool: 'disabled' } });
+  assert.equal(gov.activeTotalCount, 6);
+  assert.equal(gov.residentCount, 4);
+  const dm = draftMetrics(rows);
+  assert.equal(dm.activeTotalCount, 6);
+  assert.equal(dm.residentCount, 4);
+
+  // Passthrough: all 6 active non-upstream tools are resident.
+  const pass = presetStats(preset, { mode: 'passthrough', tools: {} });
+  assert.equal(pass.activeTotalCount, 6);
+  assert.equal(pass.residentCount, 6);
+
+  // Preset-only: reserved (run_code), exempt (agent_own), presetOwn (read_file), keepPrefixes (mcp_foo) => 4 resident.
+  const po = presetStats(preset, { mode: 'preset-only', keep: [], keepPrefixes: ['mcp_'] });
+  assert.equal(po.activeTotalCount, 6);
+  assert.equal(po.residentCount, 4);
+});
+
+test('governance panel shows non-blocking resident soft-cap warning only when governance residentCount > 20', async () => {
+  const makeRows = count => Array.from({ length: count }, (_, i) => ({
+    name: `tool_${String(i + 1).padStart(2, '0')}`,
+    chars: 400,
+    state: 'resident',
+    configured: false,
+    upstream: false,
+    reserved: false,
+    exempt: false,
+    stale: false,
+    active: false,
+    visibleSessions: 5,
+    callSessions: 3,
+    rate: 0.6,
+  }));
+
+  const buildState = (mode, count) => {
+    const rows = makeRows(count);
+    return {
+      profile: { policyPath: '/tmp/tool-governance.json' },
+      config: { schemaVersion: 1, updatedAt: '2026-12-07T00:00:00.000Z', exists: true, corrupt: false },
+      policy: { schemaVersion: 1, presets: { standard: { mode, tools: {} } } },
+      scan: { scanned: true, at: '2026-12-07T00:00:00.000Z', available: true, sessions: 5, toolCount: count, totalChars: count * 400 },
+      warnings: [],
+      presets: [{
+        id: 'standard',
+        name: 'Standard',
+        broken: false,
+        configured: true,
+        stalePreset: false,
+        mode,
+        keep: [],
+        keepPrefixes: [],
+        presetOwn: [],
+        warnings: [],
+        activeAgents: 0,
+        rows,
+        tools: [{ id: 'core', label: 'Core', tools: rows }],
+        catalog: { text: '', chars: 0 },
+        metrics: {
+          toolCount: count, totalChars: count * 400, residentChars: count * 400, deferredChars: 0,
+          disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0,
+        },
+      }],
+    };
+  };
+
+  // > 20 in governance: shows soft-cap notice, renders residentCount.
+  const overTree = await renderPanel(buildState('governance', 21));
+  const noticeOver = collect(overTree, node => node.props?.['data-resident-soft-cap'] === 'true');
+  assert.equal(noticeOver.length, 1);
+  assert.ok(textOf(overTree).includes('21 / 21 项'));
+
+  // With 22 tools, changing subagent scope marks draft dirty while 22 resident > 20 -> save button must remain enabled.
+  const overDirtyTree = await renderPanel(buildState('governance', 22), [
+    tree => {
+      const sel = collect(tree, node => node.type === 'select' && node.props?.['aria-label'] === '子代理范围')[0];
+      if (!sel) return false;
+      sel.props.onChange({ target: { value: 'all' } });
+      return true;
+    },
+  ]);
+  assert.equal(collect(overDirtyTree, node => node.props?.['data-resident-soft-cap'] === 'true').length, 1);
+  const saveBtn = collect(overDirtyTree, node => node.type === 'button' && textOf(node) === '保存')[0];
+  assert.ok(saveBtn !== undefined, 'save button should be present');
+  assert.notEqual(saveBtn.props.disabled, true, 'soft-cap warning must not disable save');
+
+  // <= 20 in governance: no soft-cap notice.
+  const atCapTree = await renderPanel(buildState('governance', 20));
+  assert.equal(collect(atCapTree, node => node.props?.['data-resident-soft-cap'] === 'true').length, 0);
+
+  // > 20 in passthrough: no soft-cap notice.
+  const passTree = await renderPanel(buildState('passthrough', 25));
+  assert.equal(collect(passTree, node => node.props?.['data-resident-soft-cap'] === 'true').length, 0);
+
+  // Analytics overview renders 常驻工具数 column and value.
+  const statsTree = await renderPanel(buildState('governance', 21), [
+    tree => {
+      const tab = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (!tab) return false;
+      tab.props.onClick();
+      return true;
+    },
+  ]);
+  const statsText = textOf(statsTree);
+  assert.ok(statsText.includes('常驻工具数'));
+  assert.ok(statsText.includes('21 / 21'));
+});
+
+test('regular panel 套用推荐 button applies v2.0.0 frequency-first recommendation while preserving upstream/stale edits', async () => {
+  const rows = [
+    { name: 'freq_long', chars: 1800, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, visibleSessions: 10, callSessions: 6, rate: 0.6 },
+    { name: 'rare_short', chars: 150, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false, visibleSessions: 10, callSessions: 1, rate: 0.1 },
+    { name: 'low_sample_long', chars: 450, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false, visibleSessions: 2, callSessions: 2, rate: 1 },
+    { name: 'up_tool', chars: 900, state: 'disabled', configured: true, upstream: true, reserved: false, exempt: false, stale: false, visibleSessions: 10, callSessions: 0, rate: 0 },
+  ];
+  const state = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { schemaVersion: 1, updatedAt: '2026-12-07T00:00:00.000Z', exists: true, corrupt: false },
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { freq_long: 'deferred', up_tool: 'disabled' } } } },
+    scan: { scanned: true, at: '2026-12-07T00:00:00.000Z', available: true, sessions: 10, toolCount: 4, totalChars: 3300 },
+    warnings: [],
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', label: 'Core', tools: rows }],
+      catalog: { text: '', chars: 0 },
+      metrics: { toolCount: 4, totalChars: 3300, residentChars: 600, deferredChars: 1800, disabledChars: 900, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+    }],
+  };
+  const requests = [];
+  await renderPanel(state, [
+    tree => {
+      const btn = collect(tree, node => node.type === 'button' && textOf(node) === '套用推荐')[0];
+      if (!btn) return false;
+      btn.props.onClick();
+      return true;
+    },
+    async tree => {
+      const saveBtn = collect(tree, node => node.type === 'button' && textOf(node) === '保存')[0];
+      if (!saveBtn) return false;
+      await saveBtn.props.onClick();
+      return true;
+    },
+  ], {}, requests);
+
+  const put = requests.find(r => r.method === 'PUT' && r.url.endsWith('/presets/standard'));
+  assert.ok(put !== undefined, 'should submit PUT /presets/standard after 套用推荐');
+  const body = JSON.parse(put.body);
+  // freq_long (high sample, rate 0.6) restored to resident (omitted from sparse tools);
+  // rare_short (<300 chars, rate 0.1) deferred; low_sample_long (>=300 fallback) deferred;
+  // up_tool disabled state preserved.
+  assert.deepEqual(body.tools, {
+    rare_short: 'deferred',
+    low_sample_long: 'deferred',
+    up_tool: 'disabled',
+  });
 });

@@ -199,3 +199,188 @@ test('scan helpers tolerate circular parameters and zero visibleSessions', () =>
   const clustered = clustersWithFrequency(['bash'], { bash: { visibleSessions: 0, callSessions: 0 } });
   assert.equal(clustered[0].tools[0].rate, null);
 });
+
+test('measure extracts governanceQuality across native tool/call+result and PTC dispatches', () => {
+  const nativeEvents = [
+    { type: 'request/header', data: { tools: [{ name: 'bash', description: 'shell', parameters: {} }] } },
+    // 1. Native names-only partial success (loads job_list, rejects ghost)
+    { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: JSON.stringify({ names: ['job_list', 'ghost'] }) } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          source: { callId: 'c1' },
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, loaded: ['job_list'], rejected: [{ name: 'ghost', reason: 'unknown' }] }) }],
+        },
+      },
+    },
+    // 2. Native cluster load (loads job_list again + job_output -> unique loadedTools should be 2)
+    { type: 'tool/call', data: { callId: 'c2', name: 'tg_load_tools', arguments: { clusters: ['jobs'] } } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          source: { callId: 'c2' },
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['job_list', 'job_output'], rejected: [] }) }],
+        },
+      },
+    },
+    // 3. Non-loader unknown tool error
+    { type: 'tool/call', data: { callId: 'c3', name: 'browser_open', arguments: '{}' } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          source: { callId: 'c3' },
+          isError: true,
+          content: [{ type: 'text', text: 'UNKNOWN_TOOL: tool "browser_open" is not registered' }],
+        },
+      },
+    },
+    // 4. Non-error result mentioning UNKNOWN_TOOL must not be counted
+    { type: 'tool/call', data: { callId: 'c4', name: 'bash', arguments: '{}' } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          source: { callId: 'c4' },
+          isError: false,
+          content: [{ type: 'text', text: 'echo UNKNOWN_TOOL' }],
+        },
+      },
+    },
+  ];
+  const nativeRes = measure(nativeEvents, '/tmp/native-qual.v4.jsonl.zstd');
+  assert.deepEqual(nativeRes.governanceQuality, {
+    loadCalls: 2,
+    clusterLoadCalls: 1,
+    loadedTools: 2,
+    rejectedCount: 1,
+    unknownToolErrors: 1,
+  });
+
+  const ptcEvents = [
+    { type: 'request/header', data: { header: { tools: [{ name: 'run_code' }] } } },
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        arguments: { clusters: ['browser'] },
+        isError: false,
+        content: [{ type: 'text', text: JSON.stringify({ ok: false, loaded: ['browser_open', 'browser_click'], rejected: [{ name: 'bad_x', reason: 'disabled' }, { name: 'bad_y', reason: 'unknown' }] }) }],
+      },
+    },
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'missing_tool',
+        isError: true,
+        content: [{ type: 'text', text: 'Error: unknown tool missing_tool' }],
+      },
+    },
+  ];
+  const ptcRes = measure(ptcEvents, '/tmp/ptc-qual.v4.jsonl.zstd');
+  assert.deepEqual(ptcRes.governanceQuality, {
+    loadCalls: 1,
+    clusterLoadCalls: 1,
+    loadedTools: 2,
+    rejectedCount: 2,
+    unknownToolErrors: 1,
+  });
+
+  // Zero-call session keeps legacy keys intact and returns all-zero governanceQuality.
+  const emptyRes = measure([], '/tmp/empty.v4.jsonl.zstd');
+  assert.deepEqual(Object.keys(emptyRes).sort(), [
+    'carrier',
+    'catalogChars',
+    'definitionChars',
+    'firstCacheReadTokens',
+    'firstInputTokens',
+    'firstTotalTokens',
+    'governanceQuality',
+    'session',
+    'toolCalls',
+    'toolCount',
+  ]);
+  assert.deepEqual(emptyRes.governanceQuality, {
+    loadCalls: 0,
+    clusterLoadCalls: 0,
+    loadedTools: 0,
+    rejectedCount: 0,
+    unknownToolErrors: 0,
+  });
+});
+
+test('measure governanceQuality avoids Chinese 未注册 false positives and covers error/fallback edge cases', () => {
+  const events = [
+    // Business error containing generic 未注册 must NOT be counted as unknownToolErrors.
+    { type: 'tool/call', data: { callId: 'b1', name: 'mcp_auth', arguments: '{}' } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          source: { callId: 'b1' },
+          isError: true,
+          content: [{ type: 'text', text: '登录失败：用户未注册' }],
+        },
+      },
+    },
+    // Tool-specific Chinese 未注册 phrasing IS counted.
+    { type: 'tool/call', data: { callId: 'b2', name: 'ghost_tool', arguments: '{}' } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          source: { callId: 'b2' },
+          isError: true,
+          content: [{ type: 'text', text: '调用失败：工具 ghost_tool 未注册' }],
+        },
+      },
+    },
+    // Outer data.error.code = UNKNOWN_TOOL is still detected even when msg content has plain text.
+    { type: 'tool/call', data: { callId: 'b3', name: 'ghost_2', arguments: '{}' } },
+    {
+      type: 'tool/result',
+      data: {
+        error: { code: 'UNKNOWN_TOOL' },
+        message: {
+          source: { callId: 'b3' },
+          isError: true,
+          content: [{ type: 'text', text: 'call rejected' }],
+        },
+      },
+    },
+    // Loader call with invalid JSON arguments and isError:true result: counts loadCalls only.
+    { type: 'tool/call', data: { callId: 'l1', name: 'tg_load_tools', arguments: '{not-json' } },
+    {
+      type: 'tool/result',
+      data: {
+        message: {
+          source: { callId: 'l1' },
+          isError: true,
+          content: [{ type: 'text', text: 'UNKNOWN_TOOL' }],
+        },
+      },
+    },
+    // PTC legacy data.result fallback with empty clusters:[] must not count as clusterLoadCalls.
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        arguments: { names: ['job_list'], clusters: [] },
+        isError: false,
+        result: { ok: true, loaded: ['job_list'], rejected: [] },
+      },
+    },
+  ];
+  const res = measure(events, '/tmp/edge-qual.v4.jsonl.zstd');
+  assert.deepEqual(res.governanceQuality, {
+    loadCalls: 2,
+    clusterLoadCalls: 0,
+    loadedTools: 1,
+    rejectedCount: 0,
+    unknownToolErrors: 2,
+  });
+});

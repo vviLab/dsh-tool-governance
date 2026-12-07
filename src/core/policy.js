@@ -321,7 +321,7 @@ export function catalogText({ clusters, summaries, clusterHints = {} }) {
   return [
     '## 按需加载工具目录',
     '以下工具的完整定义未在本次会话中常驻，未解锁前不可调用；需要时再加载。',
-    `加载方式：调用 ${LOADER_TOOL}，明确只需单个工具传 names（单批最多 ${MAX_LOAD_BATCH} 项），涉及配套多步操作或整套扩展能力传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制）。加载成功后可直接调用。`,
+    `加载方式：调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制），避免无必要地膨胀工具列表。加载成功后可直接调用。`,
     '已在当前工具列表中的工具无需重复加载。',
     '',
     ...rows,

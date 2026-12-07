@@ -67,19 +67,19 @@ function render(_args, value) {
 export function createLoaderTool({ agentState, applyAgent, environment, record, collectGuidance }) {
   return {
     name: LOADER_TOOL,
-    description: '按需加载系统提示「按需加载工具目录」中列出的已折叠工具：传入工具名（names，单批最多 20 项）或工具簇标识（clusters，整簇展开不受 20 项限制），至少提供一项。加载成功后即可直接调用对应工具；若回执包含 guidance，表示该工具的使用规范，后续调用须遵循。',
+    description: '按需加载系统提示「按需加载工具目录」中列出的已折叠工具：优先传入目标工具名（names，单批最多 20 项）精准加载，仅当任务确需同一簇内整套配套能力时再传工具簇标识（clusters，整簇展开不受 20 项限制），至少提供一项。加载成功后即可直接调用对应工具；若回执包含 guidance，表示该工具的使用规范，后续调用须遵循。',
     parameters: {
       type: 'object',
       properties: {
         names: {
           type: 'array',
           items: { type: 'string', maxLength: MAX_NAME_LENGTH },
-          description: '要解锁的工具名（单批最多 20 项，与 clusters 至少提供一项）',
+          description: '优先使用：要精准解锁的目标工具名（单批最多 20 项，与 clusters 至少提供一项）',
         },
         clusters: {
           type: 'array',
           items: { type: 'string', maxLength: MAX_NAME_LENGTH },
-          description: '要解锁的工具簇标识（整簇展开不受 20 项限制，与 names 至少提供一项）',
+          description: '仅当确需整套配套能力时使用：要解锁的工具簇标识（整簇展开不受 20 项限制，与 names 至少提供一项）',
         },
       },
       additionalProperties: false,

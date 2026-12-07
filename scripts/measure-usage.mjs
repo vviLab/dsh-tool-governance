@@ -18,9 +18,59 @@ import { decodeZstdFrames } from '../src/core/sessions.js';
 const CATALOG_HEADING_RE = /(?:^|\n)(## 按需加载工具目录)(?:\n|$)/u;
 const CATALOG_MARKER = '以下工具的完整定义未在本次会话中常驻';
 const SDK_MARKER = 'declare const tools';
+const LOADER_TOOL = 'tg_load_tools';
+const UNKNOWN_TOOL_RE = /\bUNKNOWN_TOOL\b|unknown\s+tool|tool\s+["'`]?[^"'`\s]+["'`]?\s+(?:not found|is not registered|does not exist)|未注册的工具|工具[^，。；\n]{0,32}未注册|未知工具/iu;
 
 function payloadOf(event) {
   return event?.data !== undefined && event.data !== null && typeof event.data === 'object' ? event.data : event;
+}
+
+function parseArguments(raw) {
+  if (raw !== null && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string' || raw.trim().length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed !== null && typeof parsed === 'object' ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseLoaderBody(message) {
+  if (message !== null && typeof message === 'object' && typeof message.ok === 'boolean') return message;
+  const blocks = Array.isArray(message?.content) ? message.content : [];
+  for (const block of blocks) {
+    if (block?.type !== 'text' || typeof block.text !== 'string') continue;
+    try {
+      const parsed = JSON.parse(block.text);
+      if (parsed !== null && typeof parsed === 'object' && typeof parsed.ok === 'boolean') return parsed;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+function extractText(source) {
+  if (typeof source === 'string') return source;
+  if (source === null || typeof source !== 'object') return '';
+  const parts = [];
+  if (typeof source.error === 'string') parts.push(source.error);
+  else if (typeof source.error?.message === 'string') parts.push(source.error.message);
+  if (typeof source.code === 'string') parts.push(source.code);
+  if (typeof source.error?.code === 'string') parts.push(source.error.code);
+  if (typeof source.content === 'string') parts.push(source.content);
+  else if (Array.isArray(source.content)) {
+    for (const block of source.content) {
+      if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+    }
+  }
+  if (typeof source.result === 'string') parts.push(source.result);
+  else if (source.result !== null && typeof source.result === 'object') {
+    const nested = extractText(source.result);
+    if (nested.length > 0) parts.push(nested);
+  }
+  return parts.join('\n');
 }
 
 /** Serialized definition size of one declared tool; 0 for a definition JSON cannot serialize. */
@@ -98,6 +148,22 @@ export function measure(events, path) {
   let firstSystemBlocks;
   let usage;
   const calls = new Map();
+  const loaderCallIds = new Set();
+  let loadCalls = 0;
+  let clusterLoadCalls = 0;
+  const loadedToolSet = new Set();
+  let rejectedCount = 0;
+  let unknownToolErrors = 0;
+
+  const inspectLoaderBody = body => {
+    if (body === undefined) return;
+    if (Array.isArray(body.loaded)) {
+      for (const name of body.loaded) {
+        if (typeof name === 'string' && name.length > 0) loadedToolSet.add(name);
+      }
+    }
+    if (Array.isArray(body.rejected)) rejectedCount += body.rejected.length;
+  };
 
   for (const event of events) {
     if (event === null || typeof event !== 'object') continue;
@@ -110,9 +176,43 @@ export function measure(events, path) {
     } else if (event.type === 'assistant/message' && usage === undefined) {
       usage = data?.usage;
     } else if (event.type === 'tool/call') {
-      if (typeof data?.name === 'string') calls.set(data.name, (calls.get(data.name) ?? 0) + 1);
+      if (typeof data?.name === 'string') {
+        calls.set(data.name, (calls.get(data.name) ?? 0) + 1);
+        if (data.name === LOADER_TOOL) {
+          loadCalls += 1;
+          if (typeof data.callId === 'string') loaderCallIds.add(data.callId);
+          const args = parseArguments(data.arguments);
+          if (Array.isArray(args?.clusters) && args.clusters.length > 0) clusterLoadCalls += 1;
+        }
+      }
+    } else if (event.type === 'tool/result') {
+      const msg = data?.message ?? data;
+      const callId = msg?.source?.callId ?? data?.callId;
+      const isLoader = typeof callId === 'string' && loaderCallIds.has(callId);
+      if (isLoader) {
+        if (msg?.isError !== true) inspectLoaderBody(parseLoaderBody(msg));
+      } else if (msg?.isError === true || data?.isError === true) {
+        const text = msg === data
+          ? extractText(msg)
+          : [extractText(msg), extractText(data)].filter(Boolean).join('\n');
+        if (UNKNOWN_TOOL_RE.test(text)) unknownToolErrors += 1;
+      }
     } else if (event.type === 'tool/ptc-dispatch') {
-      if (typeof data?.name === 'string') calls.set(data.name, (calls.get(data.name) ?? 0) + 1);
+      if (typeof data?.name === 'string') {
+        calls.set(data.name, (calls.get(data.name) ?? 0) + 1);
+        if (data.name === LOADER_TOOL) {
+          loadCalls += 1;
+          const args = parseArguments(data.arguments);
+          if (Array.isArray(args?.clusters) && args.clusters.length > 0) clusterLoadCalls += 1;
+          if (data.isError !== true) {
+            const message = data.content !== undefined ? data : data.result;
+            inspectLoaderBody(parseLoaderBody(message));
+          }
+        } else if (data.isError === true) {
+          const text = extractText(data);
+          if (UNKNOWN_TOOL_RE.test(text)) unknownToolErrors += 1;
+        }
+      }
     }
   }
 
@@ -157,6 +257,13 @@ export function measure(events, path) {
     firstCacheReadTokens: typeof usage?.cacheReadTokens === 'number' ? usage.cacheReadTokens : null,
     firstTotalTokens: typeof usage?.totalTokens === 'number' ? usage.totalTokens : null,
     toolCalls: Object.fromEntries([...calls.entries()].sort((a, b) => b[1] - a[1])),
+    governanceQuality: {
+      loadCalls,
+      clusterLoadCalls,
+      loadedTools: loadedToolSet.size,
+      rejectedCount,
+      unknownToolErrors,
+    },
   };
 }
 
@@ -258,6 +365,8 @@ async function main() {
   console.log(`first cache read  ${result.firstCacheReadTokens ?? 'n/a'}`);
   console.log(`first total tok   ${result.firstTotalTokens ?? 'n/a'}`);
   console.log(`tool calls        ${JSON.stringify(result.toolCalls)}`);
+  const q = result.governanceQuality;
+  console.log(`gov quality       loads=${q.loadCalls} clusters=${q.clusterLoadCalls} loaded=${q.loadedTools} rejected=${q.rejectedCount} unknownErr=${q.unknownToolErrors}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
