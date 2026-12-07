@@ -62,12 +62,16 @@ function render(_args, value) {
  * @param {(state: object) => { existing: Set<string>, loadable?: Set<string>, disabled: Set<string>, clusters: Array<{ id: string, tools: string[] }> }} input.environment - live environment for one Agent.
  * @param {(state: object, names: string[]) => void} input.record - persist the loaded set for fallback recovery.
  * @param {(state: object, names: string[]) => Array<{ section: string, text: string }>} [input.collectGuidance] - retrieve once-per-session withdrawn static guidance for newly loaded tools.
+ * @param {boolean} [input.ptc] - true when registered for a PTC root (`run_code` program bindings).
  * @returns {object} registry-ready tool definition.
  */
-export function createLoaderTool({ agentState, applyAgent, environment, record, collectGuidance }) {
+export function createLoaderTool({ agentState, applyAgent, environment, record, collectGuidance, ptc = false }) {
+  const description = ptc === true
+    ? `按需加载系统提示「按需加载工具目录」中列出的已折叠工具：优先传入目标工具名（names，单批最多 20 项）精准加载，仅当任务确需同一簇内整套配套能力时再传工具簇标识（clusters，整簇展开不受 20 项限制），至少提供一项。在 ${RESERVED_TOOL} 内解锁后，新工具绑定将在下一轮 ${RESERVED_TOOL} 生效（当前步不可直接调用）；建议一次批量解锁本次任务所需工具以减少 SDK 声明重复追加。若回执包含 guidance，表示该工具的使用规范，后续调用须遵循。`
+    : '按需加载系统提示「按需加载工具目录」中列出的已折叠工具：优先传入目标工具名（names，单批最多 20 项）精准加载，仅当任务确需同一簇内整套配套能力时再传工具簇标识（clusters，整簇展开不受 20 项限制），至少提供一项。加载成功后即可直接调用对应工具；若回执包含 guidance，表示该工具的使用规范，后续调用须遵循。';
   return {
     name: LOADER_TOOL,
-    description: '按需加载系统提示「按需加载工具目录」中列出的已折叠工具：优先传入目标工具名（names，单批最多 20 项）精准加载，仅当任务确需同一簇内整套配套能力时再传工具簇标识（clusters，整簇展开不受 20 项限制），至少提供一项。加载成功后即可直接调用对应工具；若回执包含 guidance，表示该工具的使用规范，后续调用须遵循。',
+    description,
     parameters: {
       type: 'object',
       properties: {

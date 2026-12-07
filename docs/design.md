@@ -2,7 +2,7 @@
 
 > **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)），并新增 v2.1.0 精简常驻工具定义（四态渐进式披露、DSH 原生近层作用域遮蔽、先有文案再启用门禁与可调上限手写/AI 起草，独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）。所有机制均核对自本仓库 `src/` 当前源码与 280 条自动化测试（`npm test` 实测），不含本地私有环境数据。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）、v2.1.0 精简常驻工具定义（独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）与 v2.1.1 子代理自管判定修复；同日完成 PTC 根下治理静默失效修复（接入宿主 `tools.visible()` / `tools.registered()` / `tools.names()` 并补充 PTC 提示语，见 [docs/handoffs/2026-12-07-ptc-governance-fix.md](handoffs/2026-12-07-ptc-governance-fix.md)）。所有机制均核对自本仓库 `src/` 当前源码、293 条自动化测试与真实 DSH PTC 端到端实测结果，不含本地私有凭据数据。
 
 ## 1. 系统分层与数据流
 
@@ -31,7 +31,8 @@
   - `run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32] [src/core/policy.js#L77-L112]。
   - 属于 Agent 自有层（`agent.ctx.tools.register()`）的工具天然豁免于 `restrict()`：判定为「Agent 可见、但全局视图与预设作用域均不提供」[src/index.js#L1365-L1412]；对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 展示并标注「豁免」、控件禁用。判定依赖非空的预设作用域视图，窄作用域租约下跳过检测（与修复前行为一致）。
   - 上游已自行隐藏的工具在 `deferred` / `slim` 态下自动退让，不重复施加 `deny`；仅在显式配置为 `disabled` 时进入本层 `deny` 集合 [src/core/policy.js#L78-L114]。Preset 级「自管」识别通过 `presetUpstreamSet()` [src/index.js#L2050-L2073] 合并两路来源：①「无 scope 全局视图 − 完整预设作用域视图」差集；② 受治理**主会话 Agent** 观测到的 `state.upstreamHidden` **交集**。子代理不参与 Preset 级 `upstream` 聚合（子代理的 `toolFilter` 属于子代理能力边界而非 Preset 上游门控，避免 `subagents: "all"` 下子代理把主会话正常工具如 `browser_*` 污染为「自管」）；同时 `state.upstreamHidden` 独立于是否配置 `deferred`，确保未配置态与按需态判定一致。`preset-only` 模式无三态，上游自管工具与其他全局工具同属差集，一并 `deny`，面板「屏蔽」计数包含它们。
-  - PTC 预设无法枚举预设自带绑定：面板与向导禁止选择 `preset-only`；若策略文件仍手工写成该模式，运行期降级为不裁剪（不注册装载器、不施加 `deny`），并在 `/state` 的 `warnings` 与面板中标注提示。
+  - PTC 预设与底层注册表探查：宿主 `PtcToolRegistry.getAll()` 与 `get()` 恒只返回 `[run_code]`；插件的工具枚举与定义查询（`definitionsIn()` / `definitionOf()`）优先调用宿主绕过根注册表的 `tools.visible(scope)`、`tools.registered(name, scope)` 与 `tools.names(scope)`（旧宿主无此方法时回退 `getAll()` / `get()`），而 `tools.getAll()` 仅保留用于探测 PTC 根形态（`isPtcRoot()` / `detectAgentView()`）。预热缓存拆分 `cached.isPtc`（是否为 PTC 根）与 `cached.reliable`（底层工具视图是否可枚举），使新 PTC 宿主下 `governance` 的四态治理（精简常驻 / 按需披露 / 彻底屏蔽）、`ownLayer` 豁免、`upstreamHidden` 识别与 `guidance` 捕获全部生效；同时继续在面板、向导与运行期维持 PTC 预设禁用 `preset-only`（手写配置降级为不裁剪并在 `/state` 告警）。
+  - PTC 运行时宿主约束与提示语：DSH 的 `PtcToolRegistry.declaredBindings(toolStep)` 按单次模型步（`toolStep`）锁死绑定快照，在 `run_code` 内调用 `tg_load_tools` 解除 `deny` 后，新绑定须至下一轮 `run_code` 方可调用；`tools:sdk` 变更时，DSH `SystemPrompt` 通过末尾追加一条新消息整段替换声明，可保全前序 Prompt Cache 前缀，但多次零散解锁会重复追加完整 SDK 声明。因此插件在 PTC 场景下的 `tg_load_tools` 描述与 `catalogText` 导语中显式提示「下一轮 `run_code` 生效」与「建议一次批量解锁」，native 场景保持原精简文案；Preset 在 native 与 PTC 之间切换时同步刷新 `state.view` 与 loader 形态。
 
 **设计要点**：统一采用 `restrict({ deny })` 差集而非 `restrict({ allow })` 白名单，既规避向 `allow` 传入 `run_code` 或未核验工具名导致宿主抛错的风险，又能让原生工具数组（native）与程序绑定/`tools:sdk` 段（PTC）经由同一接缝生效。
 
@@ -104,7 +105,8 @@
 | 安装后设置页无「工具治理」入口或 `/state` 返回 404 | 插件未进入 profile 组合配置，或宿主进程未重启导致新 ESM 未加载 | 执行 `dsh --profile <profile> --dump-config` 核对 `id: tool-governance`；重启 DSH 实例后以带凭据请求检查 `/api/plugins/tool-governance/state`（无凭据应为 `401`） |
 | 策略文件已存在但会话未发生裁剪 | 文件 JSON 损坏触发零干预降级、当前 Preset 为 `passthrough`，或宿主缺少 `restrict` 能力 | 检查 `/api/plugins/tool-governance/state` 返回的 `config.readable`、`warnings` 与 `capabilities` 字段；核对策略文件语法后重新保存 |
 | 模型在 `governance` 模式下直接调用折叠工具报 `UNKNOWN_TOOL` | 模型绕过 `tg_load_tools` 直接调用了未解锁工具，或自定义提示词引导直调 | 确认当前会话系统提示包含 `tool-governance:catalog` 且对应 `tool:*` 静态段已撤回；检查 `src/core/policy.js#L569-L606` 的工具组映射是否覆盖该工具 |
-| PTC 预设下无法切换「仅自带工具（`preset-only`）」 | PTC 预设运行时无法枚举预设自带绑定，配置层主动收敛防止误屏蔽全部工具 | 属预期保护行为；如需收窄 PTC 工具集，使用 `governance` 模式按需折叠对应工具或簇 |
+| PTC 预设下无法切换「仅自带工具（`preset-only`）」 | 策略层对 PTC 预设主动收敛禁用 `preset-only`（通过 `cached.isPtc` 判定），防止误屏蔽工具 | 属预期保护行为；如需在 PTC 下收窄工具集，使用 `governance` 模式按需折叠、精简或禁用对应工具 |
+| 旧版本（`<= v2.1.1`）或无 `tools.visible()` 的旧宿主在 PTC 根下 `governance` 静默未生效 | 宿主 `PtcToolRegistry.getAll()` 恒返回 `[run_code]`，旧实现仅调用 `getAll()` / `get()` 导致业务工具全部判入 `stale` | 升级至接入 `tools.visible()` / `tools.registered()` / `tools.names()` 的修复版本，并确认宿主 `ToolsService` 暴露底层查询方法 |
 | 摘要模型起草失败并提示无 JSON 正文 | 推理模型将输出令牌预算耗尽在思考阶段，导致正文为空 | 检查 `PUT /draft-route` 所选模型是否可用，或切至较小批量挡位（`detailed` 为 12 条/批）；实现已内置空正文时 `reasoningEffort: off` 单次重试 [src/index.js#L560-L674] |
 | 面板状态列看不到某个工具是否已解锁 | 状态列只渲染配置事实（「豁免」「自管」），不显示任何运行态信息 [src/client.js#L1715-L1722] | 以本会话的请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
 | 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1426]） | 属预期；如需让旧会话也折叠，只能关闭该会话或重启宿主 |
@@ -127,3 +129,8 @@
 | `POST /api/plugins/tool-governance/presets/:id/clean-stale` | `src/index.js` | 清理已消失 Preset 或失效工具条目（仅在作用域视图完整时允许） |
 | 核心策略与目录生成 | `src/core/policy.js#L77-L559` | `governanceSets`、`presetOnlySets`、`catalogText`、`expandLoadRequest`、`hiddenStaticSections` |
 | 客户端设置页组件 | `src/client.js` | 初始化向导、单行紧凑配置栏、策略配置/按簇摘要/数据统计视图 |
+
+### 修订记录
+
+- `PTC 预设下可通过 governance 模式按需折叠对应工具或簇 → v2.1.1 在真实 PTC 根下因仅调用 tools.getAll()/get() 导致精简、按需与禁用全部静默未生效，需后续接入宿主 tools.names()/tools.registered()/tools.visible() 修复 → 依据：src/index.js#L117-L125、src/index.js#L245-L252、src/core/policy.js#L86-L89 及 docs/handoffs/2026-12-07-ptc-governance-investigation.md`
+- `PTC 根下 governance 静默未生效待后续修复 → 已接入 tools.visible()/registered()/names() 拆分 cached.isPtc 与 cached.reliable，补齐 PTC 提示语与 native/PTC 切换同步，293/293 单测与真实 DSH PTC 端到端 8/8 不变量验证通过 → 依据：src/index.js、src/core/loader-tool.js、src/core/policy.js 及 docs/handoffs/2026-12-07-ptc-governance-fix.md`

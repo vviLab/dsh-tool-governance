@@ -17,7 +17,7 @@ function definition(name) {
   return { name, description: `desc of ${name}`, parameters: { type: 'object', properties: { q: { type: 'string' } } } };
 }
 
-function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
+function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'tg-host-'));
   const dir = join(home, 'profiles', preset);
   const definitions = new Map(tools.map(name => [name, definition(name)]));
@@ -93,7 +93,66 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
     return new Set([...definitions.keys(), ...ownDefinitions.keys()].filter(name => !masked.has(name)));
   };
 
+  const underlyingVisibleMap = scope => {
+    const out = new Map();
+    if (scope === undefined) {
+      for (const name of unscopedNames()) {
+        const def = definitions.get(name);
+        if (def !== undefined) out.set(name, def);
+      }
+      return out;
+    }
+    if (scope.preset === '__ptc_only__') return out;
+    if (scope.preset !== undefined) {
+      for (const name of [...definitions.keys(), ...extraNames]) {
+        if (hiddenFromScope.has(name)) continue;
+        const def = definitions.get(name) ?? definition(name);
+        out.set(name, def);
+      }
+      return out;
+    }
+    const denied = denyByAgent.get(scope.id) ?? new Set();
+    for (const name of [...definitions.keys(), ...extraNames]) {
+      if (denied.has(name) || hidden.has(name) || hiddenByAgent.get(scope.id)?.has(name) || hiddenFromScope.has(name)) continue;
+      const def = definitions.get(name) ?? definition(name);
+      out.set(name, def);
+    }
+    for (const name of ownByAgent.get(scope.id) ?? []) {
+      const def = ownDefinitions.get(name) ?? definition(name);
+      if (name !== PTC_ENTRY) out.set(name, def);
+    }
+    for (const [name, def] of ownOfAgent(scope.id)) {
+      if (name !== PTC_ENTRY) out.set(name, def);
+    }
+    return out;
+  };
+  const underlyingNames = scope => {
+    const restrictable = new Set(unscopedNames());
+    if (scope !== undefined && scope.preset !== '__ptc_only__') {
+      for (const name of [...definitions.keys(), ...extraNames]) restrictable.add(name);
+    }
+    const known = new Set(restrictable);
+    if (scope !== undefined && scope.preset === undefined) {
+      for (const name of ownByAgent.get(scope.id) ?? []) {
+        if (name !== PTC_ENTRY) known.add(name);
+      }
+      for (const name of ownOfAgent(scope.id).keys()) {
+        if (name !== PTC_ENTRY) known.add(name);
+      }
+    }
+    return { restrictable, known };
+  };
+  const stepBindingsCache = new Map();
+  const declaredBindings = (agent, step) => {
+    const key = `${agent.id}:${step}`;
+    if (!stepBindingsCache.has(key)) {
+      stepBindingsCache.set(key, new Map(underlyingVisibleMap(agent)));
+    }
+    return stepBindingsCache.get(key);
+  };
+
   const scopeVisible = scope => {
+    if (realPtcRoot && kind === 'ptc') return new Set([PTC_ENTRY]);
     if (scope === undefined) return unscopedNames();
     if (scope.preset === '__ptc_only__') return new Set([PTC_ENTRY]);
     if (scope.preset !== undefined) {
@@ -163,12 +222,23 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
   const extra = {
     disposers: [],
     tools: {
-      getAll: scope => [...scopeVisible(scope)].map(name => (scope === undefined ? unscopedGet(name) : defOf(name))).filter(Boolean),
+      getAll: scope => {
+        if (realPtcRoot && kind === 'ptc') return [ownDefinitions.get(PTC_ENTRY)];
+        return [...scopeVisible(scope)].map(name => (scope === undefined ? unscopedGet(name) : defOf(name))).filter(Boolean);
+      },
       // A masked definition is unresolvable through the Agent scope, exactly as
       // in the real host: `get` answers for the restricted view, not the preset.
-      get: (name, scope) => (scope === undefined
-        ? unscopedGet(name)
-        : (ownOfAgent(scope.id).get(name) ?? (denyByAgent.get(scope.id)?.has(name) === true ? undefined : defOf(name)))),
+      get: (name, scope) => {
+        if (realPtcRoot && kind === 'ptc') return name === PTC_ENTRY ? ownDefinitions.get(PTC_ENTRY) : undefined;
+        return (scope === undefined
+          ? unscopedGet(name)
+          : (ownOfAgent(scope.id).get(name) ?? (denyByAgent.get(scope.id)?.has(name) === true ? undefined : defOf(name))));
+      },
+      ...(realPtcRoot ? {
+        visible: scope => underlyingVisibleMap(scope),
+        registered: (name, scope) => underlyingVisibleMap(scope).get(name),
+        names: scope => underlyingNames(scope),
+      } : {}),
       register: tool => {
         definitions.set(tool.name, tool);
         registered.add(tool.name);
@@ -228,6 +298,7 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
     denyByAgent,
     restrictCalls,
     presetExtra,
+    declaredBindings,
     failNextRestrict() {
       restrictFailures += 1;
     },
@@ -4062,6 +4133,213 @@ test('review regressions: /initialize enforces slim gate, onPresetSelected clear
     const conflict = await call('PUT', '/slim-descriptions', { maxLength: 300 });
     assert.equal(conflict.status, 409);
     assert.equal(readFileSync(join(host.dir, 'tool-governance-slim.json'), 'utf8'), futurePayload);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('real PTC root + presetScoped: governance applies slim, deferred, disabled, catalog, guidance, and next-step bindings', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    realPtcRoot: true,
+    presetScoped: true,
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: {
+            read: 'slim',
+            web_fetch: 'deferred',
+            workflow: 'disabled',
+          },
+        },
+      },
+    },
+  });
+  try {
+    // Attach static guidance to web_fetch so we verify captureGuidanceBeforeMask works under PTC.
+    host.definitions.get('web_fetch').guidance = { section: 'tool:web_fetch', text: '使用 web_fetch 前须核验 URL。' };
+    const { createHash } = await import('node:crypto');
+    const sourceHash = createHash('sha256').update('desc of read', 'utf8').digest('hex');
+    writeFileSync(join(host.dir, 'tool-governance-slim.json'), JSON.stringify({
+      schemaVersion: 1,
+      maxLength: 400,
+      entries: { read: { description: '精简 read。', sourceHash } },
+    }));
+
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('ptc-1');
+
+    // 1. Step 1 bindings: read is slimmed, web_fetch & workflow are hidden, tg_load_tools is present.
+    const step1 = host.declaredBindings(agent, 1);
+    assert.equal(step1.get('read')?.description, '精简 read。');
+    assert.equal(step1.has('web_fetch'), false);
+    assert.equal(step1.has('workflow'), false);
+    assert.equal(step1.has('tg_load_tools'), true);
+
+    // 2. Catalog section is injected and includes PTC next-step & batch hints.
+    const catalogSection = host.sections.find(s => s.name === 'tool-governance:catalog');
+    assert.ok(catalogSection);
+    const catalog = catalogSection.text({ agent });
+    assert.match(catalog, /web_fetch/);
+    assert.match(catalog, /下一轮 run_code/);
+    assert.match(catalog, /批量解锁/);
+
+    // 3. Loader description includes PTC next-step & batch hints.
+    const loader = step1.get('tg_load_tools');
+    assert.match(loader.description, /下一轮 run_code/);
+    assert.match(loader.description, /批量解锁/);
+
+    // 4. Calling tg_load_tools inside step 1 unlocks web_fetch and returns guidance,
+    //    while step 1 bindings stay locked and step 2 exposes web_fetch (still keeping workflow disabled).
+    const loadRes = await loader.execute({ names: ['web_fetch'] }, { agent });
+    assert.equal(loadRes.ok, true);
+    assert.deepEqual(loadRes.loaded, ['web_fetch']);
+    assert.ok(Array.isArray(loadRes.guidance) && loadRes.guidance.some(g => g.section === 'tool:web_fetch'));
+    assert.equal(host.declaredBindings(agent, 1).has('web_fetch'), false);
+    const step2 = host.declaredBindings(agent, 2);
+    assert.equal(step2.has('web_fetch'), true);
+    assert.equal(step2.has('workflow'), false);
+
+    // 5. /state reports view=ptc, presetUnsupported=true, and zero stale tools.
+    const route = host.routes[0];
+    const res = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    assert.equal(res.status, 200);
+    const state = JSON.parse(res.body);
+    const std = state.presets.find(p => p.id === 'standard');
+    assert.equal(std.view, 'ptc');
+    assert.equal(std.presetUnsupported, true);
+    assert.deepEqual(std.rows.filter(r => r.stale), []);
+    assert.equal(std.rows.find(r => r.name === 'read')?.state, 'slim');
+    assert.equal(std.rows.find(r => r.name === 'read')?.slimStatus, 'ready');
+    assert.equal(std.rows.find(r => r.name === 'web_fetch')?.state, 'deferred');
+    assert.equal(std.rows.find(r => r.name === 'web_fetch')?.active, true);
+    assert.equal(std.rows.find(r => r.name === 'workflow')?.state, 'disabled');
+    assert.match(std.catalog.text, /下一轮 run_code/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('real PTC root keeps preset-only disabled and degrades safely without masking', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    realPtcRoot: true,
+    presetScoped: true,
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'preset-only', keep: [], keepPrefixes: [] },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('ptc-po');
+    assert.equal(host.denyByAgent.get(agent.id), undefined);
+    const route = host.routes[0];
+    const res = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    const state = JSON.parse(res.body);
+    const std = state.presets.find(p => p.id === 'standard');
+    assert.equal(std.view, 'ptc');
+    assert.equal(std.presetUnsupported, true);
+    assert.ok(std.warnings.some(w => w.includes('preset-only')));
+  } finally {
+    host.dispose();
+  }
+});
+
+test('switching preset between PTC and native refreshes state.view, catalogText, and tg_load_tools description', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    realPtcRoot: true,
+    presetScoped: true,
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { web_fetch: 'deferred' } },
+        minimal: { mode: 'governance', tools: { web_fetch: 'deferred' } },
+      },
+    },
+  });
+  try {
+    // Allow flipping the root registry between PTC ([run_code]) and native ([...tools]) on preset switch.
+    let activeMode = 'ptc';
+    const toolsSvc = host.ctx.get('tools');
+    const origGetAll = toolsSvc.getAll;
+    toolsSvc.getAll = scope => {
+      if (activeMode === 'ptc') return origGetAll(scope);
+      return [...toolsSvc.visible(scope).values()];
+    };
+
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('switch-1');
+    const catalogSection = host.sections.find(s => s.name === 'tool-governance:catalog');
+    assert.match(catalogSection.text({ agent }), /下一轮 run_code/);
+    assert.match(toolsSvc.registered('tg_load_tools', agent).description, /下一轮 run_code/);
+
+    // Switch to native preset `minimal`: view, catalogText, and loader description must all update to native.
+    activeMode = 'native';
+    host.emit('agent-preset/selected', agent.session.id, 'minimal');
+    assert.doesNotMatch(catalogSection.text({ agent }), /下一轮 run_code/);
+    assert.doesNotMatch(toolsSvc.registered('tg_load_tools', agent).description, /下一轮 run_code/);
+
+    // Switch back to PTC preset `standard`: view, catalogText, and loader description must restore PTC hints.
+    activeMode = 'ptc';
+    host.emit('agent-preset/selected', agent.session.id, 'standard');
+    assert.match(catalogSection.text({ agent }), /下一轮 run_code/);
+    assert.match(toolsSvc.registered('tg_load_tools', agent).description, /下一轮 run_code/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('real PTC root + presetScoped handles ownLayer exemption, upstreamHidden, and PUT /slim-descriptions', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    realPtcRoot: true,
+    presetScoped: true,
+    ownLayer: ['agent_local'],
+    hideFromAgent: ['subagent'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: {
+            agent_local: 'deferred',
+            subagent: 'deferred',
+            web_fetch: 'deferred',
+          },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('ptc-edge');
+    const denied = host.denyByAgent.get(agent.id) ?? new Set();
+    assert.equal(denied.has('web_fetch'), true);
+    assert.equal(denied.has('agent_local'), false);
+    assert.equal(denied.has('subagent'), false);
+
+    // PUT /slim-descriptions resolves preset-scoped original description under real PTC root.
+    const route = host.routes[0];
+    const putRes = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/slim-descriptions', {
+      entries: { read: '精简 read 描述。' },
+    }), putRes);
+    assert.equal(putRes.status, 200);
+    const stRes = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), stRes);
+    const state = JSON.parse(stRes.body);
+    const std = state.presets.find(p => p.id === 'standard');
+    assert.equal(std.rows.find(r => r.name === 'agent_local')?.exempt, true);
+    assert.equal(std.rows.find(r => r.name === 'subagent')?.upstream, true);
+    assert.equal(std.rows.find(r => r.name === 'read')?.slimStatus, 'ready');
   } finally {
     host.dispose();
   }

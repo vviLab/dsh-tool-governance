@@ -298,9 +298,10 @@ export function summaryFor(name, description, entries, local) {
  * @param {Array<{ id: string, name: string, hint?: string, tools: string[] }>} input.clusters - clusters holding deferred tools.
  * @param {Record<string,string>} input.summaries - tool → one-line summary.
  * @param {Record<string,string>} [input.clusterHints] - local cluster id → loading hint overrides.
+ * @param {boolean} [input.ptc] - true when rendered for a PTC root (`run_code` program bindings).
  * @returns {string} prompt section text, or '' when no tool is deferred.
  */
-export function catalogText({ clusters, summaries, clusterHints = {} }) {
+export function catalogText({ clusters, summaries, clusterHints = {}, ptc = false }) {
   const rows = [];
   for (const cluster of clusters) {
     if (cluster.tools.length === 0) continue;
@@ -327,10 +328,13 @@ export function catalogText({ clusters, summaries, clusterHints = {} }) {
     rows.push(`${head}：${items.join('；')}`);
   }
   if (rows.length === 0) return '';
+  const howToLoad = ptc === true
+    ? `加载方式：在 ${RESERVED_TOOL} 内调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制）。解锁后的新绑定将在下一轮 ${RESERVED_TOOL} 生效（当前步不可立即调用），建议一次批量解锁本次任务所需工具以减少 SDK 声明重复追加。`
+    : `加载方式：调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制），避免无必要地膨胀工具列表。加载成功后可直接调用。`;
   return [
     '## 按需加载工具目录',
     '以下工具的完整定义未在本次会话中常驻，未解锁前不可调用；需要时再加载。',
-    `加载方式：调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制），避免无必要地膨胀工具列表。加载成功后可直接调用。`,
+    howToLoad,
     '已在当前工具列表中的工具无需重复加载。',
     '',
     ...rows,

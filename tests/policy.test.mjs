@@ -343,6 +343,20 @@ test('catalogText lists clusters with summaries and never reads the loaded set',
   assert.match(withNullHints, /\n- solo — 执行任务（支持参数）；适用场景：独立场景$/);
 });
 
+test('catalogText adds next-turn run_code and batch unlock guidance only when ptc is true', () => {
+  const input = {
+    clusters: [{ id: 'web', name: '网页检索', tools: ['web_fetch'] }],
+    summaries: { web_fetch: '抓取网页正文' },
+  };
+  const nativeText = catalogText(input);
+  const ptcText = catalogText({ ...input, ptc: true });
+  assert.doesNotMatch(nativeText, /下一轮 run_code/);
+  assert.doesNotMatch(nativeText, /批量解锁/);
+  assert.match(ptcText, /在 run_code 内调用 tg_load_tools/);
+  assert.match(ptcText, /下一轮 run_code/);
+  assert.match(ptcText, /批量解锁/);
+});
+
 test('summarize keeps a first sentence that fits the character budget', () => {
   assert.equal(summarize('First sentence. Second one.'), 'First sentence.');
   assert.equal(summarize('当用户要创建定时任务、计划任务。不要改用 crontab 或 CI。'), '当用户要创建定时任务、计划任务。');

@@ -113,9 +113,73 @@ function namesOf(definitions) {
   return out;
 }
 
-/** Resolve one tool in a scope, tolerating an older registry without scoped get(). */
+/**
+ * Resolve underlying tool definitions visible to a scope, bypassing any PTC
+ * root wrapper (`[run_code]`) when the host exposes `tools.visible()`. Falls
+ * back to `tools.getAll()` on older hosts.
+ */
+function definitionsIn(tools, scope) {
+  if (typeof tools?.visible === 'function') {
+    const map = scope === undefined ? tools.visible() : tools.visible(scope);
+    const defs = [];
+    if (map !== null && map !== undefined && typeof map[Symbol.iterator] === 'function') {
+      for (const [toolName, candidate] of map) {
+        if (typeof candidate?.name === 'string') {
+          defs.push(candidate);
+        } else if (typeof tools?.registered === 'function') {
+          try {
+            const resolved = scope === undefined
+              ? tools.registered(toolName)
+              : tools.registered(toolName, scope);
+            if (resolved !== undefined) defs.push(resolved);
+          } catch {
+            // Skip ambiguous candidates that cannot be resolved in this scope.
+          }
+        }
+      }
+    }
+    return defs;
+  }
+  if (typeof tools?.getAll === 'function') {
+    return (scope === undefined ? tools.getAll() : tools.getAll(scope)) ?? [];
+  }
+  return [];
+}
+
+/** Detect whether a scope's selected root registry exposes only `run_code` (PTC). */
+function isPtcRoot(tools, scope) {
+  if (typeof tools?.getAll !== 'function') return false;
+  try {
+    const rootNames = namesOf(scope === undefined ? tools.getAll() : tools.getAll(scope));
+    return rootNames.size === 1 && rootNames.has(RESERVED_TOOL);
+  } catch {
+    return false;
+  }
+}
+
+/** Detect an Agent's active root view ('ptc' | 'native' | 'unknown') with capability probing. */
+function detectAgentView(tools, agent) {
+  if (typeof tools?.getAll !== 'function') return 'unknown';
+  try {
+    const viewNames = namesOf(tools.getAll(agent));
+    return viewNames.has(RESERVED_TOOL) && viewNames.size === 1 ? 'ptc' : viewNames.size > 0 ? 'native' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Resolve one underlying tool definition in a scope, preferring
+ * `tools.registered()` (which bypasses a PTC root wrapper) and falling back to
+ * `tools.get()` on older hosts.
+ */
 function definitionOf(tools, scope, name) {
   try {
+    if (typeof tools?.registered === 'function') {
+      const found = scope !== undefined ? tools.registered(name, scope) : tools.registered(name);
+      if (found !== undefined) return found;
+      return scope !== undefined ? tools.registered(name) : undefined;
+    }
     const found = typeof tools?.get === 'function' ? tools.get(name, scope) : undefined;
     if (found !== undefined) return found;
     return typeof tools?.get === 'function' ? tools.get(name) : undefined;
@@ -206,7 +270,11 @@ export function apply(ctx, config = {}) {
     return ok;
   };
 
-  const canScan = probe(typeof tools?.getAll === 'function' && typeof tools?.get === 'function', 'tools.getAll/get');
+  const canScan = probe(
+    (typeof tools?.visible === 'function' || typeof tools?.getAll === 'function')
+      && (typeof tools?.registered === 'function' || typeof tools?.get === 'function'),
+    'tools.getAll/get',
+  );
   const canRestrict = probe(typeof tools?.restrict === 'function', 'tools.restrict');
   const canRegister = probe(typeof tools?.register === 'function', 'tools.register');
   const canPresets = probe(typeof agentPresets?.list === 'function' && typeof agentPresets?.composedPreset === 'function', 'agentPresets.list/composedPreset');
@@ -245,7 +313,7 @@ export function apply(ctx, config = {}) {
   function globalNames() {
     if (!canScan) return undefined;
     try {
-      return namesOf(tools.getAll());
+      return namesOf(definitionsIn(tools, undefined));
     } catch {
       return undefined;
     }
@@ -293,7 +361,7 @@ export function apply(ctx, config = {}) {
     if (state.disposed) return;
     let viewDefs;
     try {
-      viewDefs = tools.getAll(state.agent);
+      viewDefs = definitionsIn(tools, state.agent);
     } catch {
       return;
     }
@@ -328,7 +396,7 @@ export function apply(ctx, config = {}) {
     let view;
     let viewDefs;
     try {
-      viewDefs = tools.getAll(agent);
+      viewDefs = definitionsIn(tools, agent);
       view = namesOf(viewDefs);
     } catch {
       return;
@@ -340,11 +408,13 @@ export function apply(ctx, config = {}) {
     const known = warm.get(presetId);
     const presetNames = new Set([...(known?.presetNames ?? []), ...view]);
     const reliable = known?.reliable === true || !(view.size === 1 && view.has(RESERVED_TOOL));
+    const isPtc = known?.isPtc === true || isPtcRoot(tools, agent);
     warm.set(presetId, {
       presetNames,
       globalNames: global,
       own: new Set([...presetNames].filter(item => !global.has(item))),
       reliable,
+      isPtc,
       toolMap: new Map([...(known?.toolMap ?? []), ...toolMap]),
       scopeNames: known?.scopeNames,
       scopeComplete: known?.scopeComplete,
@@ -363,13 +433,15 @@ export function apply(ctx, config = {}) {
         try {
           let scoped;
           let scopeComplete = false;
+          let scopedIsPtc = false;
           let toolMap = new Map();
-          if (typeof tools?.getAll === 'function') {
+          if (typeof tools?.visible === 'function' || typeof tools?.getAll === 'function') {
             try {
-              const scopedDefs = tools.getAll(lease.key);
+              const scopedDefs = definitionsIn(tools, lease.key);
               scoped = namesOf(scopedDefs);
               for (const row of describeTools(scopedDefs).tools) toolMap.set(row.name, row);
               scopeComplete = true;
+              scopedIsPtc = isPtcRoot(tools, lease.key);
             } catch {
               scoped = globalNames() ?? new Set();
             }
@@ -385,13 +457,14 @@ export function apply(ctx, config = {}) {
           // A cached entry that already holds an Agent view stays reliable even
           // when this narrower lease no longer shows the tools.
           const reliable = latest?.reliable === true || scopedReliable;
+          const isPtc = latest?.isPtc === true || scopedIsPtc;
           const mergedMap = new Map([...(latest?.toolMap ?? []), ...toolMap]);
           // The lease view is the only account of what the *preset scope* owns;
           // an Agent view also carries that Agent's own-layer registrations.
           // Keep it apart so the panel can tell an own-layer exemption from a
           // preset-provided tool.
           const scopeNames = new Set([...(latest?.scopeNames ?? []), ...(scoped ?? global)]);
-          warm.set(presetId, { presetNames, globalNames: global, own, reliable, toolMap: mergedMap, scopeNames, scopeComplete: latest?.scopeComplete === true || scopeComplete, source: latest?.source === 'agent' ? 'agent' : 'scope' });
+          warm.set(presetId, { presetNames, globalNames: global, own, reliable, isPtc, toolMap: mergedMap, scopeNames, scopeComplete: latest?.scopeComplete === true || scopeComplete, source: latest?.source === 'agent' ? 'agent' : 'scope' });
         } finally {
           await lease?.[Symbol.asyncDispose]?.();
         }
@@ -403,13 +476,13 @@ export function apply(ctx, config = {}) {
         const global = globalNames() ?? new Set();
         const toolMap = new Map();
         try {
-          if (typeof tools?.getAll === 'function') {
-            for (const row of describeTools(tools.getAll()).tools) toolMap.set(row.name, row);
+          if (typeof tools?.visible === 'function' || typeof tools?.getAll === 'function') {
+            for (const row of describeTools(definitionsIn(tools, undefined)).tools) toolMap.set(row.name, row);
           }
         } catch {
           // An unreadable global view leaves the map empty; the scan retries later.
         }
-        warm.set(presetId, { presetNames: new Set(global), globalNames: global, own: new Set(), reliable: true, toolMap, scopeNames: new Set(global), scopeComplete: false, source: 'scope' });
+        warm.set(presetId, { presetNames: new Set(global), globalNames: global, own: new Set(), reliable: true, isPtc: isPtcRoot(tools, undefined), toolMap, scopeNames: new Set(global), scopeComplete: false, source: 'scope' });
         logger(`preset scope probe failed for ${presetId}: ${error?.message ?? error}`);
       } finally {
         warming.delete(presetId);
@@ -1167,13 +1240,7 @@ export function apply(ctx, config = {}) {
         .filter(([, value]) => value === 'deferred')
         .map(([key]) => key),
     );
-    let viewNames = new Set();
-    try {
-      viewNames = namesOf(tools.getAll(state.agent));
-    } catch {
-      viewNames = new Set();
-    }
-    state.view = viewNames.has(RESERVED_TOOL) && viewNames.size === 1 ? 'ptc' : viewNames.size > 0 ? 'native' : 'unknown';
+    state.view = detectAgentView(tools, state.agent);
 
     let restoredByHeader = false;
     if (state.view !== 'ptc') {
@@ -1237,13 +1304,14 @@ export function apply(ctx, config = {}) {
     // The text is frozen for as long as the deferred set is: a tools/change
     // refresh rewrites the scan snapshot, and re-rendering summaries from it
     // would re-emit the prompt section mid-session.
-    const signature = state.deferred.join('\n');
+    const cached = warmOf(state.preset);
+    const isPtc = state.view === 'ptc' || (state.view === 'unknown' && cached?.isPtc === true);
+    const signature = `${isPtc ? 'ptc' : 'native'}\n${state.deferred.join('\n')}`;
     if (state.catalog?.signature === signature) return state.catalog.text;
     // Summaries come from the seeded preset cache or the scan snapshot, never
     // from a live lookup: our own mask removes the definition, so reading it
     // live would make the catalog text flip on the next tools/change and break
     // the prompt-cache invariant.
-    const cached = warmOf(state.preset);
     // The override table is captured when the Agent is attached: a live
     // session keeps its catalog text, so saving a summary cannot rewrite a
     // committed system-prompt section mid-session.
@@ -1262,7 +1330,7 @@ export function apply(ctx, config = {}) {
       hint: cluster.hint,
       tools: cluster.tools,
     }));
-    const text = catalogText({ clusters, summaries, clusterHints: state.clusterHints ?? summaryState.clusters });
+    const text = catalogText({ clusters, summaries, clusterHints: state.clusterHints ?? summaryState.clusters, ptc: isPtc });
     state.catalog = { signature, text };
     return text;
   }
@@ -1349,17 +1417,27 @@ export function apply(ctx, config = {}) {
           } else {
             let viewNames = new Set();
             try {
-              viewNames = namesOf(tools.getAll(state.agent));
+              viewNames = namesOf(definitionsIn(tools, state.agent));
             } catch {
               viewNames = new Set();
             }
             for (const item of viewNames) state.everVisible.add(item);
+            let scopeKnown;
+            if (typeof tools?.names === 'function') {
+              try {
+                const known = tools.names(state.agent)?.known;
+                scopeKnown = typeof known?.has === 'function' ? known : undefined;
+              } catch {
+                scopeKnown = undefined;
+              }
+            }
             // What the preset registers: the cache plus this Agent's own view.
             // Deferred tools are absent from the view once masked, so the
             // union — not the view alone — answers "does this tool exist".
             const registered = new Set([...cached.presetNames, ...viewNames]);
             const alive = name => existing?.has(name) === true
               || state.everVisible.has(name)
+              || scopeKnown?.has(name) === true
               || definitionOf(tools, state.agent, name) !== undefined;
             const known2 = new Set([...registered].filter(alive));
             // An own-layer registration is resolved by the host from the
@@ -1417,14 +1495,14 @@ export function apply(ctx, config = {}) {
         if (cached === undefined) {
           pending = true;
           warning = 'Preset 视图尚未就绪，保留旧掩码';
-        } else if (!cached.reliable) {
+        } else if (cached.isPtc || !cached.reliable) {
           warning = '该 Preset 使用 PTC 根：无法枚举预设自带绑定，preset-only 已降级为不裁剪';
         } else {
           // Same own-layer test as the governance branch: a name this Agent
           // sees that neither the unscoped view nor the preset scope provides.
           let viewNames = new Set();
           try {
-            viewNames = namesOf(tools.getAll(state.agent));
+            viewNames = namesOf(definitionsIn(tools, state.agent));
           } catch {
             viewNames = new Set();
           }
@@ -1670,6 +1748,7 @@ export function apply(ctx, config = {}) {
       warning: '',
       disposeMask: undefined,
       disposeLoader: undefined,
+      loaderPtc: undefined,
       disposeSection: undefined,
       disposeAssemble: undefined,
       hiddenSections: new Set(),
@@ -1783,6 +1862,8 @@ export function apply(ctx, config = {}) {
         state.catalog = undefined;
         state.withdrawnSectionTexts.clear();
         state.deliveredSections.clear();
+        state.view = detectAgentView(tools, agent);
+        seedWarmFromAgent(presetId, agent);
       }
       state.preset = presetId;
       state.signature = '';
@@ -1841,8 +1922,9 @@ export function apply(ctx, config = {}) {
     return Object.values(policy.presets ?? {}).some(preset => preset?.mode === 'governance');
   }
 
-  function buildLoader() {
+  function buildLoader({ ptc = false } = {}) {
     return createLoaderTool({
+      ptc,
       agentState: agent => agentStates.get(agent.id),
       applyAgent: state => applyAgent(state),
       environment: state => {
@@ -1856,7 +1938,7 @@ export function apply(ctx, config = {}) {
         // advertised as loadable — loading it would change nothing.
         let visible = new Set();
         try {
-          visible = namesOf(tools.getAll(state.agent));
+          visible = namesOf(definitionsIn(tools, state.agent));
         } catch {
           visible = new Set();
         }
@@ -1911,12 +1993,19 @@ export function apply(ctx, config = {}) {
     if (agentTools === undefined || typeof agentTools.register !== 'function') return;
     const needed = loaderWanted() && state.mode === 'governance' && state.skipped !== true;
     try {
-      if (needed && state.disposeLoader === undefined) {
-        const off = agentTools.register(buildLoader());
+      const isPtc = state.view === 'ptc' || (state.view === 'unknown' && warmOf(state.preset)?.isPtc === true);
+      if (needed && (state.disposeLoader === undefined || state.loaderPtc !== isPtc)) {
+        if (state.disposeLoader !== undefined) {
+          state.disposeLoader();
+          state.disposeLoader = undefined;
+        }
+        const off = agentTools.register(buildLoader({ ptc: isPtc }));
         state.disposeLoader = typeof off === 'function' ? off : () => {};
+        state.loaderPtc = isPtc;
       } else if (!needed && state.disposeLoader !== undefined) {
         state.disposeLoader();
         state.disposeLoader = undefined;
+        state.loaderPtc = undefined;
       }
     } catch (error) {
       logger(`loader registration failed: ${error?.message ?? error}`);
@@ -1932,7 +2021,7 @@ export function apply(ctx, config = {}) {
     // most deployments register there. Waiting here also keeps the KPI and the
     // recommended-baseline thresholds from reading a half-filled cache.
     if (canPresets) await refreshAllWarm();
-    const definitions = tools.getAll();
+    const definitions = definitionsIn(tools, undefined);
     const globalRows = describeTools(definitions).tools;
     const history = await scanHistory({ root: sessionsRoot, limit: config?.sessionsLimit ?? DEFAULT_SESSION_LIMIT });
     const byName = new Map();
@@ -2126,7 +2215,7 @@ export function apply(ctx, config = {}) {
         const provided = new Set([...liveGlobal, ...cached.scopeNames]);
         for (const state of active) {
           try {
-            const view = namesOf(tools.getAll(state.agent));
+            const view = namesOf(definitionsIn(tools, state.agent));
             for (const item of view) if (!provided.has(item)) exempt.add(item);
           } catch {
             // A disposed Agent contributes nothing.
@@ -2234,6 +2323,7 @@ export function apply(ctx, config = {}) {
       // of this preset, the saved summaries (not the unsaved drafts), and the
       // same description fallback catalogFor() uses. Running sessions keep the
       // table they were attached with, so this can differ from a live prompt.
+      const isPtcPreset = active[0]?.view === 'ptc' || cached?.isPtc === true;
       const catalog = pp.mode === 'governance'
         ? catalogText({
             clusters: buildClusters(rows.filter(row => row.state === 'deferred' && !row.upstream && !row.stale).map(row => row.name)).map(cluster => ({ ...cluster })),
@@ -2242,6 +2332,7 @@ export function apply(ctx, config = {}) {
               return [row.name, summaryFor(row.name, description, CATALOG_SUMMARIES, summaryState.entries)];
             }).filter(entry => entry[1].length > 0)),
             clusterHints: summaryState.clusters,
+            ptc: isPtcPreset,
           })
         : '';
       entries.push({
@@ -2257,8 +2348,8 @@ export function apply(ctx, config = {}) {
         // `own` and `scan.names` overlap by construction; the preset-scope view
         // is the authority for what this preset provides.
         presetOwn: [...(cached?.scopeNames ?? cached?.own ?? [])].filter(item => !liveGlobal.has(item)).sort(),
-        presetUnsupported: cached !== undefined && !cached.reliable,
-        view: active[0]?.view ?? (cached === undefined ? 'unknown' : cached.reliable ? 'native' : 'ptc'),
+        presetUnsupported: cached !== undefined && (cached.isPtc || !cached.reliable),
+        view: active[0]?.view ?? (cached === undefined ? 'unknown' : cached.isPtc ? 'ptc' : cached.reliable ? 'native' : 'ptc'),
         activeAgents: active.length,
         activeMainAgents: mainActive.length,
         activeSubagents: subActive.length,
@@ -2278,7 +2369,7 @@ export function apply(ctx, config = {}) {
           netSaving: totalChars === 0 ? 0 : 1 - residentChars / totalChars,
         },
         warnings: [
-          ...(pp.mode === 'preset-only' && cached !== undefined && !cached.reliable ? ['该 Preset 使用 PTC 根，preset-only 无法枚举预设自带绑定，已降级为不裁剪'] : []),
+          ...(pp.mode === 'preset-only' && cached !== undefined && (cached.isPtc || !cached.reliable) ? ['该 Preset 使用 PTC 根，preset-only 无法枚举预设自带绑定，已降级为不裁剪'] : []),
           ...active.flatMap(state => (state.warning ? [state.warning] : [])),
           ...active.flatMap(state => state.slimStaleWarnings ?? []),
           ...conflictsOf(candidate),
