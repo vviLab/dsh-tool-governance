@@ -1,6 +1,6 @@
 # Handoff · 2026-12-07 · PTC 模式下治理静默失效修复与端到端实测闭环
 
-> 当前状态：已完成 P0（底层注册表查询接入）+ P1（PTC 提示语补充）+ P2（单测 + 真实 DSH PTC 端到端实测 + 独立只读 Review 闭环）并落盘本地提交；**按用户要求暂不升版、不打 tag、不推送发布**。上一轮交接见 `docs/handoffs/2026-12-07-ptc-governance-investigation.md`。
+> 当前状态：已完成 P0（底层注册表查询接入）+ P1（PTC 提示语补充）+ P2（单测 + 真实 DSH PTC 端到端实测 + 独立只读 Review 闭环）、`README.md` 面向人类扫读的整体重构，并已将版本升至 **`v2.2.0`** 且同步全部安装文档；**本地已提交，待推送 `main` 触发自动 Release**。上一轮交接见 `docs/handoffs/2026-12-07-ptc-governance-investigation.md`。
 
 ## 1. 本轮实际完成
 
@@ -39,5 +39,5 @@
 
 ## 4. 未尽事项与下一步
 
-- **升版与发布（待用户拍板）**：确认版本号（建议 `v2.1.2`）后，按 `CONTRIBUTING.md` 同步更新 `package.json`、`README.md`、`docs/install-and-rollback.md`、`AGENTS.md` 中的版本号并打 tag 推送触发自动 Release。
+- **推送发布（待确认）**：`package.json`、`README.md`、`docs/install-and-rollback.md`、`AGENTS.md` 均已升至 `v2.2.0` 并通过 `npm test`（293/293），执行 `git push origin main` 即可由 `.github/workflows/release.yml` 自动创建 `v2.2.0` Release 与 `.tgz` 资产。
 - **既有 v2.1.1 遗留目检**：重启本地 `dsh` 后在 Web 设置页目检 `browser_*` 显示为「按需」。

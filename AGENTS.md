@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：已在本地完成「真实 DSH PTC 根下四态治理静默失效」P0+P1+P2 全量修复（接入 `tools.visible()` / `tools.registered()` / `tools.names()`、拆分 `cached.isPtc` 与 `cached.reliable` 保持 `preset-only` 禁用、补充 PTC 下一轮 `run_code` 与批量解锁提示语）、293/293 自动化回归测试、真实 DSH PTC 端到端 8/8 不变量实测与独立只读 Review 闭环（最新接棒交接见 `docs/handoffs/2026-12-07-ptc-governance-fix.md`；**暂未升版打 tag/推送发布**，最新已发布版仍为 **`v2.1.1`** `13243b0`）。此前 v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：已在本地完成 **v2.2.0** 升版与文档重构——包含「真实 DSH PTC 根下四态治理静默失效」P0+P1+P2 全量修复（接入 `tools.visible()` / `tools.registered()` / `tools.names()`、拆分 `cached.isPtc` 与 `cached.reliable` 保持 `preset-only` 禁用、补充 PTC 下一轮 `run_code` 与批量解锁提示语）、293/293 自动化回归测试、真实 DSH PTC 端到端 8/8 不变量实测、独立只读 Review 闭环及 `README.md` 可读性重构（最新接棒交接见 `docs/handoffs/2026-12-07-ptc-governance-fix.md`；**待推送 `main` 触发自动 Release**）。此前 v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -38,10 +38,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.1/dsh-tool-governance-2.1.1.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.2.0/dsh-tool-governance-2.2.0.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.1.1
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.2.0
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
