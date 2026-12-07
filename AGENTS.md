@@ -20,6 +20,8 @@
 - 禁止在 `src/client.js` 中把 `--dsw-alias-brand-primary` 当作填充背景色再硬编码白字，或使用宿主不存在的 `--dsw-alias-bg-primary` / `--dsw-alias-bg-secondary` / `--dsw-alias-bg-hover` —— 后果：深色主题下出现白底白字；应使用 `--dsw-alias-button-primary-fill`、`--dsw-alias-label-primary-foreground` 与 `--dsw-alias-bg-layer-1` / `--dsw-alias-bg-layer-2` / `--dsw-alias-interactive-bg-hover`。
 - 禁止在 PTC 模式下依赖 `requestHeader().tools` 恢复装载状态 —— 后果：PTC 请求头仅含 `run_code`，须走 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放。
 - 禁止在 `src/data/summaries.json` 凭记忆改写条目 —— 后果：条目以规范化描述前缀匹配命中，前缀不符会静默失效。
+- 禁止在面向使用者的安装文档（`README.md`、`docs/install-and-rollback.md`）中引入 `gh` CLI 命令或留下未填版本号的占位符 —— 统一只使用 `dsh plugin add` 直接安装当前最新正式版（Release `.tgz` URL 或 `github:` 标签），并在每次升版发布时同批更新 `README.md`、`docs/install-and-rollback.md` 与本文件常用命令中的版本号（完整发布检查项见 `CONTRIBUTING.md`）。
+- 面向使用者的 `README.md` 须以非技术出身用户能够理解的语言撰写（通俗说明问题、效果、操作步骤与限制，同时保持技术事实准确），内部机制与维护者细节留在本文件、`CONTRIBUTING.md` 与 `docs/`。
 - 所有链接仅指向真实存在的文件；未实际运行过的命令不写入本文件。
 
 ## 常用命令与真实验收
@@ -35,11 +37,11 @@ npm run measure -- --latest
 dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
-# 从 Release 产物安装（已在隔离 DSH_HOME 的 tgclean profile 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add ./dsh-tool-governance-<version>.tgz
+# 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
 
-# 从 GitHub 源码安装并锁定 commit（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha>
+# 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v1.0.1
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
@@ -56,7 +58,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha
 | 核对安装、隔离试装与回退步骤 | `docs/install-and-rollback.md` |
 | 核对安装方式（Release 产物 / `github:`）与升级卸载 | `README.md` |
 | 核对本地 `link:` 安装、`<commit-sha>` 取值与 pnpm `allowBuilds` 处理 | `CONTRIBUTING.md` |
-| 核对开发命令、目录结构、提交约定与运行期配置文件落盘位置 | `CONTRIBUTING.md` |
+| 核对开发命令、目录结构、提交约定、发布流程（含升版文档检查项）与运行期配置文件落盘位置 | `CONTRIBUTING.md` |
 | 核对自动 Release 触发规则、门禁与打包内容 | `.github/workflows/release.yml` |
 | 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/settings-panel-demo.html` |
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
@@ -71,7 +73,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha
 
 ## 后续文档存放约定（按需生长，不建空目录）
 
-- 面向使用者：`README.md`（快速开始、问题背景、功能特性、安装、使用、已知限制）
+- 面向使用者：`README.md`（快速开始、问题背景、功能特性、安装、使用、已知限制；须保持非技术用户可读，安装命令只用 `dsh` 并随每次发布同步最新版本号）
 - 面向维护者与贡献者：`CONTRIBUTING.md`（开发命令、目录结构、安装补充说明、运行期配置文件、提交约定、发布流程）；维护者向内容不写入 `README.md`
 - 需求与规格：`docs/spec.md`（大专题可按需拆至 `docs/product-specs/`）
 - 架构与设计：`docs/design.md`

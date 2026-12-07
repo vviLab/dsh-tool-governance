@@ -12,31 +12,28 @@
 
 目标 profile 为 `<profile>`（例如 `web`），三种方式任选其一。
 
-### 2.1 从 Release 产物安装（推荐）
+### 2.1 从 Release 产物直接安装（推荐）
 
-每次发布都会在 GitHub Releases 附上 `dsh-tool-governance-<version>.tgz`，无需本地 clone，也无需 pnpm 构建授权：
+每次发布都会在 GitHub Releases 附上 `dsh-tool-governance-<version>.tgz`。`dsh plugin` 底层直接转发给 `pnpm`，支持通过 HTTPS 链接直装，无需安装 `gh` CLI，也无需手动下载压缩包或 clone：
 
 ```bash
-# 1. 下载指定版本产物（版本号见 Releases 页面，也可在页面直接下载）
-gh release download vX.Y.Z --repo vviLab/dsh-tool-governance --pattern '*.tgz'
+# 1. 直接安装当前最新正式版（v1.0.1；后续新版本可从 Releases 页替换版本号）
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
 
-# 2. 安装到目标 profile
-dsh plugin --profile <profile> add ./dsh-tool-governance-X.Y.Z.tgz
-
-# 3. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance）
+# 2. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance）
 dsh --profile <profile> --dump-config
 ```
 
-### 2.2 从 GitHub 源码安装
+### 2.2 从 GitHub 标签或源码安装
 
 ```bash
-# 锁定 commit，避免后续推送改变实际运行的内容
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#<commit-sha>
+# 按发布标签安装（当前最新 v1.0.1；如需锁定到具体提交，也可将 #v1.0.1 替换为 #<commit-sha>）
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v1.0.1
 ```
 
 本插件没有 `prepare` 构建脚本，git 安装不需要构建产物；若 pnpm 仍提示构建授权，按提示把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds` 后重新执行 `add`。
 
-> 2.1 与 2.2 已在隔离 `DSH_HOME`（`tgclean` profile，流程同第 4 节）中实测：`add` 退出码 0、未触发 pnpm 构建授权提示、`--dump-config` 中出现 `id: tool-governance`，`remove` 后命中数回到 0。2.3 为本项目长期使用的安装方式。
+> 2.1（HTTPS Release `.tgz` 直装）与 2.2（`github:` 标签/commit 安装）均已在隔离 `DSH_HOME`（流程同第 4 节）中实测：`add` 退出码 0、未触发 pnpm 构建授权提示、`--dump-config` 中出现 `id: tool-governance`，`remove` 后命中数回到 0。2.3 为本项目本地开发长期使用的安装方式。
 
 ### 2.3 本地 checkout + link（开发与隔离试装）
 

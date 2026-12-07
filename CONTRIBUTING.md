@@ -32,7 +32,8 @@ npm run measure -- --latest
 
 ## 安装补充说明
 
-- `github:` 方式建议锁定 commit：`<commit-sha>` 可在 Releases 页面对应版本的 commit 链接中复制。
+- 面向使用者的安装文档（[README.md](README.md) 与 [docs/install-and-rollback.md](docs/install-and-rollback.md)）统一**只使用 `dsh` 命令**（直接通过 Release `.tgz` URL 或 `github:` 标签安装），不引入 `gh` CLI 依赖，并直接写入当前最新正式版版本号。
+- 如需锁定到特定提交而非发布标签，可将 `github:vviLab/dsh-tool-governance#vX.Y.Z` 中的 `#vX.Y.Z` 替换为 `#<commit-sha>`（`<commit-sha>` 可在 Releases 页面对应版本的 commit 链接中复制）。
 - 本插件没有 `prepare` 构建脚本；若 pnpm 仍提示构建授权，把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds`，再重新执行 `add`。
 - 本地开发与隔离试装使用 `link:`：
 
@@ -73,7 +74,12 @@ npm run measure -- --latest
 | 版本号低于最新 Release | 以 `::error::` 中止，工作流失败 |
 | 仓库尚无 Release | 直接发布 |
 
-发布步骤：修改 `package.json` 的 `version` → 提交并推送到 `main`。
+发布步骤（升版提交前须同批完成以下检查项）：
+
+1. 修改 `package.json` 的 `version`（例如升至 `X.Y.Z`）。
+2. **同步更新文档中的最新正式版命令**：将 [README.md](README.md)（快速开始、安装、升级）、[docs/install-and-rollback.md](docs/install-and-rollback.md)（2.1 / 2.2 安装命令）与 [AGENTS.md](AGENTS.md)（常用命令）中的版本号统一更新为 `vX.Y.Z` / `X.Y.Z`；安装命令只使用 `dsh` 命令（Release `.tgz` URL 或 `github:` 标签），不引入 `gh` CLI。因为 `README.md` 会随 `npm pack` 打入 Release 产物，必须在推送升版提交前同步完成。
+3. **核查 `README.md` 面向非技术用户的可读性**：若本版本新增或调整了用户可见能力，更新 `README.md` 时须使用非技术出身用户能够理解的通俗语言（讲清价值、操作步骤与限制，避免堆砌内部工程术语，同时保持事实与实测数据准确）；维护者向与内部实现细节写入 `CONTRIBUTING.md` 或 `docs/`。
+4. 本地运行 `npm test` 确认全绿后，提交并推送到 `main`，由自动工作流创建 `vX.Y.Z` Release 并附上 `.tgz` 产物。
 
 补充说明：
 

@@ -5,162 +5,164 @@
 ![node](https://img.shields.io/badge/node-%3E%3D22.15.0-brightgreen)
 ![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--alpha.3%20%3C0.3.0-blue)
 
-DeepSeek Harness（DSH）的工具定义治理插件。它按 Agent Preset 隔离配置，把低频工具折叠成一份静态目录、按需解锁，在不破坏 Prompt Cache 前缀的前提下降低首轮上下文占用。
+DeepSeek Harness（DSH）的「工具精简与按需加载」插件。
 
-适用于插件与 MCP 服务装得多、工具定义长期占据上下文，且希望不同 Preset 采用不同工具可见性策略的 DSH 用户。
+当你在 DSH 里装了很多插件和外部工具（如 MCP 服务）时，AI 每次开口前都得先把所有工具的详细说明书读一遍——既挤占对话空间，又增加无谓消耗。这个插件会把平时很少用到的工具先「收进一份轻巧的目录」，等 AI 真需要时再按需展开；全程不破坏对话缓存，还支持为不同的 AI 角色（预设 / Preset）分别设置不同的精简方案。
+
+如果你在 DSH 中装了不少扩展工具，希望对话更轻快、更省额度，同时又能按角色灵活控制哪些工具可用，这个插件就是为你准备的。
 
 ## 目录
 
 - [快速开始](#快速开始)
 - [它解决什么问题](#它解决什么问题)
 - [功能特性](#功能特性)
-- [安装](#安装)
-- [使用](#使用)
-- [文档](#文档)
-- [贡献与反馈](#贡献与反馈)
+- [安装、升级与卸载](#安装升级与卸载)
+- [怎么使用](#怎么使用)
 - [已知限制](#已知限制)
+- [相关文档](#相关文档)
+- [贡献与反馈](#贡献与反馈)
 - [License](#license)
 
 ## 快速开始
 
-```bash
-# 1. 下载并安装指定版本的 Release 产物（最新版本号见 Releases 页面）
-gh release download vX.Y.Z --repo vviLab/dsh-tool-governance --pattern '*.tgz'
-dsh plugin --profile web add ./dsh-tool-governance-X.Y.Z.tgz
+只需要 `dsh` 命令，不需要额外安装 GitHub CLI（`gh`）或手动下载压缩包：
 
-# 2. 确认插件已进入组合配置（输出中应包含 id: tool-governance）
+```bash
+# 1. 一键安装当前最新正式版（v1.0.1）
+# 默认网页版使用 web；如果你使用的是其他配置环境，请把 web 换成对应的 profile 名称
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
+
+# 2. （可选）确认是否安装成功：输出里能看到 id: tool-governance 即表示已就绪
 dsh --profile web --dump-config
 ```
 
-重启对应 DSH 实例，打开 **设置 → 工具治理**，按 3 步向导确认推荐策略后保存。保存前插件零干预，不会改动任何工具。
+安装完成后，**重启 DSH**，在网页界面打开 **设置 → 工具治理**，跟着 3 步新手引导确认推荐方案并保存即可。
 
-其他安装方式（GitHub 源码）见 [安装](#安装)；本地 `link:` 安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+> **放心试用**：在你主动点「保存」之前，插件处于待命状态，不会隐藏或改动任何工具。
+>
+> 当前命令对应最新正式版 `v1.0.1`；后续若有新版本，可在 [Releases 页面](https://github.com/vviLab/dsh-tool-governance/releases) 查看版本号并替换链接。更多安装方式见 [安装、升级与卸载](#安装升级与卸载)，开发者本地源码安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 它解决什么问题
 
-DSH 中安装的插件与 MCP 服务越多，每轮请求携带的工具定义就越多：完整参数 schema 与使用说明会原封不动进入上下文。PDF 解析、定时调度、Worktree、后台任务这类工具多数时候用不到，却持续占用首轮输入与上下文空间；极简 Preset（如 `minimal`）默认也会继承全部全局工具。
+- **工具越多，AI 开场负担越重**：你在 DSH 中装的插件和外部工具越多，每次对话开场带给 AI 的「工具说明书」就越厚。哪怕这次只是简单聊两句，PDF 解析、定时任务、后台管理这类很少用到的工具说明也会照单全收，持续挤占对话记忆空间；就连原本想保持轻量的极简角色（如 `minimal`），默认也会背上全部工具。
+- **为什么不能每轮临时删减**：如果每一轮对话都按当下话题临时增删工具，就像每次说话前都重新排版说明书，会导致 AI 之前记住的对话缓存（Prompt Cache）频繁失效，反而变慢、变贵。
+- **本插件的做法**：在对话一开始就固定一份轻巧的「工具目录」（冷门工具只保留名字和一句话简介），常用工具随时待命，冷门工具先收起来，等 AI 真的用到时再当场展开完整说明。这样既大幅减负，又保护了缓存命中率，而且完全不改动 DSH 原程序。
 
-按每轮意图动态增删工具或改写系统提示可以省上下文，但会频繁改变系统提示前缀，打穿 Prompt Cache。`dsh-tool-governance` 换了一种做法：不修改 DSH 上游源码、不引入运行时依赖，在会话创建时冻结一份静态工具目录，低频工具只保留名称与一句话摘要，需要时再解锁完整定义。
+### 实测效果
 
-### 实测数据
+在真实网页版日常使用环境（`web` profile）中，对开启前后的真实对话首轮请求做了对比测量：
 
-本机 `web` profile（native 模式）下，用内置 `npm run measure` 对真实历史会话的首轮请求测量：
-
-| 指标 | 治理前（基线会话） | 开启治理后（实测会话） | 变化 |
+| 对比项 | 开启前 | 开启精简后 | 变化 |
 | --- | --- | --- | --- |
-| 首轮声明工具数 | 60 个 | 25 个（含 `tg_load_tools`） | -35 个 |
-| 工具定义体积 | 60,529 字符 | 19,327 字符 | -68.1% |
-| 静态目录体积 | 0 字符 | 3,269 字符 | +3,269 字符 |
-| **工具上下文净占用** | **60,529 字符** | **22,596 字符** | **净省 37,933 字符（62.7%）** |
-| 首轮总输入 / 缓存命中 | 28,010 / 0 tokens | 7,249 + 10,240 缓存 tokens | 非缓存输入下降 |
+| 开场带给 AI 的工具数 | 60 个 | 25 个（含 1 个按需加载工具） | 减少 35 个 |
+| 工具说明书总字数 | 60,529 字符 | 19,327 字符 | 减少 68.1% |
+| 轻巧目录占用的字数 | 0 字符 | 3,269 字符 | 增加 3,269 字符 |
+| **工具说明净占用** | **60,529 字符** | **22,596 字符** | **净省 37,933 字符（62.7%）** |
+| 首轮总输入 / 缓存命中 | 28,010 / 0 tokens | 7,249 + 10,240 缓存 tokens | 需重新计算的部分明显下降 |
 
-数据取自本机真实会话（`session-f5bb555c`、`session-edf3c297`）的首轮请求，不含后续轮次的自然增长。工具更多时收益更大：未治理环境下声明工具数曾达 131 个、定义体积 150,006 字符。
+> 数据取自本机两次真实历史对话（`session-f5bb555c`、`session-edf3c297`）的首轮请求，不包含后续聊天的自然增长。你装的工具越多，省下的空间越大——在未精简的重度环境中，工具数量曾达到 131 个、说明书体积达到 150,006 字符。
 
 ## 功能特性
 
-### 三种治理模式（每个 Preset 各选其一）
+### 三种模式，每个角色单独选
 
-每个 Agent Preset 独立选择一种模式，互不影响；未配置时默认直通。并非所有 Preset 都能选全部三种，适用范围见下表最后一列。
+DSH 里的每个 AI 角色（Agent Preset）都可以独立选择一种模式，互不影响；未设置时默认「不干预」。
 
-| 模式 | 行为 | 适用范围 |
+| 模式 | 效果说明 | 适用范围 |
 | --- | --- | --- |
-| 直通（`passthrough`） | 不干预，保留该 Preset 原有的全部工具 | 所有 Preset（native 与 PTC） |
-| 治理（`governance`） | 工具分常驻 / 按需 / 禁用三态；按需工具折叠进静态目录，解锁后同一会话内只增不减 | 所有 Preset（native 与 PTC） |
-| 仅保留预设自带（`preset-only`） | 只保留该 Preset 自带工具与白名单，其余扩展工具一律禁用 | 仅 native Preset；PTC Preset 不支持，界面禁止选择，策略文件被手写为该模式时降级为不裁剪并在状态页告警 |
+| **直通**（`passthrough`） | 保持原样，不隐藏任何工具 | 所有角色 |
+| **治理**（`governance`） | 把工具分成「常驻 / 按需 / 禁用」三档；设为「按需」的工具平时只留在目录里，AI 需要时自动展开，展开后在当前对话内一直可用 | 所有角色 |
+| **仅保留预设自带**（`preset-only`） | 只保留该角色原本自带的工具和你手动放行的白名单工具，其余扩展工具全部关闭 | 仅普通模式角色（以代码执行方式调用工具的 PTC 角色不支持，界面会自动禁止选择） |
 
-### 其他特性
+### 其他亮点
 
-- **Prompt Cache 友好**：静态目录在会话创建时冻结；被折叠工具的静态提示段在初始阶段撤回，首次解锁时随工具回执一次性带回使用规范。
-- **native 与 PTC 双模式**：同时覆盖工具数组（native）与只暴露 `run_code`、其余工具经生成的 TypeScript SDK 声明（PTC）两种模式。
-- **默认零干预**：安装后在保存策略前不扫描、不裁剪、不注册 `tg_load_tools`；配置文件损坏时降级直通且不覆写原文件；运行中配置被改坏、失去读权限或版本过新时，保持已生效策略不放开。
-- **零依赖、零构建**：不引入独立 `node_modules`，不改 DSH 上游源码。
-- **设置页**：3 步初始化向导、草稿实时预览与字符占用估算、按 Preset 的净节省统计。
+- **省空间也不伤缓存**：工具目录在对话开始时就固定下来，对话中途只增不减，不破坏对话缓存（Prompt Cache）。
+- **默认零改动，出错也安全**：装好后在保存方案前不会动任何工具；万一配置文件意外损坏，会自动安全兜底（启动时按默认不干预运行，运行中则保持已生效规则不变），不会覆写你的原文件，也不会让 DSH 无法使用。
+- **全图形化操作，实时看效果**：内置 3 步新手向导，自动帮你盘点常用和冷门工具并给出保守推荐；调整任何开关都会实时算出预计省下多少字数，确认后再保存，不满意随时放弃。
+- **轻量无负担**：零外部依赖、零编译步骤，不改动 DSH 本体程序，随时可以一键卸载。
+- **同时兼容两种调用模式**：无论是直接调用工具的普通角色（native），还是通过代码统一调用工具的高级角色（PTC），都能正常生效。
 
-## 安装
+## 安装、升级与卸载
 
 ### 环境要求
 
 - Node.js `>= 22.15.0`
-- DeepSeek Harness `>= 0.2.3-alpha.3 < 0.3.0`
+- DeepSeek Harness（DSH）`>= 0.2.3-alpha.3 < 0.3.0`
 
-### 两种安装方式
+### 两种安装方式（均只需 `dsh` 命令）
 
-| 方式 | 适用场景 | 备注 |
+| 方式 | 适合人群 | 说明 |
 | --- | --- | --- |
-| Release 产物（推荐） | 日常使用，锁定版本 | 无需 clone，无需 pnpm 构建授权 |
-| GitHub 源码 | 需要锁定 commit | 本插件无 `prepare` 脚本，一般无需构建授权 |
+| **正式版安装包（推荐）** | 绝大多数用户 | 直接拉取打包好的正式版，速度最快、版本固定 |
+| **GitHub 版本标签** | 习惯从源码标签安装的用户 | 按版本标签从 GitHub 直接拉取，同样无需手动下载 |
 
-**Release 产物**
-
-```bash
-gh release download vX.Y.Z --repo vviLab/dsh-tool-governance --pattern '*.tgz'
-dsh plugin --profile web add ./dsh-tool-governance-X.Y.Z.tgz
-```
-
-**GitHub 源码**
+**方式一：安装正式版安装包（推荐，当前最新 `v1.0.1`）**
 
 ```bash
-# 锁定 commit，避免后续推送改变实际运行的内容
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#<commit-sha>
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
 ```
 
-本地 `link:` 安装（开发与隔离试装）、锁定 commit 的取值方法与 pnpm 构建授权处理见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+**方式二：从 GitHub 版本标签安装**
 
-### 验证与启用
+```bash
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v1.0.1
+```
+
+> 如需在本地开发或用隔离环境试装，请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [docs/install-and-rollback.md](docs/install-and-rollback.md)。
+
+### 确认生效
 
 ```bash
 dsh --profile web --dump-config   # 输出中应包含 id: tool-governance
 ```
 
-重启对应 DSH 实例后，设置页出现 **工具治理** 入口。
+然后重启对应的 DSH 实例，打开网页设置即可看到 **工具治理** 入口。
 
 ### 升级与卸载
 
 ```bash
-# 升级：重新 add 新版本产物或新的 github: spec，同名依赖会被更新
-dsh plugin --profile web add ./dsh-tool-governance-X.Y.Z.tgz
+# 升级：将下方 1.0.1 替换为 Releases 页的新版本号，再执行一次 add 即可覆盖升级，不需要先卸载
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v1.0.1/dsh-tool-governance-1.0.1.tgz
 
-# 卸载：同时移除依赖与对应配置层
+# 卸载：移除插件及其配置挂载
 dsh plugin --profile web remove dsh-tool-governance
 ```
 
-隔离环境试装与完整回退步骤见 [docs/install-and-rollback.md](docs/install-and-rollback.md)。
+卸载后重启 DSH 即可恢复原状。如需彻底清理历史配置文件或在隔离环境中试装，见 [docs/install-and-rollback.md](docs/install-and-rollback.md)。
 
-## 使用
+## 怎么使用
 
-所有配置都在 **设置 → 工具治理** 中完成，不需要手改 JSON。
+所有设置都在网页的 **设置 → 工具治理** 页面里点选完成，**完全不需要手改配置文件**：
 
-1. **初始化向导**：首次进入会盘点当前环境的工具与历史调用频率，按 Preset 给出保守推荐；可确认生效，也可跳过（所有 Preset 保持直通）。
-2. **策略配置**：选定 Preset 后切换模式（直通 / 治理），在工具列表中设置常驻、按需、禁用三态，或按簇批量调整；「目录摘要」子页可预览并修改按需工具目录的摘要与场景导语。
-3. **数据统计**：横向对比各 Preset 的模式、字符占用与净节省（已扣除静态目录开销），单个 Preset 可看分簇占比与 Top 10 大工具。
+1. **初始化向导**：第一次打开时，插件会帮你盘点当前装了哪些工具、平时哪些用得多，按角色给出一套保守的推荐方案。你可以直接确认生效，也可以先跳过（所有角色保持原样）。
+2. **策略配置**：选定一个角色后，可以切换它的模式，把各个工具分别设为「常驻」「按需」或「禁用」，也可以按功能分组一键批量调整；在「目录摘要」子页里，还能预览和微调目录里给 AI 看的简介文字。
+3. **数据统计**：一眼对比各个角色目前的模式、工具占用字数和净节省比例（已扣除目录本身的字数），点进单个角色还能看到占用最大的前 10 个工具。
 
-改动先在页面内实时计算字符占用与预计净节省，确认后写盘，可随时放弃。子代理范围默认含分叉子代理（保护前缀缓存，独立子代理不受限），可切换为含全部子代理。
-
-## 文档
-
-- [docs/design.md](docs/design.md)：分层架构、native / PTC 双模式裁剪、Prompt Cache 保护与排障指引
-- [docs/spec.md](docs/spec.md)：v1.0.0 产品与技术规格说明书（含 A01–A12 验收条件）
-- [docs/install-and-rollback.md](docs/install-and-rollback.md)：隔离试装验证与完整卸载回退步骤
-- [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html)：单文件可交互设置面板原型（浏览器直接打开，支持浅深主题切换）
-- [AGENTS.md](AGENTS.md)：项目边界、长期工程禁区与实测命令路由
-- [docs/exec-plans/completed/feature_list.json](docs/exec-plans/completed/feature_list.json)：v1.0.0 归档功能验收清单（F01–F12）
-- [docs/exec-plans/completed/feature_list-v1.0.1.json](docs/exec-plans/completed/feature_list-v1.0.1.json)：v1.0.1 归档功能验收清单（F01–F06）
-- [docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md](docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md)：v1.0.1 里程碑方案、实现与验收记录
-- [docs/handoffs/](docs/handoffs/)：跨会话交接记录（最新：`2026-12-07-session-event-api-migration.md`）
-
-## 贡献与反馈
-
-- 问题与需求：[Issues](https://github.com/vviLab/dsh-tool-governance/issues)
-- 改动请走 Pull Request；提交前运行 `npm test`，并保持零运行时依赖与零构建约定。
-- 涉及插件加载与工具裁剪的改动，请先读 [AGENTS.md](AGENTS.md) 的「长期规则与禁区」。
-- 开发命令、目录结构与发布流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+所有改动都会先在页面里实时预览节省效果，点击保存才会真正生效，随时可以放弃修改。如果对话中会用到「子代理」，默认只对继承当前上下文的分叉子代理应用同一套精简方案（以保护缓存），你也可以按需改成对所有子代理生效。
 
 ## 已知限制
 
-- PTC Preset 不支持「仅保留预设自带」模式：PTC 无法枚举 Preset 自带的程序绑定，界面禁止选择该模式；策略文件被手写为该模式时，运行期降级为不裁剪并在状态页告警。
-- MCP 工具的静态提示段映射为 best-effort；工具名被宿主规范化或截断时可能漏撤回。
-- 设置面板的状态列只标注配置事实（「豁免」「自管」），**不显示任何运行态信息**：面板是 Preset 级配置面，没有会话维度。判断单个会话是否已解锁请以该会话的上下文为准；失效配置由顶部「清理失效（N）」按钮与计数体现。
-- 钉住集合在会话 attach 时计算一次后冻结：attach 时已配置为「按需」且上一轮请求头已携带的工具会被钉住，会话中途不卸载工具以保护 Prompt Cache 前缀；attach 时仍是「常驻」、之后才改为「按需」的工具，会在下一轮请求被折叠。要让旧会话也按新策略生效，请新建会话或重启宿主。
+- **部分高级角色不支持「仅保留预设自带」模式**：以代码方式调用工具的角色（PTC 模式）目前无法区分哪些工具是角色自带的，因此界面会禁止选择该模式；若手动在配置文件里强行写入，运行时会自动回退为不裁剪，并在页面给出提示。
+- **少数第三方工具的说明文字可能无法完全折叠**：对于部分通过 MCP 接入、名称被系统改写或截断的工具，插件会尽力清理它的附加说明，但个别情况下可能有少量残留。
+- **设置页只反映「当前配置」，不代表某条具体对话的实时状态**：设置页里的「豁免」「自管」等标签表示的是规则配置本身；某一条正在聊的对话里 AI 已经展开了哪些工具，请以那条对话里的实际记录为准。如果之前配置过的工具或角色被删掉了，顶部会出现「清理失效（N）」按钮方便一键清理。
+- **修改规则后，正在进行中的旧对话不会中途收回已展开的工具**：为了不破坏对话缓存，旧对话里已经带上的「按需」工具不会中途撤回；如果你刚把某个「常驻」工具改成了「按需」，它会在下一轮生效。想让新规则立刻完整生效，新建一个对话或重启 DSH 即可。
+
+## 相关文档
+
+面向进阶用户与开发者：
+
+- [docs/install-and-rollback.md](docs/install-and-rollback.md)：隔离环境试装、验证与完整回退步骤
+- [docs/design.md](docs/design.md)：内部架构、普通 / PTC 双模式原理、缓存保护与排障指南
+- [docs/spec.md](docs/spec.md)：v1.0.0 产品与技术规格说明
+- [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html)：可直接在浏览器打开的设置界面交互原型（支持浅色 / 深色主题切换）
+- [AGENTS.md](AGENTS.md)：项目开发边界、工程禁区与实测命令
+- [CONTRIBUTING.md](CONTRIBUTING.md)：本地开发命令、目录结构、运行期文件说明与发布流程
+- [docs/exec-plans/completed/](docs/exec-plans/completed/) 与 [docs/handoffs/](docs/handoffs/)：各版本验收记录与跨会话交接文档
+
+## 贡献与反馈
+
+- 遇到问题或有功能建议：欢迎提交 [Issues](https://github.com/vviLab/dsh-tool-governance/issues)
+- 参与代码贡献：请提交 Pull Request，提交前请运行 `npm test` 并保持零运行时依赖与零构建约定；涉及插件加载与工具裁剪的改动请先阅读 [AGENTS.md](AGENTS.md)。
 
 ## License
 
