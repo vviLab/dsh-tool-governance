@@ -1990,6 +1990,8 @@ test('governance over a preset that owns a loader warns and keeps both loaders',
     const body = JSON.parse(response.body);
     const entry = body.presets.find(preset => preset.id === 'standard');
     assert.match(entry.warnings.join('\n'), /tool_activate/);
+    assert.match(entry.warnings.join('\n'), /建议该预设保持直通/);
+    assert.doesNotMatch(entry.warnings.join('\n'), /Preset|passthrough/);
 
     const visible = host.visibleNames(agent);
     assert.equal(visible.includes('tool_activate'), true);
@@ -2001,6 +2003,70 @@ test('governance over a preset that owns a loader warns and keeps both loaders',
     const loaded = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
     assert.deepEqual(loaded.loaded, ['workflow']);
     assert.equal(host.visibleNames(agent).includes('tool_activate'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('conflict loader warning stays scoped to presets that actually see the loader', async () => {
+  // When another preset/plugin registers `tool_activate` globally while
+  // `standard` hides it from its preset scope (`scopeHidden`), `standard`
+  // must not warn even if `tool_activate` is lingering in its configured tools.
+  // Meanwhile, a preset whose active agent exposes `tool_activate` still warns.
+  const host = makeHost({
+    preset: 'minimal',
+    tools: [...CORE_TOOLS, 'tool_activate'],
+    scopeHidden: ['tool_activate'],
+    ownLayer: ['tool_activate'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred', tool_activate: 'deferred' } },
+        minimal: { mode: 'passthrough', tools: {} },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a-other');
+
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const body = JSON.parse(response.body);
+    const std = body.presets.find(preset => preset.id === 'standard');
+    const other = body.presets.find(preset => preset.id === 'minimal');
+
+    assert.doesNotMatch(std.warnings.join('\n'), /tool_activate/);
+    assert.match(other.warnings.join('\n'), /检测到同类加载器 tool_activate，建议该预设保持直通/);
+    assert.doesNotMatch(other.warnings.join('\n'), /Preset|passthrough/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('conflict loader warning fires from preset scope even with zero active agents, and skips stale presets', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'tool_activate'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+        removed_preset: { mode: 'governance', tools: {} },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const response = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
+    const body = JSON.parse(response.body);
+    const std = body.presets.find(preset => preset.id === 'standard');
+    const stale = body.presets.find(preset => preset.id === 'removed_preset');
+
+    assert.equal(std.activeAgents, 0);
+    assert.match(std.warnings.join('\n'), /检测到同类加载器 tool_activate，建议该预设保持直通/);
+    assert.equal(stale.stalePreset, true);
+    assert.doesNotMatch(stale.warnings.join('\n'), /tool_activate/);
   } finally {
     host.dispose();
   }
@@ -4246,7 +4312,8 @@ test('real PTC root keeps preset-only disabled and degrades safely without maski
     const std = state.presets.find(p => p.id === 'standard');
     assert.equal(std.view, 'ptc');
     assert.equal(std.presetUnsupported, true);
-    assert.ok(std.warnings.some(w => w.includes('preset-only')));
+    assert.ok(std.warnings.some(w => w.includes('仅自带工具')));
+    assert.ok(std.warnings.every(w => !/Preset|preset-only|passthrough/.test(w)));
   } finally {
     host.dispose();
   }

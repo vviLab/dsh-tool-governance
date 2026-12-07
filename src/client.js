@@ -1251,7 +1251,7 @@ window.__ModuleLoader__.load({
       const discardPolicy = useCallback(() => {
         if (preset === undefined) return
         setDrafts(previous => ({ ...previous, [preset.id]: draftFromPreset(preset) }))
-        setMessage({ tone: 'warn', text: '已放弃当前 Preset 的未保存策略改动。' })
+        setMessage({ tone: 'warn', text: '已放弃当前预设的未保存策略改动。' })
       }, [preset])
 
       const rescan = useCallback(async () => {
@@ -2426,7 +2426,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'dsh-tg-stat-label' }, `最高真实净节省${best === undefined ? '' : `（${presetLabel(best.preset)}）`}`)),
             ),
             items.length === 0
-              ? h('p', { style: styles.hint }, '没有活跃的 Preset。')
+              ? h('p', { style: styles.hint }, '没有活跃的预设。')
               : h('div', { className: 'dsh-tg-table-wrap' },
                   h('table', { className: 'dsh-tg-table' },
                     h('thead', null, h('tr', null,
@@ -3063,17 +3063,17 @@ window.__ModuleLoader__.load({
           : h(React.Fragment, null,
         scopeBar,
         preset === undefined
-          ? h('div', { style: styles.alert(TOKEN.warn) }, '没有可用的 Preset。')
+          ? h('div', { style: styles.alert(TOKEN.warn) }, '没有可用的预设。')
           : preset.stalePreset
             ? h('div', { style: styles.alert(TOKEN.warn) },
-                h('div', null, `Preset「${presetLabel(preset)}」已不在当前注册表中，其配置不参与任何裁剪。`),
+                h('div', null, `预设「${presetLabel(preset)}」已不在当前注册表中，其配置不参与任何裁剪。`),
                 h('div', { style: styles.row },
                   h('button', {
                     type: 'button',
                     className: btnClass(),
                     disabled: busy,
                     onClick: () => void cleanStale(),
-                  }, '清理该 Preset 的残留配置'),
+                  }, '清理该预设的残留配置'),
                 ),
               )
             : h(React.Fragment, null,
@@ -3135,7 +3135,7 @@ window.__ModuleLoader__.load({
             draft.mode === 'preset-only'
               ? h('div', { style: styles.card },
                   preset.presetUnsupported
-                    ? h('div', { style: styles.alert(TOKEN.warn) }, '该 Preset 使用 PTC 根：无法枚举预设自带绑定，已降级为不裁剪。')
+                    ? h('div', { style: styles.alert(TOKEN.warn) }, '该预设使用 PTC 根：无法枚举预设自带绑定，已降级为不裁剪。')
                     : null,
                   modeStats !== undefined
                     ? h('div', { className: 'dsh-tg-summary-strip' },
@@ -3206,7 +3206,7 @@ window.__ModuleLoader__.load({
 
             draft.mode === 'passthrough'
               ? h('div', { style: styles.card },
-                  h('p', { style: styles.hint }, '直通模式不注册装载器、不改写提示、不裁剪工具；该 Preset 不写入任何工具状态。'),
+                  h('p', { style: styles.hint }, '直通模式不注册装载器、不改写提示、不裁剪工具；该预设不写入任何工具状态。'),
                   h('p', { style: styles.hint },
                     `当前预计首轮工具定义约 ${formatChars(modeStats?.residentChars ?? 0)} 字符`,
                     `（另含内置自管 ${modeStats?.upstreamCount ?? 0} 项）。`),
@@ -3547,7 +3547,7 @@ window.__ModuleLoader__.load({
         const pending = deferred.filter(item => !drafts[item.name] && !overrides[item.name]).map(item => item.name)
         const targetSet = new Set(pending.length > 0 ? pending : deferred.map(item => item.name))
         if (targetSet.size === 0) {
-          setMessage({ tone: 'warn', text: '当前 Preset 没有可起草的工具。' })
+          setMessage({ tone: 'warn', text: '当前预设没有可起草的工具。' })
           return
         }
         // Pack batches along cluster boundaries so tools of the same cluster
@@ -3769,7 +3769,7 @@ window.__ModuleLoader__.load({
           ),
         )
       }
-      if (deferred.length === 0) return h('div', null, warningBanner, h('p', { style: styles.hint }, '当前 Preset 没有已保存的按需披露工具，目录为空。'))
+      if (deferred.length === 0) return h('div', null, warningBanner, h('p', { style: styles.hint }, '当前预设没有已保存的按需披露工具，目录为空。'))
 
       return h('div', { style: styles.card },
         warningBanner,

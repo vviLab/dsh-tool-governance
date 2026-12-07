@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：已在本地完成 **v2.2.0** 升版与文档重构——包含「真实 DSH PTC 根下四态治理静默失效」P0+P1+P2 全量修复（接入 `tools.visible()` / `tools.registered()` / `tools.names()`、拆分 `cached.isPtc` 与 `cached.reliable` 保持 `preset-only` 禁用、补充 PTC 下一轮 `run_code` 与批量解锁提示语）、293/293 自动化回归测试、真实 DSH PTC 端到端 8/8 不变量实测、独立只读 Review 闭环及 `README.md` 可读性重构（最新接棒交接见 `docs/handoffs/2026-12-07-ptc-governance-fix.md`；**待推送 `main` 触发自动 Release**）。此前 v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.2.0`（`cdda428`）已推送发布；已在 `cdda428` 之上完成「同类加载器冲突提示按预设实际可见范围隔离」与「UI / 告警中文文案术语统一（`Preset` → `预设`、`passthrough` → `直通`、`preset-only` → `仅自带工具`）」修复，299/299 自动化回归测试通过并完成独立只读 Review 闭环，**已本地提交（`fix:`，未升版、未推送）**；待本机 DSH 目检后决定是否升版 `v2.2.1`（最新接棒交接见 `docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md`）。此前 v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -27,7 +27,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（293 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（299 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -68,7 +68,8 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.2.0
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-07-ptc-governance-fix.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md` |
+| v2.2.0 PTC 治理静默失效修复与端到端实测交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ptc-governance-fix.md` |
 | PTC 静默失效调查与修复方案交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ptc-governance-investigation.md` |
 | v2.1.1 子代理自管判定修复与发布交接（已由上一行接棒） | `docs/handoffs/2026-12-07-upstream-subagent-pollution-fix.md` |
 | v2.1.0 精简常驻工具定义交付与发布交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.1.0-slim-resident-tools.md` |

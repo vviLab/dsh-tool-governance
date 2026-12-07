@@ -2275,7 +2275,7 @@ test('Panel renders safely without crashing when presets list is empty', async (
   state.presets = [];
   const element = await renderPanel(state);
   const text = textOf(element).replace(/\s+/g, ' ');
-  assert.ok(text.includes('没有可用的 Preset。'));
+  assert.ok(text.includes('没有可用的预设。'));
 });
 
 test('applying recommended baseline keeps tools sparse and preserves unsaved upstream edits', async () => {

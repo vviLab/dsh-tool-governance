@@ -1385,7 +1385,7 @@ export function apply(ctx, config = {}) {
       warning = '工具注册表或 restrict() 不可用，治理已降级为直通';
     } else if (requestedMode === 'preset-only' && !canPresets) {
       mode = 'passthrough';
-      warning = '宿主未提供声明式 Preset，preset-only 已降级为直通';
+      warning = '宿主未提供声明式预设，「仅自带工具」模式已降级为直通';
     }
     let skipped = false;
     let deny = new Set();
@@ -1413,7 +1413,7 @@ export function apply(ctx, config = {}) {
             // The preset view is not ready. Keep the previous mask; replacing it
             // with an empty one here would expose every deferred tool.
             pending = true;
-            warning = 'Preset 视图尚未就绪，保留旧掩码';
+            warning = '预设视图尚未就绪，保留旧掩码';
           } else {
             let viewNames = new Set();
             try {
@@ -1494,9 +1494,9 @@ export function apply(ctx, config = {}) {
         const cached = warmOf(state.preset);
         if (cached === undefined) {
           pending = true;
-          warning = 'Preset 视图尚未就绪，保留旧掩码';
+          warning = '预设视图尚未就绪，保留旧掩码';
         } else if (cached.isPtc || !cached.reliable) {
-          warning = '该 Preset 使用 PTC 根：无法枚举预设自带绑定，preset-only 已降级为不裁剪';
+          warning = '该预设使用 PTC 根：无法枚举预设自带绑定，「仅自带工具」模式已降级为不裁剪';
         } else {
           // Same own-layer test as the governance branch: a name this Agent
           // sees that neither the unscoped view nor the preset scope provides.
@@ -2208,18 +2208,22 @@ export function apply(ctx, config = {}) {
       const scopeGoverns = active.length === 0
         || active.some(state => shouldGovernAgent(state.agent, pp.subagents));
       const exempt = new Set();
+      const activeVisible = new Set();
       // Only an Agent's own-layer registrations are exempt from restrict();
       // "absent from the unscoped view" is the normal state of a preset-scope
       // tool and must not be rendered as ungovernable.
-      if (active.length > 0 && cached?.reliable === true && cached.scopeComplete === true) {
-        const provided = new Set([...liveGlobal, ...cached.scopeNames]);
-        for (const state of active) {
-          try {
-            const view = namesOf(definitionsIn(tools, state.agent));
-            for (const item of view) if (!provided.has(item)) exempt.add(item);
-          } catch {
-            // A disposed Agent contributes nothing.
+      const provided = cached?.reliable === true && cached.scopeComplete === true
+        ? new Set([...liveGlobal, ...cached.scopeNames])
+        : undefined;
+      for (const state of active) {
+        try {
+          const view = namesOf(definitionsIn(tools, state.agent));
+          for (const item of view) {
+            activeVisible.add(item);
+            if (provided !== undefined && !provided.has(item)) exempt.add(item);
           }
+        } catch {
+          // A disposed Agent contributes nothing.
         }
       }
       // An own-layer tool cannot be hidden by `restrict()`, so a configured
@@ -2335,12 +2339,13 @@ export function apply(ctx, config = {}) {
             ptc: isPtcPreset,
           })
         : '';
+      const isStalePreset = !registryIds.has(presetId) && configuredIds.includes(presetId);
       entries.push({
         id: presetId,
         name: known?.name ?? presetId,
         broken: known?.broken ?? false,
         configured: configuredIds.includes(presetId),
-        stalePreset: !registryIds.has(presetId) && configuredIds.includes(presetId),
+        stalePreset: isStalePreset,
         mode: pp.mode,
         subagents: pp.subagents,
         keep: pp.keep,
@@ -2369,10 +2374,10 @@ export function apply(ctx, config = {}) {
           netSaving: totalChars === 0 ? 0 : 1 - residentChars / totalChars,
         },
         warnings: [
-          ...(pp.mode === 'preset-only' && cached !== undefined && (cached.isPtc || !cached.reliable) ? ['该 Preset 使用 PTC 根，preset-only 无法枚举预设自带绑定，已降级为不裁剪'] : []),
+          ...(pp.mode === 'preset-only' && cached !== undefined && (cached.isPtc || !cached.reliable) ? ['该预设使用 PTC 根，「仅自带工具」模式无法枚举预设自带绑定，已降级为不裁剪'] : []),
           ...active.flatMap(state => (state.warning ? [state.warning] : [])),
           ...active.flatMap(state => state.slimStaleWarnings ?? []),
-          ...conflictsOf(candidate),
+          ...(isStalePreset ? [] : conflictsOf(visibleToolsForConflicts(cached, liveGlobal, activeVisible, upstream))),
         ],
       });
     }
@@ -2431,11 +2436,24 @@ export function apply(ctx, config = {}) {
     };
   }
 
+  /**
+   * Tool names actually visible to one preset (excluding tools withheld by
+   * preset/upstream gates and stale configured entries), for conflict checks.
+   */
+  function visibleToolsForConflicts(cached, liveGlobal, activeVisible, upstream) {
+    const visible = cached?.reliable === true && cached?.scopeComplete === true && cached.scopeNames !== undefined
+      ? new Set([...cached.scopeNames, ...(cached.own ?? [])])
+      : new Set([...liveGlobal, ...(cached?.presetNames ?? [])]);
+    for (const name of upstream) visible.delete(name);
+    for (const name of activeVisible) visible.add(name);
+    return visible;
+  }
+
   /** Old/parallel loader plugins visible to a preset, per §2.9. */
-  function conflictsOf(candidate) {
+  function conflictsOf(visible) {
     const found = [];
     for (const legacy of ['tool_activate', 'load_tools']) {
-      if (candidate.has(legacy)) found.push(`检测到同类加载器 ${legacy}，建议该 Preset 保持 passthrough 以免双重披露互相覆盖`);
+      if (visible.has(legacy)) found.push(`检测到同类加载器 ${legacy}，建议该预设保持直通以免双重披露互相覆盖`);
     }
     return found;
   }
