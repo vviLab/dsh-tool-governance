@@ -29,8 +29,8 @@
 - **UI 二态收口**：Web 面板顶层将三种模式收口为「关闭（`passthrough`）/ 开启（治理）」二态；开启后在配置栏选择治理方式（「按需加载」对应 `governance`，「仅自带工具」对应 `preset-only`），底层仍严格写入三值枚举。
 - **能力保护与例外**：
   - `run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32] [src/core/policy.js#L77-L112]。
-  - 属于 Agent 自有层（`agent.ctx.tools.register()`）的工具天然豁免于 `restrict()`：判定为「Agent 可见、但全局视图与预设作用域均不提供」[src/index.js#L1186-L1223]；对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 展示并标注「豁免」、控件禁用。判定依赖非空的预设作用域视图，窄作用域租约下跳过检测（与修复前行为一致）。
-  - 上游已自行隐藏的工具（通过「无 scope 全局视图 − 预设作用域视图」求差识别）在 `deferred` 态下自动退让，不重复施加 `deny`；仅在显式配置为 `disabled` 时进入本层 `deny` 集合 [src/core/policy.js#L77-L112]。`preset-only` 模式无三态，上游自管工具与其他全局工具同属差集，一并 `deny`，面板「屏蔽」计数包含它们。
+  - 属于 Agent 自有层（`agent.ctx.tools.register()`）的工具天然豁免于 `restrict()`：判定为「Agent 可见、但全局视图与预设作用域均不提供」[src/index.js#L1365-L1412]；对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 展示并标注「豁免」、控件禁用。判定依赖非空的预设作用域视图，窄作用域租约下跳过检测（与修复前行为一致）。
+  - 上游已自行隐藏的工具在 `deferred` / `slim` 态下自动退让，不重复施加 `deny`；仅在显式配置为 `disabled` 时进入本层 `deny` 集合 [src/core/policy.js#L78-L114]。Preset 级「自管」识别通过 `presetUpstreamSet()` [src/index.js#L2050-L2073] 合并两路来源：①「无 scope 全局视图 − 完整预设作用域视图」差集；② 受治理**主会话 Agent** 观测到的 `state.upstreamHidden` **交集**。子代理不参与 Preset 级 `upstream` 聚合（子代理的 `toolFilter` 属于子代理能力边界而非 Preset 上游门控，避免 `subagents: "all"` 下子代理把主会话正常工具如 `browser_*` 污染为「自管」）；同时 `state.upstreamHidden` 独立于是否配置 `deferred`，确保未配置态与按需态判定一致。`preset-only` 模式无三态，上游自管工具与其他全局工具同属差集，一并 `deny`，面板「屏蔽」计数包含它们。
   - PTC 预设无法枚举预设自带绑定：面板与向导禁止选择 `preset-only`；若策略文件仍手工写成该模式，运行期降级为不裁剪（不注册装载器、不施加 `deny`），并在 `/state` 的 `warnings` 与面板中标注提示。
 
 **设计要点**：统一采用 `restrict({ deny })` 差集而非 `restrict({ allow })` 白名单，既规避向 `allow` 传入 `run_code` 或未核验工具名导致宿主抛错的风险，又能让原生工具数组（native）与程序绑定/`tools:sdk` 段（PTC）经由同一接缝生效。

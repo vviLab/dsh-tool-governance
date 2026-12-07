@@ -67,6 +67,7 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
   };
 
   const hidden = new Set(hideFromAgent);
+  const hiddenByAgent = new Map();
   // `scopeHidden` models an upstream Agent-gated registry such as univer's
   // `skill-gate`: the definition is globally registered yet absent from both
   // the preset-scope view and an idle Agent's view until the gate opens.
@@ -76,6 +77,7 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
     if (kind !== 'ptc') {
       for (const name of denyByAgent.get(agent.id) ?? []) names.delete(name);
       for (const name of hidden) names.delete(name);
+      for (const name of hiddenByAgent.get(agent.id) ?? []) names.delete(name);
       for (const name of hiddenFromScope) names.delete(name);
     }
     for (const name of ownByAgent.get(agent.id) ?? []) names.add(name);
@@ -234,7 +236,8 @@ function makeHost({ preset = 'standard', kind = 'native', tools = CORE_TOOLS, pr
       await new Promise(resolve => setTimeout(resolve, 10));
       return agent;
     },
-    createAgent(id, { origin, depth = 0, seeded = false, events, snapshotEvents, readEvents, readonlyView, requestHeader } = {}) {
+    createAgent(id, { origin, depth = 0, seeded = false, events, snapshotEvents, readEvents, readonlyView, requestHeader, hideTools } = {}) {
+      if (Array.isArray(hideTools) && hideTools.length > 0) hiddenByAgent.set(id, new Set(hideTools));
       const session = { id: `session-${id}`, header: { origin, delegationDepth: depth, ...(seeded ? { isSeeded: true } : {}) } };
       // Restore reads the session through capability probes; tests supply the
       // same shapes a resumed or forked session exposes. The real host Session
@@ -746,6 +749,166 @@ test('an upstream-managed tool configured as deferred is marked upstream and lef
     const row = standard.rows.find(entry => entry.name === 'univer_execute');
     assert.equal(row.upstream, true);
     assert.equal(host.denyByAgent.get('a1')?.has('univer_execute') ?? false, false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a subagent toolFilter hiding a tool does not mark the preset row as upstream when deferred', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'browser_click'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', subagents: 'all', tools: {} } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('main');
+    await host.createAgentAsync('sub', { origin: 'subagent', depth: 1, hideTools: ['browser_click'] });
+
+    const beforeRes = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), beforeRes);
+    const beforeRow = JSON.parse(beforeRes.body).presets.find(p => p.id === 'standard').rows.find(r => r.name === 'browser_click');
+    assert.equal(beforeRow.upstream, false);
+    assert.equal(beforeRow.state, 'resident');
+
+    const putRes = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        subagents: 'all',
+        tools: { browser_click: 'deferred' },
+      }),
+      putRes,
+    );
+    assert.equal(putRes.status, 200);
+
+    const afterRes = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), afterRes);
+    const afterRow = JSON.parse(afterRes.body).presets.find(p => p.id === 'standard').rows.find(r => r.name === 'browser_click');
+    assert.equal(afterRow.upstream, false);
+    assert.equal(afterRow.state, 'deferred');
+    assert.equal(afterRow.active, true);
+    assert.equal(host.denyByAgent.get('main')?.has('browser_click') ?? false, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('multiple main agents intersect upstreamHidden so one narrow agent does not pollute the preset', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'browser_click'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { browser_click: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('main-full');
+    await host.createAgentAsync('main-narrow', { hideTools: ['browser_click'] });
+
+    const res = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    const row = JSON.parse(res.body).presets.find(p => p.id === 'standard').rows.find(r => r.name === 'browser_click');
+    assert.equal(row.upstream, false);
+    assert.equal(row.state, 'deferred');
+    assert.equal(host.denyByAgent.get('main-full')?.has('browser_click') ?? false, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('multiple main agents all hiding a tool still report it as upstream via intersection', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'browser_click'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: {} } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('main-1', { hideTools: ['browser_click'] });
+    await host.createAgentAsync('main-2', { hideTools: ['browser_click'] });
+
+    const res = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    const row = JSON.parse(res.body).presets.find(p => p.id === 'standard').rows.find(r => r.name === 'browser_click');
+    assert.equal(row.upstream, true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a subagent toolFilter hiding a tool does not block enabling slim via PUT /presets/:id', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'browser_click'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', subagents: 'all', tools: {} } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('main');
+    await host.createAgentAsync('sub', { origin: 'subagent', depth: 1, hideTools: ['browser_click'] });
+
+    const slimRes = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/slim-descriptions', {
+        entries: { browser_click: '点击页面元素' },
+      }),
+      slimRes,
+    );
+    assert.equal(slimRes.status, 200);
+
+    const putRes = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        subagents: 'all',
+        tools: { browser_click: 'slim' },
+      }),
+      putRes,
+    );
+    assert.equal(putRes.status, 200);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('an agent-level upstream-hidden tool stays upstream across resident, disabled, and slim gate', async () => {
+  const host = makeHost({
+    hideFromAgent: ['workflow'],
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: {} } } },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+
+    const res = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    const row = JSON.parse(res.body).presets.find(p => p.id === 'standard').rows.find(r => r.name === 'workflow');
+    assert.equal(row.upstream, true);
+    assert.equal(row.state, 'resident');
+
+    // Disabling an agent-level upstream tool must keep upstream: true after reconcile.
+    const disableRes = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        tools: { workflow: 'disabled' },
+      }),
+      disableRes,
+    );
+    assert.equal(disableRes.status, 200);
+    const afterDisable = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), afterDisable);
+    const disabledRow = JSON.parse(afterDisable.body).presets.find(p => p.id === 'standard').rows.find(r => r.name === 'workflow');
+    assert.equal(disabledRow.upstream, true);
+    assert.equal(disabledRow.state, 'disabled');
+
+    // Enabling slim on an agent-level upstream tool must be rejected as upstream.
+    const slimPutRes = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', {
+        mode: 'governance',
+        tools: { workflow: 'slim' },
+      }),
+      slimPutRes,
+    );
+    assert.equal(slimPutRes.status, 400);
+    assert.match(slimPutRes.body, /upstream/);
   } finally {
     host.dispose();
   }

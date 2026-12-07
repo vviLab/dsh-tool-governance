@@ -27,7 +27,7 @@
 ### 2.1 Preset 作用域与三态裁剪
 
 - **三态定义**：`governance` 模式下每个工具可选 `resident`（常驻，默认不写盘）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L20]。
-- **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L77-L112] [src/index.js#L1186-L1223]；上游自管工具在 `deferred` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。
+- **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L78-L114] [src/index.js#L1365-L1412]；上游自管工具在 `deferred` / `slim` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。Preset 级「自管」判定仅汇总完整预设作用域差集与受治理**主会话 Agent** 的 `upstreamHidden` 交集，不纳入子代理（避免子代理自身 `toolFilter` 裁剪把主会话正常工具误标为「自管」），且与工具是否已配置为 `deferred` 无关 [src/index.js#L2050-L2073]。
 - **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes ∪ 自有层豁免` 的差集施加 `deny`，不注册 `tg_load_tools`；上游自管工具与普通全局工具同属差集，面板「屏蔽」计数包含它们 [src/core/policy.js#L117-L137]。PTC 等不可枚举预设无法枚举自带绑定，面板禁止选择该模式；若手工把文件写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
 
 ### 2.2 静态分簇目录、摘要挡位与缓存保护
@@ -77,7 +77,9 @@
 
 **规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 259 条全绿），作为后续增量迭代的最小回归门禁。
 
-**缺陷修复登记**：A09 原「native 读请求头即记为已装载」会把仅出现在请求头里的工具误记为已装载，并连带点亮面板「已加载」徽标；现已拆分为 `pinned`（保持暴露）与 `loaded`（真实解锁），面板不再显示运行态徽标。实现记录与验收口径见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
+**缺陷修复登记**：
+- A09 原「native 读请求头即记为已装载」会把仅出现在请求头里的工具误记为已装载，并连带点亮面板「已加载」徽标；现已拆分为 `pinned`（保持暴露）与 `loaded`（真实解锁），面板不再显示运行态徽标。实现记录与验收口径见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
+- Preset 级 `upstream` 原对同 Preset 下所有活动 Agent（含子代理）的 `state.upstream` 取并集，导致开启 `subagents: "all"` 时带 `toolFilter` 的子代理会把主会话可见工具（如 `browser_*`）在设为 `deferred` 保存后误标为「自管」，且 Agent 级门控在 `resident` 态下漏报；现已改为在 `state.upstreamHidden` 独立记录观测结果，并经 `presetUpstreamSet()` 仅对受治理主 Agent 取交集。
 
 ## 4. 排障指引
 

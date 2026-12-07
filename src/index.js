@@ -1324,6 +1324,7 @@ export function apply(ctx, config = {}) {
     let deferred = [];
     let disabled = [];
     let upstream = [];
+    let upstreamHiddenList = [];
     let stale = [];
     let kept = [];
     let pending = false;
@@ -1381,15 +1382,16 @@ export function apply(ctx, config = {}) {
                 state.ownLayer.add(name);
               }
             }
-            const priorUpstream = new Set(state.upstream ?? []);
+            const priorUpstream = new Set(state.upstreamHidden ?? state.upstream ?? []);
             const upstreamHidden = new Set();
-            if ([...viewNames].some(item => item !== RESERVED_TOOL)) {
+            if (cached.reliable === true && [...viewNames].some(item => item !== RESERVED_TOOL)) {
               for (const item of registered) {
                 if (viewNames.has(item) || item === LOADER_TOOL) continue;
                 if (state.deny.has(item) && !priorUpstream.has(item)) continue;
                 upstreamHidden.add(item);
               }
             }
+            upstreamHiddenList = [...upstreamHidden].sort();
             const sets = governanceSets({
               tools: pp.tools,
               existing: known2.size > 0 ? known2 : existing ?? new Set(),
@@ -1478,6 +1480,7 @@ export function apply(ctx, config = {}) {
       state.deferred = deferred;
       state.disabled = disabled;
       state.upstream = upstream;
+      state.upstreamHidden = upstreamHiddenList;
       state.stale = stale;
       state.kept = kept;
       state.warning = warning;
@@ -1513,6 +1516,7 @@ export function apply(ctx, config = {}) {
     state.deferred = deferred;
     state.disabled = disabled;
     state.upstream = upstream;
+    state.upstreamHidden = upstreamHiddenList;
     state.stale = stale;
     state.kept = kept;
     state.warning = warning;
@@ -1553,7 +1557,7 @@ export function apply(ctx, config = {}) {
     const agentTools = state.agent?.ctx?.tools;
     if (agentTools === undefined || typeof agentTools.register !== 'function') return;
     const pp = presetPolicy(policy, state.preset);
-    const upstreamSet = new Set(state.upstream ?? []);
+    const upstreamSet = new Set([...(state.upstreamHidden ?? []), ...(state.upstream ?? [])]);
     for (const [name, toolState] of Object.entries(pp.tools ?? {})) {
       if (toolState !== 'slim') continue;
       if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
@@ -1635,6 +1639,7 @@ export function apply(ctx, config = {}) {
       deferred: [],
       disabled: [],
       upstream: [],
+      upstreamHidden: [],
       stale: [],
       kept: [],
       signature: '',
@@ -2042,6 +2047,31 @@ export function apply(ctx, config = {}) {
     };
   }
 
+  /**
+   * Compute the Preset-level upstream-managed tool set from the complete
+   * preset scope plus governed *main* Agents' `upstreamHidden` intersection.
+   * Subagents are excluded because their `toolFilter` is a subagent capability
+   * restriction rather than a preset-wide upstream gate.
+   */
+  function presetUpstreamSet(cached, liveGlobal, active) {
+    const upstream = new Set();
+    if (cached?.reliable === true && cached?.scopeComplete === true && cached.scopeNames !== undefined) {
+      for (const name of liveGlobal) {
+        if (!cached.scopeNames.has(name)) upstream.add(name);
+      }
+    }
+    const governedMain = active.filter(
+      state => !isSubagent(state.agent) && state.mode === 'governance' && !state.skipped && state.signature !== '',
+    );
+    if (governedMain.length > 0) {
+      const sets = governedMain.map(state => new Set(state.upstreamHidden ?? state.upstream ?? []));
+      for (const name of sets[0]) {
+        if (sets.every(set => set.has(name))) upstream.add(name);
+      }
+    }
+    return upstream;
+  }
+
   async function snapshot() {
     refreshPolicyIfNeeded();
     // Only a missing file is "uninitialized": a corrupt or newer-schema file
@@ -2113,16 +2143,14 @@ export function apply(ctx, config = {}) {
       // Upstream disclosure is a property of the preset view, not of the
       // user's configuration: a tool the global view lists but the preset
       // scope does not is withheld by an upstream Agent-gated registry
-      // (univer's `skill-gate`, plan-mode, document tools). Requiring
-      // `scopeComplete` keeps a narrow or fallback lease from flagging
-      // ordinary global tools as upstream-managed.
-      const upstreamByScope = new Set();
-      if (cached?.reliable === true && cached?.scopeComplete === true && cached.scopeNames !== undefined) {
-        for (const name of liveGlobal) {
-          if (!cached.scopeNames.has(name)) upstreamByScope.add(name);
-        }
-      }
-      const upstream = new Set([...upstreamByScope, ...active.flatMap(state => [...state.upstream])]);
+      // (univer's `skill-gate`, plan-mode, document tools). For Agent-level
+      // gates, intersect `upstreamHidden` across governed *main* Agents only:
+      // subagents carry their own `toolFilter` capability restrictions (e.g.
+      // read-only subagents without `browser_*`), which must not pollute the
+      // Preset into 「自管」, and reading `upstreamHidden` directly keeps
+      // unconfigured (`resident`) and configured (`deferred`/`slim`) rows
+      // consistent.
+      const upstream = presetUpstreamSet(cached, liveGlobal, active);
       const stale = new Set(active.flatMap(state => [...state.stale]));
       const rows = [];
       for (const toolName of candidate) {
@@ -2339,14 +2367,9 @@ export function apply(ctx, config = {}) {
     slimState = readSlimDescriptions(slimFile);
     const activePresetAgents = agentsOfPreset(presetId);
     const exemptSet = new Set(activePresetAgents.flatMap(state => [...(state.ownLayer ?? [])]));
-    const upstreamSet = new Set(activePresetAgents.flatMap(state => state.upstream ?? []));
     const cached = warmOf(presetId);
     const liveGlobal = globalNames() ?? new Set();
-    if (cached?.reliable === true && cached.scopeComplete !== false && (cached.scopeNames?.size ?? 0) > 0) {
-      for (const name of liveGlobal) {
-        if (!cached.scopeNames.has(name)) upstreamSet.add(name);
-      }
-    }
+    const upstreamSet = presetUpstreamSet(cached, liveGlobal, activePresetAgents);
     const slimErrors = [];
     for (const [toolName] of slimToolEntries) {
       const liveDef = definitionOf(tools, undefined, toolName)

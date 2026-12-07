@@ -28,9 +28,9 @@ DeepSeek Harness（DSH）的「工具精简与按需加载」插件。
 只需要 `dsh` 命令，不需要额外安装 GitHub CLI（`gh`）或手动下载压缩包：
 
 ```bash
-# 1. 一键安装当前最新正式版（v2.1.0）
+# 1. 一键安装当前最新正式版（v2.1.1）
 # 默认网页版使用 web；如果你使用的是其他配置环境，请把 web 换成对应的 profile 名称
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.0/dsh-tool-governance-2.1.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.1/dsh-tool-governance-2.1.1.tgz
 
 # 2. （可选）确认是否安装成功：输出里能看到 id: tool-governance 即表示已就绪
 dsh --profile web --dump-config
@@ -40,7 +40,7 @@ dsh --profile web --dump-config
 
 > **放心试用**：在你主动点「保存」之前，插件处于待命状态，不会隐藏或改动任何工具。
 >
-> 当前命令对应最新正式版 `v2.1.0`；后续若有新版本，可在 [Releases 页面](https://github.com/vviLab/dsh-tool-governance/releases) 查看版本号并替换链接。更多安装方式见 [安装、升级与卸载](#安装升级与卸载)，开发者本地源码安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+> 当前命令对应最新正式版 `v2.1.1`；后续若有新版本，可在 [Releases 页面](https://github.com/vviLab/dsh-tool-governance/releases) 查看版本号并替换链接。更多安装方式见 [安装、升级与卸载](#安装升级与卸载)，开发者本地源码安装见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 它解决什么问题
 
@@ -96,16 +96,16 @@ DSH 里的每个 AI 角色（Agent Preset）都可以独立选择一种模式，
 | **正式版安装包（推荐）** | 绝大多数用户 | 直接拉取打包好的正式版，速度最快、版本固定 |
 | **GitHub 版本标签** | 习惯从源码标签安装的用户 | 按版本标签从 GitHub 直接拉取，同样无需手动下载 |
 
-**方式一：安装正式版安装包（推荐，当前最新 `v2.1.0`）**
+**方式一：安装正式版安装包（推荐，当前最新 `v2.1.1`）**
 
 ```bash
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.0/dsh-tool-governance-2.1.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.1/dsh-tool-governance-2.1.1.tgz
 ```
 
 **方式二：从 GitHub 版本标签安装**
 
 ```bash
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.1.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.1.1
 ```
 
 > 如需在本地开发或用隔离环境试装，请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [docs/install-and-rollback.md](docs/install-and-rollback.md)。
@@ -121,8 +121,8 @@ dsh --profile web --dump-config   # 输出中应包含 id: tool-governance
 ### 升级与卸载
 
 ```bash
-# 升级：将下方 2.1.0 替换为 Releases 页的新版本号，再执行一次 add 即可覆盖升级，不需要先卸载
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.0/dsh-tool-governance-2.1.0.tgz
+# 升级：将下方 2.1.1 替换为 Releases 页的新版本号，再执行一次 add 即可覆盖升级，不需要先卸载
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.1.1/dsh-tool-governance-2.1.1.tgz
 
 # 卸载：移除插件及其配置挂载
 dsh plugin --profile web remove dsh-tool-governance
