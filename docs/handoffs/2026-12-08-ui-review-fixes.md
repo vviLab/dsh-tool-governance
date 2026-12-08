@@ -14,7 +14,7 @@
   | `9741ca4` | 升版 v2.4.0、文档与验收清单同步 |
   | `7775b37` | 实机走查发现的三处运行时缺陷 |
 
-- **验收清单**：`docs/exec-plans/active/feature_list.json` 的 F01–F31 全部 `passes: true`，每项带实测证据（`evidence` 字段）。
+- **验收清单**：`docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` 的 F01–F31 全部 `passes: true`，每项带实测证据（`evidence` 字段）。
 
 ## 2. 分批次实现要点
 
@@ -96,12 +96,13 @@
 - **英文界面未实机切换复核**：字典完整性与占位符一致性有测试覆盖，但未在宿主「语言 = English」下逐页截图。
 - **11px 表头 / 说明文字用的是宿主 `--dsw-alias-label-tertiary`**：浅色下该 token 解析为 `rgb(129,133,140)`，白底实测 **3.71:1**、在 `--dsh-tg-surface-2`（`#f5f6f7`）上 **3.42:1**，低于 AA 对正文的 4.5:1。它属于宿主自己的三级文字 token（暗色下为 7.36:1 / 5.47:1，正常），本插件沿用而非自造，故本轮未改动；若要进一步提升，可在面板内为 11px 文字单独声明一档更深的次级文字色。
 - **向导三步流程未从头重跑**：本轮走查进入的是已初始化面板，「重新运行初始化向导」按钮存在但未点击验证完整三步。
+- **独立零历史 Review 尚未返回结论**：已派出只读子代理复核正确性、AGENTS 禁区、测试质量与统计口径，结论到达后须逐条回源确认并处理阻塞项。
 
 ## 6. 下一步（新会话从这里开始）
 
-1. 先读：`AGENTS.md`、本文件、`docs/exec-plans/active/feature_list.json`。
-2. 剩余待办（F31 收尾）：
+1. 先读：`AGENTS.md`、本文件、`docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json`。
+2. 剩余待办：
    - 浅色主题 + 英文界面 + 窄面板三项实机复核（上面 §5 前三条）。
-   - 把 `docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md` 与 `feature_list.json` 归档到 `docs/exec-plans/completed/`。
+   - 把 `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` 与 `feature_list.json` 归档到 `docs/exec-plans/completed/`。
    - 确认无遗留后按 `CONTRIBUTING.md` 走发布流程（打 `v2.4.0` tag 并推送会触发自动 Release，**本轮明确未推送**）。
 3. 提交约定：按批次拆 commit、提交信息写清「为什么」，不要用 `--amend` 改写已推送历史。

@@ -1,13 +1,15 @@
 {
   "project": "dsh-tool-governance",
   "milestone": "v2.4.0-ui-review-fixes",
-  "status": "F01–F30 已实现并通过自动化验证，F31 收尾进行中",
+  "status": "F01–F31 全部通过；待归档到 docs/exec-plans/completed/",
   "baselineCommit": "6fc47d8",
   "note": "来源：docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md §4/§5（29 个问题 ID，合 31 条描述项），决策 Q1–Q8 已确认。passes 仅在 steps 全部真实运行验收后才为 true；evidence 写实测命令/操作与关键结果。",
   "measurements": {
     "panelWidth": "宿主设置面板 .VOzbGW_panel 为定宽 824px、max-width:calc(100vw - 48px)（dsh-client-ui-settings-general/lib/client.js）；非 darwin 平台该面板改为满宽。",
     "contentColumn": "1280x800 视口下设置页内容列实测约 564px（.dsh-tg-tool 行宽 562px，x=465..1027），即窄屏判断须以面板/容器宽度而非视口宽度为准。",
-    "localePath": "i18n 落地路径已确认：客户端可 import 宿主 locale 服务（ctx.locale.register(ns,{zh,en}) + ctx.locale.bind(ns)），slots.register 声明 locale: ns 后组件获得 t；无需新增 HTTP 路由，不引入外部依赖。"
+    "localePath": "i18n 落地路径已确认：客户端可 import 宿主 locale 服务（ctx.locale.register(ns,{zh,en}) + ctx.locale.bind(ns)），slots.register 声明 locale: ns 后组件获得 t；无需新增 HTTP 路由，不引入外部依赖。",
+    "finalTestCount": 329,
+    "finalCommits": 7
   },
   "features": [
     {
@@ -402,8 +404,8 @@
         "同步 README.md、docs/install-and-rollback.md、AGENTS.md 中的版本号与实测命令",
         "按批次拆分本地 commit（不推送）"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "(1) 实机走查：profile web 以 link: 挂载，1280x800 深色主题下走完工具列表 / 精简描述 / 按需目录 / 统计 / 单预设分析 / 更多菜单（Escape 关闭），控制台除无关的 dsh-market 遥测 CORS 外无插件报错；走查中发现并修复 3 处只在真机暴露的缺陷（React #310 hooks 顺序、表头重叠、窄屏栅格倒挂）。(2) 窄屏在隔离页面按 564 / 520 / 400 三档复现并修复。(3) 文档同步：README / install-and-rollback / AGENTS 版本号 v2.4.0、CHANGELOG 新增 v2.4.0 段落、docs/spec.md 测试计数 309→329、AGENTS 交接指针指向 docs/handoffs/2026-12-08-ui-review-fixes.md。(4) npm test 329/329；npm pack + 全新 DSH_HOME 试装 add/remove 退出码 0。(5) 按批次拆为 7 个本地 commit，未推送。",
       "blocker": ""
     }
   ]

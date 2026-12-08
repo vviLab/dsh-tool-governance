@@ -1,5 +1,7 @@
 # 修复计划 · 2026-12-08 · 设置页 UI 审核问题闭环
 
+> **已归档（2026-12-08）**：本计划已全部落地并升版 `v2.4.0`；验收清单见 [2026-12-08-ui-review-feature_list.json](2026-12-08-ui-review-feature_list.json)（F01–F31 全部通过），交付交接见 [docs/handoffs/2026-12-08-ui-review-fixes.md](../handoffs/2026-12-08-ui-review-fixes.md)。下文保留计划期的原始表述（其中 `docs/exec-plans/active/feature_list.json` 即本目录内的验收清单）。
+
 > **状态**：决策已逐条确认（见 §6）；`docs/exec-plans/active/feature_list.json` 已生成（31 项，F01 基线项已通过），按 F02 起逐项实现。
 > **来源**：2026-12-08 零历史独立 UI 审核（主代理实机走查 + 两个只读子代理分别做 UX 评审与主题/i18n/无障碍合规评审，主代理逐条回源复核后采纳）。
 > **基线**：`6fc47d8`（`v2.3.0`），审核时工作树干净，本轮审核未改动任何文件。
