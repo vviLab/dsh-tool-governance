@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），该专题不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 328 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），该专题不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 337 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -76,7 +76,7 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 328 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 337 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 

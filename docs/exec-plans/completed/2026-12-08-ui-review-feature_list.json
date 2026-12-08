@@ -192,7 +192,7 @@
         "界面实测：语言切到英文后各视图文案为英文，中文环境不回归"
       ],
       "passes": true,
-      "evidence": "以能力探测接入宿主 locale（ctx.get('locale')），注册 zh/en 并 bind 绑定；中文源码即键，未安装 locale 时回退原文。共抽取 508 条（482 句子键 + 13 句内片段 + 字典），英文全部人工翻译；测试覆盖字典完整性、占位符一致与可选回退，并断言 t() 之外无中文字面量。",
+      "evidence": "以能力探测接入宿主 locale（ctx.get('locale')），注册 zh/en 并 bind 绑定；中文源码即键，未安装 locale 时回退原文。共抽取 512 条（482 句子键 + 13 句内片段 + 字典），英文全部人工翻译；测试覆盖字典完整性、占位符一致与可选回退，并断言 t() 之外无中文字面量。",
       "blocker": ""
     },
     {
@@ -405,7 +405,7 @@
         "按批次拆分本地 commit（不推送）"
       ],
       "passes": true,
-      "evidence": "(1) 实机走查：profile web 以 link: 挂载，1280x800 深色主题下走完工具列表 / 精简描述 / 按需目录 / 统计 / 单预设分析 / 更多菜单（Escape 关闭），控制台除无关的 dsh-market 遥测 CORS 外无插件报错；走查中发现并修复 3 处只在真机暴露的缺陷（React #310 hooks 顺序、表头重叠、窄屏栅格倒挂）。(2) 窄屏在隔离页面按 564 / 520 / 400 三档复现并修复。(3) 文档同步：README / install-and-rollback / AGENTS 版本号 v2.4.0、CHANGELOG 新增 v2.4.0 段落、docs/spec.md 测试计数 309→329、AGENTS 交接指针指向 docs/handoffs/2026-12-08-ui-review-fixes.md。(4) npm test 329/329；npm pack + 全新 DSH_HOME 试装 add/remove 退出码 0。(5) 按批次拆为 7 个本地 commit，未推送。",
+      "evidence": "(1) 实机走查：profile web 以 link: 挂载，1280x800 深色主题下走完工具列表 / 精简描述 / 按需目录 / 统计 / 单预设分析 / 更多菜单（Escape 关闭），控制台除无关的 dsh-market 遥测 CORS 外无插件报错；走查中发现并修复 3 处只在真机暴露的缺陷（React #310 hooks 顺序、表头重叠、窄屏栅格倒挂）。(2) 窄屏在隔离页面按 564 / 520 / 400 三档复现并修复。(3) 文档同步：README / install-and-rollback / AGENTS 版本号 v2.4.0、CHANGELOG 新增 v2.4.0 段落、docs/spec.md 测试计数 309→329、AGENTS 交接指针指向 docs/handoffs/2026-12-08-ui-review-fixes.md。(4) npm test 337/337；npm pack + 全新 DSH_HOME 试装 add/remove 退出码 0。(5) 按批次拆为 7 个本地 commit，未推送。",
       "blocker": ""
     }
   ]
