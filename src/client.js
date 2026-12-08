@@ -5644,6 +5644,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         filterLabels,
         slimFilterLabels,
         stateLabels,
+        fallbackTiers,
+        formatChars,
         subagentScopes,
         subagentHints,
         modeHints,

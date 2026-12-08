@@ -4900,3 +4900,32 @@ test('B4: both aggregators agree on every field they publish', () => {
       `${label}: totalChars is the sum of the slices`);
   }
 });
+
+test('B1/B2: the tier table and the 万 formatter translate at call time, not at load', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const api = exported.__test;
+  // Before apply(), everything is the Chinese source text.
+  assert.deepEqual([...api.fallbackTiers().map(tier => tier.label)], ['紧凑', '标准', '详细']);
+  assert.equal(api.formatChars(18000), '1.8 万');
+
+  // After apply() binds the host translator, the same calls follow the locale.
+  const dict = api.DICTIONARY_EN;
+  const translate = (key, params) => {
+    const template = dict[key] ?? key;
+    return params === undefined
+      ? template
+      : template.replace(/\{(\w+)\}/g, (_match, slot) => String(params[slot]));
+  };
+  exported.apply({
+    slots: { inject: (_name, run) => run(), register: () => {} },
+    effect: fn => fn(),
+    get: name => (name === 'locale' ? { register: () => () => {}, bind: () => translate } : undefined),
+  });
+  assert.deepEqual([...api.fallbackTiers().map(tier => tier.label)], ['Compact', 'Standard', 'Detailed'],
+    'the tier labels follow the locale');
+  // 万 has no English counterpart, so the same 1.8e4 reads as thousands.
+  assert.equal(api.formatChars(18000), '18.0k', 'and the same value keeps its magnitude in English');
+  assert.equal(api.formatChars(123456), '123.5k');
+  assert.equal(api.formatChars(999), '999', 'below the 万 threshold both locales print the plain number');
+});

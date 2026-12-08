@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08）完成设置页 UI 审核 31 项问题的 A–G 全批次修复（见 `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md`，验收清单 `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` F01–F31）：跨预设草稿分桶与未保存标记、搜索态折叠语义、默认筛选与页签计数口径、主题 token 对比度（文字色按主题声明 `--dsh-tg-tone-*`，浅深两套均 ≥4.5:1）、次级表面 `--dsh-tg-surface-2`、焦点环与 hover 守卫、全量中英双语（以宿主 locale 服务注册 514 条文案，未安装时可回退中文源码）、术语统一为「直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」、键盘与无障碍（roving tabindex、tabpanel、alert、菜单焦点归还）、按面板宽度的容器查询窄屏（560/440 两档）、以及流程与统计口径（悬浮条跨视图常驻、损坏预设标识、「全设为常驻」保留受保护项、`budgetChars` 统一分母、徽标列放宽、禁用态原因说明）；340/340 自动化测试通过，详见 `docs/handoffs/2026-12-08-ui-review-fixes.md`。此前 v2.3.0（`6fc47d8`，含同类加载器冲突隔离 `0412080`、第三方自管预设兼容、三视图 UI 统一与搜索）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08）完成设置页 UI 审核 31 项问题的 A–G 全批次修复（见 `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md`，验收清单 `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` F01–F31）：跨预设草稿分桶与未保存标记、搜索态折叠语义、默认筛选与页签计数口径、主题 token 对比度（文字色按主题声明 `--dsh-tg-tone-*`，浅深两套均 ≥4.5:1）、次级表面 `--dsh-tg-surface-2`、焦点环与 hover 守卫、全量中英双语（以宿主 locale 服务注册 514 条文案，未安装时可回退中文源码）、术语统一为「直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」、键盘与无障碍（roving tabindex、tabpanel、alert、菜单焦点归还）、按面板宽度的容器查询窄屏（560/440 两档）、以及流程与统计口径（悬浮条跨视图常驻、损坏预设标识、「全设为常驻」保留受保护项、`budgetChars` 统一分母、徽标列放宽、禁用态原因说明）；341/341 自动化测试通过，详见 `docs/handoffs/2026-12-08-ui-review-fixes.md`。此前 v2.3.0（`6fc47d8`，含同类加载器冲突隔离 `0412080`、第三方自管预设兼容、三视图 UI 统一与搜索）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -27,7 +27,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（340 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（341 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
