@@ -9,7 +9,7 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 装多了插件和 MCP 服务，AI 每次开场都得背完几十上百份工具说明书。这个插件只做两件事：
 
-- **省成本**：把冷门工具折进轻量目录、把冗长的常用工具说明压短，显著减少开场 Token 占用，且全程保护 Prompt Cache 不失效。
+- **省成本**：把冷门工具折进轻量目录、把冗长的常用工具说明压短，显著减少开场 Token 占用；系统提示与轻量目录在会话内保持冻结，不因配置变更而改写。
 - **保注意力**：少塞无关工具，避免稀疏或轻量模型在工具海里「挑花眼」，让选工具更准、推理更稳。
 
 > 按角色（Preset）独立配置，全网页点选，不改 DSH 源码；装好后在你主动点「保存」前不会动任何工具。
@@ -87,7 +87,7 @@ dsh --profile web --dump-config
 
 ### 4. 安全与兼容
 
-- **不伤缓存**：目录文本开场即固定，工具在会话中只增不减。
+- **缓存友好，但不承诺零影响**：目录文本开场即固定、静态提示段撤回后不恢复、工具在会话内只增不减，这些措施保住了系统提示前缀。需要说明的是：AI 解锁新工具时，工具定义会按名称顺序插入工具清单，插入点之后的缓存前缀需重算——这是 DSH 当前的工具清单排序机制决定的，代价与解锁时的对话长度成正比。想进一步降低开销，可在支持「延迟加载工具」的路由上启用 DSH 原生机制，详见 [docs/product-specs/deferred-tool-loading-investigation.md](docs/product-specs/deferred-tool-loading-investigation.md)。
 - **出错兜底**：配置文件损坏时自动退回安全状态，绝不覆写原文件，不影响 DSH 正常启动。
 - **双模式兼容**：同时支持普通工具调用（native）与代码执行调用（PTC）；子代理默认仅对继承上下文的分叉子代理生效，也可按需切为全部子代理。
 - **零负担**：零外部依赖、零编译步骤，不改动 DSH 原程序。
@@ -133,6 +133,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/product-specs/v2.0-sparse-model-performance.md](docs/product-specs/v2.0-sparse-model-performance.md) — v2.0.0 稀疏模型性能治理规格
 - [docs/product-specs/v2.1-slim-resident-tools.md](docs/product-specs/v2.1-slim-resident-tools.md) — v2.1.0 精简常驻工具定义规格
 - [docs/product-specs/agent-preset-compatibility.md](docs/product-specs/agent-preset-compatibility.md) — 第三方自管预设兼容规格与验收状态
+- [docs/product-specs/deferred-tool-loading-investigation.md](docs/product-specs/deferred-tool-loading-investigation.md) — 缓存断点根因、原生延迟加载机制与 provider 支持差异调研
 - [docs/ui-demo/unified-three-views-final-demo.html](docs/ui-demo/unified-three-views-final-demo.html) — 三视图统一与搜索工具最终版交互原型（浏览器直接打开）
 - [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html) — 设置页完整架构与统计视图交互原型（浏览器直接打开）
 - [AGENTS.md](AGENTS.md) / [CONTRIBUTING.md](CONTRIBUTING.md) — 开发边界、本地安装与发布流程

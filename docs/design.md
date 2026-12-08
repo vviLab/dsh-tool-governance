@@ -1,6 +1,6 @@
 # dsh-tool-governance 架构与设计文档
 
-> **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
+> **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界（含工具清单插入位置代价与原生 `deferLoading` 机制的可达范围）、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
 >
 > **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）、v2.1.0 精简常驻工具定义（独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）与 v2.1.1 子代理自管判定修复；同日完成 PTC 根下治理静默失效修复（接入宿主 `tools.visible()` / `tools.registered()` / `tools.names()` 并补充 PTC 提示语，见 [docs/handoffs/2026-12-07-ptc-governance-fix.md](handoffs/2026-12-07-ptc-governance-fix.md)），并修复同类加载器冲突提示按预设实际可见范围误报、统一设置页中文术语（见 [docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md](handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md)）；2026-12-08 完成第三方自管预设（`claude-code`、`liangshen` 等）兼容修复落地（见 [docs/product-specs/agent-preset-compatibility.md](product-specs/agent-preset-compatibility.md)），实现能力表预置让权、`slim` 后置调度、动态同名覆写识别、同类加载器防死锁与目录段丢失检测。所有机制均核对自本仓库 `src/` 当前源码、309 条自动化测试与真实 DSH PTC 端到端实测结果，不含本地私有凭据数据。
 
@@ -36,11 +36,13 @@
 
 **设计要点**：统一采用 `restrict({ deny })` 差集而非 `restrict({ allow })` 白名单，既规避向 `allow` 传入 `run_code` 或未核验工具名导致宿主抛错的风险，又能让原生工具数组（native）与程序绑定/`tools:sdk` 段（PTC）经由同一接缝生效。
 
-## 3. Prompt Cache 保护与静态提示段一致性
+## 3. Prompt Cache 保护边界与静态提示段一致性
 
-为防止会话中途改写系统提示前缀导致缓存命中率骤降，插件在工具装载、目录文本与静态段撤回三个环节保持单调稳定语义。
+插件保障系统提示前缀在会话内冻结，但工具解锁引发的工具清单插入位置变化不在其保障范围内。
 
-1. **会话内只增不减**：`governance` 模式下，工具经 `tg_load_tools` 解锁后加入该会话的 `loaded` 集合且会话内不提供卸载操作，避免工具集反复抖动。
+本节措施作用于三类对象：系统提示静态段、轻量目录文本、工具集合的单调性。它们共同保证「已发出的系统提示前缀不被改写」，因此 `cache_control` 断点之前的系统提示部分不会因配置变更而失效。工具定义数组的处理不同：解锁工具时按名称顺序插入清单中部，插入点之后的前缀需重算，代价随对话长度线性增长。实测根因、端点对照与原生 `deferLoading` 机制的可达边界见 [docs/product-specs/deferred-tool-loading-investigation.md](product-specs/deferred-tool-loading-investigation.md)。
+
+1. **会话内只增不减**：`governance` 模式下，工具经 `tg_load_tools` 解锁后加入该会话的 `loaded` 集合且会话内不提供卸载操作，避免工具集反复抖动与 `tool-removal` 记录触发的声明重建 [src/core/policy.js#L77-L112]。
 2. **静态目录冻结**：`attachAgent` 时将当前生效的摘要覆盖表与簇导语表快照到 Agent 状态中，`catalogFor()` 仅读取该会话快照 [src/index.js#L1045-L1085] [src/index.js#L1353-L1486]；通过 `PUT /summaries` 保存新摘要不会清空运行中会话的目录缓存，仅对后续新建会话生效。
 3. **静态 `tool:*` 提示段撤回与首次回执补发**：
    - 当某内置工具组（如 `jobs`、`goal`、`workflow`、`schedule`）的任一成员，或某 MCP 服务器的工具处于 `disabled ∪ deferred` 集合时，`hiddenStaticSections()` 判定撤回对应 `tool:*` 或 `mcp:<server>:tools` 静态段（以空文本覆盖，适配 DSH 增量提示词准入机制）[src/core/policy.js#L569-L606]；工具定义的 `guidance.section` 指向被折叠工具时（多个工具共享一个段，如 `tool:search`），该声明段一并撤回。
@@ -48,7 +50,7 @@
    - 原文在施加 `deny` **之前**直接从工具定义捕获（`guidanceOf()` / `captureGuidanceBeforeMask()` [src/index.js#L248-L292]）：宿主对已被 `restrict()` 拒绝的工具返回空 `guidance`，掩码生效后再读只能得到空串，首次解锁回执将永远为空。
    - `tools/change` 只对尚无缓存的 preset 触发预热；缓存为空且策略文件存在时才整体 `refreshAllWarm()`，避免每次工具注册（含装载器自身）都重复申请作用域租约 [src/index.js#L1535-L1574]。
 
-**设计要点**：将「静态目录防漂移」与「首次解锁随工具结果回传指南」组合，同时解决了模型因旧静态段直调折叠工具触发 `UNKNOWN_TOOL` 与解锁后重改系统提示破坏缓存两类矛盾。
+**设计要点**：将「静态目录防漂移」与「首次解锁随工具结果回传指南」组合，解决模型因旧静态段直调折叠工具触发 `UNKNOWN_TOOL` 与解锁后重改系统提示两类矛盾。工具清单的插入位置代价由 DSH 的字典序排序决定 [src/../dsh-system-prompt/lib/index.js#L306-L313]，插件侧无法通过 `restrict()` 规避：`restrict()` 只提供 `allow` / `deny` 两个维度 [src/../dsh-tools/lib/index.js#L571-L586]，工具从可见集合消失会被识别为 `tool-removal` 并触发声明基线重建 [src/../dsh-llm/lib/index.js#L777-L795]。规避该代价需接入 DSH 原生 `deferLoading` 机制，前提是路由声明 `toolUpdate`（当前仅 `deepseek-official` 的 `deepseek-flash` 满足）[src/../dsh-llm-deepseek/lib/index.js#L24-L31]。
 
 ## 4. 分簇目录、摘要起草与 `tg_load_tools` 契约
 
@@ -154,3 +156,5 @@
 - `第三方预设重注册同名工具时治理可完整接管 → 平台仅允许裁剪继承层，自管工具只能豁免并在面板标注；slim 同步抢注会中断预设注册循环，需改为后置让权 → 依据：dsh-tools/lib/index.js#L388、dsh-tools/lib/index.js#L562-L585、dsh-claude-preset/index.js#L179-L195、src/index.js#L1630-L1668 及 docs/product-specs/agent-preset-compatibility.md`
 - `第三方预设兼容方案停留在设计稿且 slim 同步抢注、ownLayer 无法识别同名覆写 → 已落地能力表预置、scheduleSlimShadows 后置、scopeDefs 与描述/执行引用动态检测、CONFLICT_LOADERS 防死锁、catalogReachable 回读及面板内联提示，309/309 自动化测试与独立只读 Review 闭环通过 → 依据：src/data/preset-capabilities.json、src/core/preset-capabilities.js、src/index.js#L1323-L1403、src/index.js#L1759-L1855 及 docs/product-specs/agent-preset-compatibility.md`
 - `v2.4.0 设置页 UI 审核 31 项 → 已按 A–G 七批落地：跨预设草稿分桶与未保存跳转、搜索态折叠语义、默认筛选与页签计数口径、按主题声明的文字色调、次级表面 token、焦点环与 hover 守卫、经宿主 locale 服务的中英双语、术语统一、键盘与无障碍、按面板宽度的容器查询窄屏、统计口径统一；随后经实机走查与两轮只读 Review 共补修 6 处（React #310 hooks 顺序、表头重叠、窄屏栅格倒挂、标签表加载期冻结、暗色 error 对比度、两聚合器口径不一致）。343/343 自动化测试与 `npm run check:counts` 通过 → 依据：src/client.js、src/index.js、tests/client.test.mjs 及 docs/handoffs/2026-12-08-ui-review-fixes.md`
+- `§3 标题与导语宣称「防止会话中途改写系统提示前缀导致缓存命中率骤降」，读者据此理解为全程缓存无损 → 改为明确分层：系统提示静态段与目录文本在会话内冻结可保，工具解锁按名称顺序插入清单中部会使插入点之后的前缀重算，代价随对话长度线性增长，插件侧 `restrict()` 无法规避 → 依据：[docs/product-specs/deferred-tool-loading-investigation.md](product-specs/deferred-tool-loading-investigation.md)、[src/index.js#L1673]、[src/../dsh-system-prompt/lib/index.js#L306-L313]`
+- `按需加载被描述为「只增不减即可保护缓存」 → 补充 `tool-removal` 是声明基线重建的唯一触发点：任何使工具从可见集合消失的路径（含 `restrict({ deny })` 折叠）都会令 `cache` 收益归零；接入原生机制须弃用该折叠路径并保证工具集合单向增长 → 依据：[src/../dsh-llm/lib/index.js#L777-L795]、[src/../dsh-tools/lib/index.js#L571-L586]、[docs/product-specs/deferred-tool-loading-investigation.md](product-specs/deferred-tool-loading-investigation.md)`

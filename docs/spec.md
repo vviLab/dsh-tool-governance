@@ -80,7 +80,7 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 343 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 347 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 
@@ -99,7 +99,7 @@
 | 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1426]） | 属预期；如需旧会话也折叠，只能关闭该会话或重启宿主 |
 | 把工具从常驻改为按需后，存活会话下一轮请求不再带该工具 | 钉住集合在 attach 时冻结：attach 时该工具仍是常驻、不在钉住集合内，配置改为按需后即被折叠 | 属预期：配置变更即时作用于存活会话；请新建会话验证最新策略 |
 | 配置为「按需」或「屏蔽」的工具仍可见、可直接调用 | 工具由第三方预设注册在 Agent 自有层，`restrict()` 只裁剪继承层 [dsh-tools/lib/index.js#L562-L585] | 面板确认该行是否为「豁免」；属平台预期，改用直通或等待上游支持 |
-| Claude Code 会话中 `bash` 描述变成短中文，后续工具描述退回原生 | 治理 `slim` 先于预设注册同名副本，预设注册循环在 `bash` 处抛错中断 [src/index.js#L1630-L1668] [dsh-claude-preset/index.js#L179-L195] | 将自管工具改为「常驻」；确认无 `slim` 注册失败告警；等待兼容设计稿落地 |
+| Claude Code 会话中 `bash` 描述变成短中文，后续工具描述退回原生 | 旧版治理 `slim` 先于预设注册同名副本，预设注册循环在 `bash` 处抛错中断 [src/index.js#L1630-L1668] [dsh-claude-preset/index.js#L179-L195] | 升级至 v2.3.0+（已落地能力表让权与调度式后置，详见 `docs/product-specs/agent-preset-compatibility.md`） |
 
 ## 附录：测试覆盖索引
 

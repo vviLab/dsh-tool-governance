@@ -4,7 +4,7 @@
 >
 > **版本与证据口径**：已实现（2026-12-08），基于 `0412080` 完成 P0–P2 全部兼容方案与 5 项增强落地。本仓库源码行号核对自 `src/index.js`、`src/core/policy.js`、`src/core/preset-capabilities.js`、`src/data/preset-capabilities.json` 与 `src/client.js`；DSH 语义核对自 `@deepseek-ai/dsh` 内置包 `dsh-tools/lib/index.js` 与 `dsh-agent-preset-registry/src/index.ts`；第三方预设行为核对自本机 `~/.dsh/profiles/web/node_modules/dsh-claude-preset`，以及实测会话 `session-daf3a236-3e0b-42ef-85b1-7d290e72ac32`、`session-ad6e1925-70b3-47e1-9e96-3bd79377ddee`。文中验收状态中 A01、A03–A10 已通过本仓库自动化测试（`npm test` 309/309），A02 已通过模拟集成测试并待本机真实 Claude Code 会话复测。
 >
-> **状态**：已实现（待本机真实会话复测）。A01–A10 自动化门禁全绿（309/309），真实 DSH 会话端到端复测尚未在本轮执行。
+> **状态**：已实现并完成本机真实会话复测（A01–A10 全通过）。本仓库自动化测试全绿，真实 DSH `claude-code`（`session-52ce4887`）与 `liangshen`（`session-a4a03caa`）会话端到端复测均已通过。
 
 ## 1. 目标与边界
 
@@ -142,12 +142,12 @@
 
 ## 4. 验收条件
 
-本节用 10 条验收条件界定兼容行为与回归门禁；A01、A03–A10 已通过本仓库自动化单测与集成测试验证（`npm test` 309/309），A02 已通过模拟集成测试，真实 DSH Claude Code 会话复测尚未执行。
+本节用 10 条验收条件界定兼容行为与回归门禁；A01–A10 均已通过自动化测试与本机真实会话复测（`claude-code` 会话 `session-52ce4887-c0f4-4691-96b8-5ad41da25f1a`、`liangshen` 会话 `session-a4a03caa-7139-4139-99b3-65b52865cf38`）。
 
 | 编号 | 验收维度 | 判定标准 | 状态 |
 | --- | --- | --- | --- |
 | A01 | 合成预设先后顺序 | 合成预设先注册或后注册同名工具两种顺序下，治理均不抛错、预设描述完整、`ownLayer` 在两次 `tools/change` 内识别 | 已通过（集成） |
-| A02 | Claude Code 真实会话 | 新建 `claude-code` 会话，`bash`、`read`、`todo_write` 描述均为预设原文；治理日志无 `slim` 注册失败告警 | 模拟通过（待真实会话复测） |
+| A02 | Claude Code 真实会话 | 新建 `claude-code` 会话，`bash`、`read`、`todo_write` 描述均为预设原文；治理日志无 `slim` 注册失败告警 | 已通过（真实会话 `session-52ce4887` 实测） |
 | A03 | `slim` 让权 | 对自管名单中的工具配置 `slim` 时，不注册同名副本；面板显示「豁免」或「预设自管」 | 已通过（单测/集成） |
 | A04 | 折叠诚实 | 对自管工具配置 `deferred` / `disabled`，实际仍常驻；目录不将其列为「未解锁」；面板提示「预设自管，实际常驻」 | 已通过（单测/集成） |
 | A05 | 目录与实况一致 | 目录中不出现「未解锁但可直接调用」的工具；`tg_load_tools` 不返回自管工具 | 已通过（集成） |
@@ -161,9 +161,9 @@
 
 | 症状 | 机制诱因 | 排查步骤 |
 | --- | --- | --- |
-| Claude Code 会话中 `bash` 描述变成短中文，后续工具描述退回原生 | 治理 `slim` 先于预设注册，预设循环在 `bash` 处抛错中断 [src/index.js#L1630-L1668]、[dsh-claude-preset/index.js#L179-L195] | 将 `bash` 等自管工具改为「常驻」；确认 `npm test` 与 `/state` 无 `slim` 失败告警；等待 3.2 落地 |
+| Claude Code 会话中 `bash` 描述变成短中文，后续工具描述退回原生 | 旧版治理 `slim` 先于预设注册，预设循环在 `bash` 处抛错中断 [src/index.js#L1630-L1668]、[dsh-claude-preset/index.js#L179-L195] | 升级至 v2.3.0+（已落地 3.2 调度式后置与能力表让权）；核对 `npm test` 与 `/state` 无 `slim` 失败告警 |
 | 配置为「按需」或「屏蔽」的工具仍可见可调用 | 工具由预设注册在 Agent 自有层，`restrict()` 不裁剪自有层 [dsh-tools/lib/index.js#L562-L585] | 面板确认该行是否为「豁免」；属平台预期，改用直通或等待上游支持 |
-| 目录写「未解锁」，但工具可直接调用 | 目录生成时 `ownLayer` 尚未识别或未排除该名字 | 刷新设置页查看 `/state` 的 `presetManaged`；新建会话复测；计划由 3.3 修复 |
+| 目录写「未解锁」，但工具可直接调用 | 目录生成时 `ownLayer` 尚未识别或未排除该名字 | 升级至 v2.3.0+（已落地 3.3 动态 `ownLayer` 识别与目录排除）；刷新设置页查看 `/state` 的 `presetManaged` 并新建会话复测 |
 | 梁神模式下工具被折叠但目录段缺失 | 预设极简提示过滤了 `tool-governance:catalog` 段 | 将预设改为「直通」；或在面板确认告警后不再依赖按需加载 |
 | 面板对自管工具仍可选择「精简」 | 能力表或动态检测未命中 | 检查 `inspectCompositions()` 返回的模块名与能力表 `modules` 是否一致；补充能力表并重跑测试 |
 

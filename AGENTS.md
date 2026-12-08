@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08）完成设置页 UI 审核 31 项问题的 A–G 全批次修复（见 `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md`，验收清单 `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` F01–F31）：跨预设草稿分桶与未保存标记、搜索态折叠语义、默认筛选与页签计数口径、主题 token 对比度（文字色按主题声明 `--dsh-tg-tone-*`，浅深两套均 ≥4.5:1）、次级表面 `--dsh-tg-surface-2`、焦点环与 hover 守卫、全量中英双语（以宿主 locale 服务注册 514 条文案，未安装时可回退中文源码）、术语统一为「直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」、键盘与无障碍（roving tabindex、tabpanel、alert、菜单焦点归还）、按面板宽度的容器查询窄屏（560/440 两档）、以及流程与统计口径（悬浮条跨视图常驻、损坏预设标识、「全设为常驻」保留受保护项、`budgetChars` 统一分母、徽标列放宽、禁用态原因说明）；343/343 自动化测试通过，详见 `docs/handoffs/2026-12-08-ui-review-fixes.md`。此前 v2.3.0（`6fc47d8`，含同类加载器冲突隔离 `0412080`、第三方自管预设兼容、三视图 UI 统一与搜索）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08）完成设置页 UI 审核 31 项问题的 A–G 全批次修复（见 `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md`，验收清单 `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` F01–F31）：跨预设草稿分桶与未保存标记、搜索态折叠语义、默认筛选与页签计数口径、主题 token 对比度（文字色按主题声明 `--dsh-tg-tone-*`，浅深两套均 ≥4.5:1）、次级表面 `--dsh-tg-surface-2`、焦点环与 hover 守卫、全量中英双语（以宿主 locale 服务注册 514 条文案，未安装时可回退中文源码）、术语统一为「直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」、键盘与无障碍（roving tabindex、tabpanel、alert、菜单焦点归还）、按面板宽度的容器查询窄屏（560/440 两档）、以及流程与统计口径（悬浮条跨视图常驻、损坏预设标识、「全设为常驻」保留受保护项、`budgetChars` 统一分母、徽标列放宽、禁用态原因说明）；347/347 自动化测试通过，详见 `docs/handoffs/2026-12-08-ui-review-fixes.md`。此前 v2.3.0（`6fc47d8`，含同类加载器冲突隔离 `0412080`、第三方自管预设兼容、三视图 UI 统一与搜索）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -16,6 +16,9 @@
 - 禁止假设 `AgentToolRegistry.set()` 会广播变化或可隐藏全局/父层工具 —— 后果：`set()` 不发 `tools/change` 且仅管辖自身注册的工具；裁剪继承工具须使用 `agent.ctx.tools.restrict()`。
 - 禁止把 `run_code` 或未核验存在的工具名传入 `restrict({ allow })`，或把 `run_code` 放入 `deny` —— 后果：`ToolsService.restrict()` 会直接抛错导致限制挂载失败。
 - 禁止在会话中途卸载已装载工具，或按「已装载集合」增删硬编码 `tool:*` 系统提示段 —— 后果：会破坏 Prompt Cache 前缀；`governance` 撤段只取 `disabled ∪ deferred` 且解锁后不恢复，改为首次解锁随 `tg_load_tools` 回执带回 `guidance` 原文。
+- 禁止宣称插件「全程保护 Prompt Cache 不失效」 —— 后果：系统提示与目录文本可冻结，但工具解锁按名称顺序插入清单中部，插入点之后的前缀必重算；准确表述见 `docs/product-specs/deferred-tool-loading-investigation.md`。
+- 禁止在未确认路由 `toolUpdate` 有值时依赖 `deferLoading` —— 后果：路由未声明时宿主会剥离该字段后全量发送（`dsh-llm/lib/index.js` 的 `projectToolUpdates`），标记静默失效；须以 `ctx.llm.resolveModelInfo().toolUpdate` 判定。
+- 禁止把 `restrict({ deny })` 折叠与 `deferLoading` 延迟混用在同一预设 —— 后果：工具从可见集合消失会产生 `tool-removal` 记录并触发声明基线重建，延迟加载的缓存收益归零。
 - 禁止向 `src/` 引入独立 `node_modules` 依赖，或在 `src/client.js` 中输出未包装原生 ESM —— 后果：破坏 `dsh plugin add link:` 零构建加载约定（客户端须使用 `require('react')` + `React.createElement`）。
 - 禁止在 `src/client.js` 中把 `--dsw-alias-brand-primary` 当作填充背景色再硬编码白字，或使用宿主不存在的 `--dsw-alias-bg-primary` / `--dsw-alias-bg-secondary` / `--dsw-alias-bg-hover` —— 后果：深色主题下出现白底白字；应使用 `--dsw-alias-button-primary-fill`、`--dsw-alias-label-primary-foreground` 与 `--dsw-alias-bg-layer-1` / `--dsw-alias-bg-layer-2` / `--dsw-alias-interactive-bg-hover`。
 - 禁止在 PTC 模式下依赖 `requestHeader().tools` 恢复装载状态 —— 后果：PTC 请求头仅含 `run_code`，须走 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放。
@@ -27,7 +30,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（343 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（347 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -59,6 +62,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
 | 核对 v2.0.0 稀疏模型性能与质量可观测独立规格 | `docs/product-specs/v2.0-sparse-model-performance.md` |
 | 核对 v2.0.0 已归档验收清单（稀疏模型性能与质量可观测） | `docs/exec-plans/completed/2026-12-07-v2.0.0-feature_list.json` |
 | 核对第三方自管预设（Claude Code / 梁神）兼容规格、实现与验收状态 | `docs/product-specs/agent-preset-compatibility.md` |
+| 核对 Prompt Cache 断点根因、原生 `deferLoading` 可达边界与各 provider 支持差异 | `docs/product-specs/deferred-tool-loading-investigation.md` |
 | 核对分层架构、机制细节与排障指引 | `docs/design.md` |
 | 核对安装、隔离试装与回退步骤 | `docs/install-and-rollback.md` |
 | 核对安装方式（Release 产物 / `github:`）与升级卸载 | `README.md` |

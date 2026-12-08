@@ -1,10 +1,10 @@
 # Handoff · 2026-12-08 · 设置页 UI 审核 31 项修复与 v2.4.0 升版
 
-> 当前状态：A–G 全部批次已实现，随后经「实机走查」与「零历史只读 Review」两轮补充修复，本轮共 **40 个 commit**（自 v2.3.0 的 `6fc47d8` 起）；自动化测试 **343/343 通过**，`npm run check:counts` 无差异；实机三视图 / 统计 / 向导走查完成，累计修复 6 处只在真机或只在渲染期暴露的缺陷；**已推送并在 `9e20fa6` 发布 v2.4.0**（自动 Release 由 `github-actions[bot]` 创建，含 `.tgz` 产物）。
+> 当前状态：A–G 全部批次已实现，随后经「实机走查」「零历史只读 Review」与「真机未验证项全量复测 + 4 项修复」闭环；自动化测试 **347/347 通过**，`npm run check:counts` 无差异；`v2.4.0` 已在 `9e20fa6` 发布，本次真机复测修复（英文界面异步 `locale` 绑定与实时切换、统计模式徽标单行、440px 顶栏折行、向导焦点与 `Esc` 隔离）及调研文档同步于本轮本地提交。
 
 ## 1. 本轮实际完成
 
-- **基线 commit**：`6fc47d8`（v2.3.0）。本轮 **33 个 commit 全部在本地**，按阶段分四组：
+- **基线 commit**：`6fc47d8`（v2.3.0）。v2.4.0 阶段按四组推进：
 
   | 阶段 | commit | 内容 |
   | --- | --- | --- |
@@ -161,3 +161,19 @@
 | 低 | `presetOnlyBlocked()` 对「草稿省略 keep」的语义（省略即不保留）与 `presetOnlyProjection()`（省略即不变）相反，配置页 `residue` 与向导 `blockedCount` 仍走前者 | 两处调用点改走 `presetOnlyProjection()`；projection 增加 `blocked` 数组供「屏蔽列表」渲染 |
 | 低 | `keptCount` 无消费者、新断言对现有 fixture 恒真 | 保留该字段（`keptCount + blockedCount === total` 已是可证不变式），并在新渲染用例里用含 `reserved`/`exempt` 的行覆盖 |
 | 低 | 文档用「彻底屏蔽」，行徽标实际渲染「禁用」 | 规格与交接描述改为与实际徽标一致的措辞 |
+
+## 8. 真机未验证项全量复测与修复闭环（2026-12-08）
+
+在运行中的本机 DSH `web`（`0.2.3-alpha.4`，`http://127.0.0.1:3080`，`link:` 挂载）逐项完成 §5 全部待实机复核项与 `agent-preset-compatibility.md` A02 真实会话复测：
+
+- **A02 真实会话复测通过**：
+  - `claude-code`（`session-52ce4887-c0f4-4691-96b8-5ad41da25f1a`，`native`，40 个工具，目录 2,261 字符）：macOS 注册的 10 个自管工具（`read`/`write`/`edit`/`bash`/`todo_write`/`ask_user_question`/`subagent`/`subagent_fork`/`web_fetch`/`web_search`）全部保持预设英文原文且未入按需目录；非自管工具（`plugin_manager`/`browser_navigate` 等）正常精简，`maid_audit`/`visualize` 正常折叠。
+  - `liangshen`（`session-a4a03caa-7139-4139-99b3-65b52865cf38`，`ptc`）：保持直通无干预，设置页正常展示 `tool_activate` 冲突提示。
+- **UI 真机复核通过项**：浅色主题渲染与对比度正常、560px/440px 容器查询命中（实测 `[data-tg-scope]` 宽 `520px` / `400px`）、`claude-code` 草稿切 `preset-only` 下配置页与统计页 KPI/徽标一致（O2）、初始化向导 3 步流程正常，全程零控制台报错。
+- **真机发现并修复的 4 项问题（均已硬刷新真机复验通过）**：
+  1. **英文界面在真实宿主中未生效（高）**：`src/client.js` 原同步探测 `ctx.get('locale')`，早于异步提供的 `dsh-client-locale` 导致恒为 `undefined`。已改为 `ctx.inject(['locale'], ...)` 可选子作用域异步挂载 + `locale.subscribe()` 驱动面板热切换 + 无条件销毁复位（并兼容 `null` 与无 `subscribe` 服务）；实测切换 English / 中文时侧栏与四视图均免刷新实时生效。
+  2. **统计总表模式徽标纵向折行（低）**：`.dsh-tg-pill` 补充 `white-space:nowrap`。
+  3. **440px 极窄屏顶栏 `(i)` 与下拉重叠（低）**：`@container tg (max-width:560px)` 放开 `.dsh-tg-scope-inline,.dsh-tg-scope-inline-left{flex-wrap:wrap}`。
+  4. **向导打开后首按 `Esc` 穿透关闭外层设置弹窗（低）**：向导根节点补 `tabIndex: -1` + `wizardRef` 打开自动聚焦 + `Escape` 调 `stopPropagation()` 并在 `useEffect([wizardActive])` 提交后归还焦点至 `#dsh-tg-more-btn`。
+- **独立只读 Review 闭环**：零历史只读子代理审查 `src/client.js` 与 `tests/client.test.mjs` diff，定位 2 中（向导关闭后同步归焦早于挂载、无 `subscribe` 卸载未复位）+ 2 低（`null` 防御、单测补强），全部修复并补齐 4 条回归用例；最终 `npm test` **347/347 通过**，`npm run check:counts` 零差异。
+- **剩余可选观察项**：系统读屏软件（VoiceOver / NVDA）人工走查与浅色主题 11px 宿主三级文字 token 对比度增强均属可选后续优化。
