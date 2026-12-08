@@ -1,6 +1,6 @@
 # Handoff · 2026-12-08 · 设置页 UI 审核 31 项修复与 v2.4.0 升版
 
-> 当前状态：A–G 全部批次已实现，随后经「实机走查」与「零历史只读 Review」两轮补充修复，共 **33 个本地 commit**；自动化测试 **341/341 通过**，`npm run check:counts` 无差异；实机三视图 / 统计 / 向导走查完成，累计修复 6 处只在真机或只在渲染期暴露的缺陷；**未推送、未打 tag**。
+> 当前状态：A–G 全部批次已实现，随后经「实机走查」与「零历史只读 Review」两轮补充修复，共 **33 个本地 commit**；自动化测试 **342/342 通过**，`npm run check:counts` 无差异；实机三视图 / 统计 / 向导走查完成，累计修复 6 处只在真机或只在渲染期暴露的缺陷；**未推送、未打 tag**。
 
 ## 1. 本轮实际完成
 
@@ -91,8 +91,8 @@
 
 ## 4. 实测验证结果
 
-- **自动化**：`npm test` → `tests 341 / pass 341 / fail 0`（基线 313 条，新增 28 条）。新增覆盖：跨预设草稿隔离与撤销、批量跳过受保护项、切预设重置筛选、pill 跳转、页签计数口径、主题 token 断言、tablist roving focus、无障碍树属性、`MessageBar` / 向导语义、菜单焦点归还、容器查询断点与预览列实算、`budgetChars` 与堆叠条分段求和、字典完整性与占位符一致性、「`t()` 之外不得残留中文字面量」扫描、标签表在 `apply` 后重新求值、「万」单位两语种量级一致、六个「色调 × 两层表面」对比度实算、两聚合器全字段一致、hooks 顺序守门、全角括号不得拼在译器外、英文 locale 下真渲染的界面文案。
-- **机械校验**：`npm run check:counts` → `tests=341 dict=501+13=514 mismatches=0`，比对五份文档里的测试条数与字典规模；不符即退出码 1。
+- **自动化**：`npm test` → `tests 342 / pass 342 / fail 0`（基线 313 条，新增 29 条）。新增覆盖：跨预设草稿隔离与撤销、批量跳过受保护项、切预设重置筛选、pill 跳转、页签计数口径、主题 token 断言、tablist roving focus、无障碍树属性、`MessageBar` / 向导语义、菜单焦点归还、容器查询断点与预览列实算、`budgetChars` 与堆叠条分段求和、字典完整性与占位符一致性、「`t()` 之外不得残留中文字面量」扫描、标签表在 `apply` 后重新求值、「万」单位两语种量级一致、六个「色调 × 两层表面」对比度实算、两聚合器全字段一致、hooks 顺序守门、全角括号不得拼在译器外、英文 locale 下真渲染的界面文案。
+- **机械校验**：`npm run check:counts` → `tests=342 dict=501+13=514 mismatches=0`，比对五份文档里的测试条数与字典规模；不符即退出码 1。
 - **隔离试装**：`npm pack` 产出 `dsh-tool-governance-2.4.0.tgz`；在全新 `DSH_HOME` 内 `dsh plugin --profile <p> add <tgz>` 退出码 0、`--dump-config` 命中 3 处 `tool-governance`、安装后 `node --check src/index.js` 与 `src/client.js` 通过、`remove` 退出码 0 且再次 dump 命中 0。第二轮修复后用同样的隔离流程复测一次，结果相同。
 - **实机**：profile `web` 以 `link:` 挂载（`~/.dsh/profiles/web/package.json:28`），`dsh --profile web --dump-config` 第 2325–2327 行可见插件；1280×800 深色主题下四页走查完成。
 
@@ -125,7 +125,7 @@
 - **11px 表头 / 说明文字用的是宿主 `--dsw-alias-label-tertiary`**：浅色下该 token 解析为 `rgb(129,133,140)`，白底实测 **3.71:1**、在 `--dsh-tg-surface-2`（`#f5f6f7`）上 **3.42:1**，低于 AA 对正文的 4.5:1。它属于宿主自己的三级文字 token（暗色下为 7.36:1 / 5.47:1，正常），本插件沿用而非自造，故本轮未改动；若要进一步提升，可在面板内为 11px 文字单独声明一档更深的次级文字色。
 - **向导三步流程未从头重跑**：本轮走查进入的是已初始化面板，「重新运行初始化向导」按钮存在但未点击验证完整三步。
 - **第三轮复核由主代理完成，不等同于独立第三方**：原计划派零历史只读子代理复核这些修复，但其运行约 20 分钟后以 HTTP 524（服务端超时）失败且未产出结论。改为主代理逐项反向验证——把每个原缺陷重新注入源码、确认对应用例确实失败、再恢复并复跑全绿，共六项：S1 切预设路径、S2 向导 Escape、S3 全设为常驻事后提示、S4 hover 守卫、D2 hooks 顺序、B1/B2 标签表与「万」换算。这比「读代码判断」更能证明用例有效，但仍不能替代独立复核。
-- **`preset-only` 分支下字符与项数不同源**（Review 观察项 O2，未修）：该分支里 `residentChars` 计入 reserved 的 upstream 行，而 `residentCount` / `activeTotalCount` 不计，界面「常驻定义字符（{p0}/{p1} 项）」的字符与项数口径不完全一致。仅在 `preset-only` 模式下出现，影响面小，留待后续。
+- **`preset-only` 分支下字符与项数不同源**（Review 观察项 O2，本轮已修，见 §7）：该分支里 `residentChars` 计入 upstream 行，而 `residentCount` / `activeTotalCount` 不计，界面「常驻定义字符（{p0}/{p1} 项）」的字符与项数口径不完全一致。
 
 ## 6. 下一步（新会话从这里开始）
 
@@ -137,3 +137,13 @@
 3. 发布（需用户明确授权后执行）：按 `CONTRIBUTING.md` 走流程，打 `v2.4.0` tag 并推送会触发自动 Release。**本轮 33 个 commit 全部只在本地，未推送、未打 tag。**
 4. 提交约定：按批次拆 commit、提交信息写清「为什么」，不要用 `--amend` 改写已推送历史。
 5. 每次改完计数类内容跑一次 `npm run check:counts`——文档里的测试条数与字典规模已漂过三次，现在由脚本兜底。
+
+## 7. 补充收尾（同一会话，O2 闭环）
+
+第二轮 Review 的观察项 O2（`preset-only` 下字符与项数不同源）已修复：
+
+- **缺陷**：`presetStats` 的 `preset-only` 分支把「被屏蔽的上游自管行」计进 `disabledChars`／`disabledCount`，却不计进 `activeTotalCount`；同时把「保留的上游自管行」字符计进 `residentChars` 而跳过 `residentCount`。KPI「常驻定义字符（{p0} / {p1} 项）」的分子与项数因此描述不同集合。
+- **第二处不一致**：统计页 `stateOf()` 自己抄了一份 keep 规则，`preset-only` 下把所有 upstream 行一律标「内置自管」，而同一个工具在聚合里被算成「彻底屏蔽」——徽标与 KPI 相互矛盾。
+- **修复**：新增 `presetOnlyProjection(preset, draft)`，复用 `presetOnlyBlocked()` 的屏蔽集合，逐行返回 `blocked`；`presetStats` 与统计页 `stateOf()` 都只读这一份投影。保留的 upstream 行统一进 `upstreamChars`／`upstreamCount` 条带，保证 `residentChars + slimSavedChars + deferredChars + disabledChars + upstreamChars === budgetChars`。
+- **回归用例**：`preset-only keeps characters, item counts and row badges on one population`（`tests/client.test.mjs`），断言投影屏蔽名单、四类条带求和等于分母、以及「草稿省略 `keep` 时沿用已保存名单」。已反向验证：删掉 upstream 分支即失败。
+- **实测**：`npm test` → `tests 342 / pass 342 / fail 0`；`npm run check:counts` → `tests=342 dict=501+13=514 mismatches=0`。

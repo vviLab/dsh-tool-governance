@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 341 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 342 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -57,7 +57,7 @@
 - **界面语言（v2.4.0）**：以中文源码为键、经宿主 `locale` 服务注册中英双语字典；`apply()` 用能力探测读取 `ctx.get('locale')` 而非写入 `inject`，宿主无该服务时面板照常挂载并显示中文。所有标签表必须在渲染时求值——在模块加载期求值会冻结成中文（v2.4.0 曾因此让英文界面的下拉、徽标与预设名停在中文）。
 - **窄屏适配（v2.4.0）**：面板根建立 `container-type: inline-size`，按**面板宽度**而非视口宽度分 560px / 440px 两档；窄屏不隐藏关键数字，440px 档整行堆叠且表头收成单行可换行标签带。
 - **键盘与无障碍（v2.4.0）**：页签支持 ←/→/Home/End 的 roving tabindex，两层 tablist 均带 `id` / `aria-controls` / `tabIndex` 与对应 `role="tabpanel"`；消息条按语气输出 `role="alert"` / `role="status"`；「更多」菜单打开即聚焦首项、Escape 关闭并归还焦点。
-- **统计口径（v2.4.0）**：配置页与统计页对同一份草稿必须给出同一个节省率——被屏蔽的上游自管工具计为本层取得的节省，两处聚合函数共用同一分母规则；字符预算构成条各分段之和恒等于其分母，目录开销不计入比例条而计入「真实净节省」。
+- **统计口径（v2.4.0）**：配置页与统计页对同一份草稿必须给出同一个节省率——被屏蔽的上游自管工具计为本层取得的节省，两处聚合函数共用同一分母规则；字符预算构成条各分段之和恒等于其分母，目录开销不计入比例条而计入「真实净节省」。`preset-only` 下屏蔽集合只由 `presetOnlyBlocked()` 派生一次（`presetOnlyProjection()` 逐行带 `blocked`），计数与统计页徽标共用这份投影；保留的上游自管行进「内置自管」条带，不得只加字符不加项数。
 
 **规格结论**：所有 UI 交互均在草稿态实时计算指标，仅在用户显式点击保存或完成向导后通过鉴权 API 原子落盘。
 
@@ -80,7 +80,7 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 341 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 342 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 
