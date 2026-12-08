@@ -4219,10 +4219,13 @@ test('the message bar announces errors assertively and successes politely, and t
   // The wizard is a modal surface: it must be labelled, modal, and escapable.
   assert.ok(/role: 'dialog'/.test(source), 'the wizard declares itself a dialog');
   assert.ok(/['"]aria-modal['"]: true/.test(source), 'and states that it is modal');
-  const dialog = /role: 'dialog'[\s\S]{0,600}?['"]aria-labelledby['"]: '([^']+)'/.exec(source);
+  const dialog = /role: 'dialog'[\s\S]{0,900}?['"]aria-labelledby['"]: '([^']+)'/.exec(source);
   assert.ok(dialog !== null, 'the dialog is labelled by its own title');
   assert.ok(source.includes(`id: '${dialog[1]}'`), 'the referenced title element carries that id');
-  assert.ok(source.includes('onKeyDown') && source.includes('Escape'), 'Escape closes the wizard');
+  // The Escape handler must live on the dialog itself: a whole-file search for
+  // "Escape" was satisfied by the more menu and hid the missing one here.
+  const handler = /role: 'dialog'[\s\S]{0,900}?onKeyDown: event => \{[\s\S]{0,400}?event\.key !== 'Escape'/.exec(source);
+  assert.ok(handler !== null, 'the dialog root handles Escape itself');
   // Every table header names its column for screen readers.
   const ths = source.match(/h\('th'/g) ?? [];
   const scoped = source.match(/h\('th', \{[^}]*scope: 'col'/g) ?? [];

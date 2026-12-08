@@ -4218,10 +4218,20 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           style: styles.root,
           'data-tg-scope': '',
           // The wizard takes over the settings pane, so it announces itself as a
-          // labelled, modal dialog instead of an unmarked stack of cards.
+          // labelled, modal dialog instead of an unmarked stack of cards. A
+          // modal that cannot be dismissed by keyboard is a keyboard trap, so
+          // Escape follows the same path as "cancel and go back".
           role: 'dialog',
           'aria-modal': true,
           'aria-labelledby': 'dsh-tg-wiz-title',
+          onKeyDown: event => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            if (initBusy) return
+            setWizardOpen(false)
+            setInitDrafts({})
+            setInitLastGov({})
+          },
         },
           h('style', null, PANEL_CSS),
           message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
