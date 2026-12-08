@@ -135,6 +135,8 @@ window.__ModuleLoader__.load({
       "全设为常驻": "Make all resident",
       "已把普通工具全部设为常驻，并保留 {p0} 项受保护设置。": "Every ordinary tool is now resident; {p0} protected settings were kept.",
       "已把普通工具全部设为常驻。": "Every ordinary tool is now resident.",
+      "{p0}（{p1}）": "{p0} ({p1})",
+      "（{p0}）": " ({p0})",
       "清理失效（{p0}）": "Clean up stale ({p0})",
       "工具名；右侧标签标注豁免 / 自管": "Tool name; the badges to the right mark exempt / preset-managed tools",
       "工具": "Tool",
@@ -1754,7 +1756,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             group.models.map(model => h('option', {
               key: `${group.id}/${model.id}`,
               value: JSON.stringify({ provider: group.id, model: model.id }),
-            }, `${model.name}（${group.name}）`)),
+            }, t("{p0}（{p1}）", { p0: model.name, p1: group.name }))),
           )),
         ),
         routing ? h('span', { role: 'status', style: styles.dim }, t("保存中…")) : null,
@@ -3232,8 +3234,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           },
             h('option', { value: 'pending' }, t("待补齐（{p0}）", { p0: pendingSlimRows.length })),
             h('option', { value: 'recommend' }, t("{p0}（≥{p1} 字）", { p0: slimFilterLabels().recommend, p1: slimRecommendMin })),
-            h('option', { value: 'ready' }, `${slimFilterLabels().ready}（${slimReadyCount}）`),
-            h('option', { value: 'stale' }, `${slimFilterLabels().stale}（${slimStaleCount}）`),
+            h('option', { value: 'ready' }, t("{p0}（{p1}）", { p0: slimFilterLabels().ready, p1: slimReadyCount })),
+            h('option', { value: 'stale' }, t("{p0}（{p1}）", { p0: slimFilterLabels().stale, p1: slimStaleCount })),
             h('option', { value: 'all' }, t("全部（{p0}）", { p0: slimEligibleRows.length })),
           ),
           h('button', {
@@ -3651,13 +3653,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             className: 'dsh-tg-info-tip',
             tabIndex: 0,
             role: 'note',
-            'aria-label': ptcNotice ? `${primaryHint}（${ptcNotice}）` : primaryHint,
+            'aria-label': ptcNotice ? t("{p0}（{p1}）", { p0: primaryHint, p1: ptcNotice }) : primaryHint,
           },
             'i',
             h('span', {
               className: 'dsh-tg-info-pop',
               ...(subagentField !== null ? { 'data-subagent-hint': draft.subagents ?? 'fork-only' } : {}),
-            }, ptcNotice ? `${primaryHint}（${ptcNotice}）` : primaryHint),
+            }, ptcNotice ? t("{p0}（{p1}）", { p0: primaryHint, p1: ptcNotice }) : primaryHint),
           ),
         ),
       )
@@ -3712,7 +3714,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 h('span', { className: 'dsh-tg-stat-label' }, t("已启用裁剪"))),
               h('div', { className: 'dsh-tg-stat accent' },
                 h('span', { className: 'dsh-tg-stat-val brand' }, `${Math.round((best?.stats.trueSaving ?? 0) * 100)}%`),
-                h('span', { className: 'dsh-tg-stat-label' }, t("最高真实净节省{p0}", { p0: best === undefined ? '' : `（${presetLabel(best.preset)}）` }))),
+                h('span', { className: 'dsh-tg-stat-label' }, t("最高真实净节省{p0}", { p0: best === undefined ? '' : t("（{p0}）", { p0: presetLabel(best.preset) }) }))),
             ),
             items.length === 0
               ? h('p', { style: styles.hint }, t("没有活跃的预设。"))

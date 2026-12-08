@@ -4710,3 +4710,19 @@ test('F13/S4: no hover rule escapes the hover-capable guard', () => {
       'a rule that also serves keyboard focus must not be hover-gated');
   }
 });
+
+test('D1/O5: no Chinese punctuation is concatenated outside the translator', () => {
+  // The regression this guards: `${label}（${count}）` glued a full-width
+  // parenthesis onto a translated label, so English rendered "Slim (3)（ " —
+  // mixed punctuation the translator never saw.
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8')
+    .replace(/\/\*\*[\s\S]*?\*\//g, '');
+  const dictStart = source.indexOf('const DICTIONARY_EN = {');
+  const dictEnd = source.indexOf('Object.fromEntries(Object.keys(DICTIONARY_EN)', dictStart);
+  const body = source.slice(0, dictStart) + source.slice(dictEnd);
+  // A template literal that interpolates into full-width punctuation.
+  const offending = [...body.matchAll(/`[^`]*[（）][^`]*\$\{[^`]*`/g)]
+    .map(match => match[0])
+    .filter(text => /（\$\{|\}\）/.test(text));
+  assert.deepEqual(offending, [], 'full-width punctuation belongs inside t(), not around an interpolation');
+});
