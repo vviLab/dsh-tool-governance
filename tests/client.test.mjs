@@ -4408,3 +4408,39 @@ test('F4: the default grid gives the preview column at least as much room as the
   assert.match(source, /\.dsh-tg-tool-head\{display:flex;flex-wrap:wrap/,
     'the stacked header collapses into a single wrapping line');
 });
+
+test('D2: no hook may be declared after Panel\'s early returns (React #310 guard)', () => {
+  // The harness above simulates hooks through a shared cursor, but it does not
+  // fail when the count changes between renders — which is exactly how a
+  // useCallback added below Panel's loading/error early returns shipped and
+  // crashed the real panel with React #310. This asserts the invariant
+  // directly against the source instead: inside Panel, no hook may appear after
+  // the first top-level `return`.
+  const file = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  const lines = file.split('\n');
+  const start = lines.findIndex(line => /^    function Panel\(props\) \{/.test(line));
+  assert.ok(start >= 0, 'Panel exists');
+  const end = lines.findIndex((line, index) => index > start && /^    \}/.test(line));
+  assert.ok(end > start, 'Panel has an end');
+
+  const hookPattern = /\b(useState|useEffect|useMemo|useCallback|useRef)\s*\(/;
+  // An early return is a top-level `if (...) {` immediately followed by a
+  // `return`; the return itself is indented one level deeper than the if.
+  let firstReturn = -1;
+  for (let index = start; index < end && firstReturn < 0; index += 1) {
+    if (!/^ {6}if \(/.test(lines[index])) continue;
+    for (let inner = index + 1; inner < end; inner += 1) {
+      if (lines[inner].trim() === '') continue;
+      if (/^ {8}return\b/.test(lines[inner])) firstReturn = inner;
+      break;
+    }
+  }
+  assert.ok(firstReturn > start, 'Panel returns early for the loading and error states');
+
+  const hookAfterReturn = lines
+    .slice(firstReturn + 1, end)
+    .findIndex(line => hookPattern.test(line));
+  assert.equal(hookAfterReturn, -1, hookAfterReturn === -1
+    ? ''
+    : `hooks must all precede Panel's first early return (found one at line ${firstReturn + 1 + hookAfterReturn + 1})`);
+});
