@@ -770,12 +770,20 @@ window.__ModuleLoader__.load({
       let disabledCount = 0
       let upstreamCount = 0
       let upstreamChars = 0
+      let disabledChars = 0
       for (const row of rows) {
         if (row.stale) continue
         const state = effectiveState(row, tools)
         if (row.upstream === true) {
-          if (state === 'disabled') disabledCount += 1
-          else {
+          // A blocked upstream tool IS a saving this layer achieved, so it joins
+          // the governed budget — exactly as `presetStats` counts it. Dropping
+          // it here made the config page report 0% for a draft the analytics
+          // page scored at 40%.
+          if (state === 'disabled') {
+            disabledCount += 1
+            disabledChars += row.chars
+            totalChars += row.chars
+          } else {
             upstreamCount += 1
             upstreamChars += row.chars
           }
@@ -784,8 +792,10 @@ window.__ModuleLoader__.load({
         activeTotalCount += 1
         totalChars += row.chars
         if (state === 'deferred') deferredCount += 1
-        else if (state === 'disabled') disabledCount += 1
-        else {
+        else if (state === 'disabled') {
+          disabledCount += 1
+          disabledChars += row.chars
+        } else {
           residentCount += 1
           const saved = state === 'slim' && row.slimStatus === 'ready' && typeof row.slimSavedChars === 'number'
             ? Math.max(0, row.slimSavedChars)
@@ -803,12 +813,14 @@ window.__ModuleLoader__.load({
         slimSavedChars,
         activeTotalCount,
         totalChars,
-        // draftMetrics covers already-resident rows only, so the governed budget
-        // and the whole budget coincide here; the field exists so both callers
-        // can read one name.
-        budgetChars: totalChars,
+        // Same name and same meaning as in `presetStats`: governed characters
+        // plus the upstream-managed ones this layer cannot crop. The config page
+        // only reads `netSaving`, but publishing the field keeps the two
+        // aggregators interchangeable.
+        budgetChars: totalChars + upstreamChars,
         deferredCount,
         disabledCount,
+        disabledChars,
         upstreamCount,
         upstreamChars,
         netSaving,

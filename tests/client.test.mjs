@@ -461,7 +461,22 @@ test('draftMetrics recomputes resident, deferred, disabled and upstream totals f
   assert.equal(draft.disabledCount, 2);
   assert.equal(draft.upstreamCount, 0);
   assert.equal(draft.upstreamChars, 0);
-  assert.equal(draft.totalChars, 1800);
+  // A blocked upstream tool is a saving this layer did make, so its characters
+  // join the governed budget — the same rule `presetStats` applies. It used to
+  // be dropped here, which made the config page score a draft 0% while the
+  // analytics page scored the identical draft at 40%.
+  assert.equal(draft.disabledChars, 300 + 200);
+  assert.equal(draft.totalChars, 2000);
+  assert.equal(draft.budgetChars, 2000, 'budgetChars adds the unblocked upstream part (none here)');
+
+  // The two aggregators must agree on the same rows and the same draft.
+  const { presetStats } = exported.__test;
+  const preset = { rows: rows.map(row => ({ ...row, upstream: row.upstream === true })) };
+  const stats = presetStats(preset, { mode: 'governance', tools: { workflow: 'disabled', univer_sheet: 'disabled' } });
+  assert.equal(draft.residentChars, stats.residentChars, 'resident characters agree');
+  assert.equal(draft.disabledChars, stats.disabledChars, 'disabled characters agree');
+  assert.equal(draft.totalChars, stats.totalChars, 'the governed denominator agrees');
+  assert.ok(Math.abs(draft.netSaving - stats.netSaving) < 1e-9, 'and so does the saving percentage');
 });
 
 test('presetOnlyBlocked expands keepPrefixes and counts each kept name only once', () => {
