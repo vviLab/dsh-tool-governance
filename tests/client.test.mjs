@@ -1134,15 +1134,18 @@ test('a governance round trip and 放弃改动 keep the subagent scope draft coh
   assert.equal(collect(element, node => node.props?.className === 'dsh-tg-float-bar').length, 0);
 });
 
-test('presetCanIsolate and defaultGovStrategy derive capability instead of preset ids', () => {  const { presetCanIsolate, defaultGovStrategy, TOP_MODE_LABELS, MODE_LABELS, STRATEGY_LABELS } =
+test('presetCanIsolate and defaultGovStrategy derive capability instead of preset ids', () => {
+  // The label tables are functions so they re-translate after `apply` rebinds
+  // `t`; evaluate them here.
+  const { presetCanIsolate, defaultGovStrategy, topModeLabels, modeLabels, strategyLabels } =
     loadClient().factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
-  assert.deepEqual(JSON.parse(JSON.stringify(TOP_MODE_LABELS)), { passthrough: '直通', governance: '治理' });
-  assert.deepEqual(JSON.parse(JSON.stringify(MODE_LABELS)), {
+  assert.deepEqual(JSON.parse(JSON.stringify(topModeLabels())), { passthrough: '直通', governance: '治理' });
+  assert.deepEqual(JSON.parse(JSON.stringify(modeLabels())), {
     passthrough: '直通',
     governance: '按需披露',
     'preset-only': '仅自带工具',
   });
-  assert.equal(STRATEGY_LABELS['preset-only'], '仅自带工具（禁用其余扩展工具）');
+  assert.equal(strategyLabels()['preset-only'], '仅自带工具（禁用其余扩展工具）');
 
   assert.equal(presetCanIsolate({}), true);
   assert.equal(presetCanIsolate({ presetUnsupported: true }), false);
@@ -4327,10 +4330,19 @@ test('D1: the panel translates through the host locale service and falls back to
       `English entry for "${key}" still contains Chinese`);
   }
   // Placeholder names survive translation, so no argument is silently dropped.
+  // An entry may declare extra placeholders (the 万 entry carries both the 万
+  // count and the thousands count so neither locale rescales), but it must never
+  // drop one the caller passes.
   for (const key of keys) {
     const inKey = [...key.matchAll(/\{(p\d+)\}/g)].map(m => m[1]).sort();
     const inEn = [...DICTIONARY_EN[key].matchAll(/\{(p\d+)\}/g)].map(m => m[1]).sort();
-    assert.deepEqual(inEn, inKey, `placeholders of "${key}" match its translation`);
+    // The 万 entry is the one deliberate exception: zh reads {p0} (万) and en
+    // reads {p1} (thousands), so each locale uses exactly one of the two.
+    const renames = key.includes('万') ? { p0: 'p1' } : {};
+    for (const name of inKey) {
+      const expected = renames[name] ?? name;
+      assert.ok(inEn.includes(expected), `translation of "${key}" keeps ${name} as ${expected}`);
+    }
   }
 });
 
@@ -4495,4 +4507,82 @@ test('F4: the stacked budget bar divides by exactly what it draws', () => {
 
   // Catalog cost is charged to the net saving instead, and the view says so.
   assert.match(source, /已从「真实净节省」中扣除/, 'the view explains where the catalog cost went');
+});
+
+test('D1: label tables re-translate after apply rebinds t', () => {
+  // The regression this guards: MODE_LABELS & co. used to be object literals
+  // built inside the factory body, so they froze the Chinese source text before
+  // apply() could bind the host translator — an English UI then showed Chinese
+  // dropdowns, pills and preset names.
+  function withLocale() {
+    const entry = loadClient();
+    const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+    exported.apply({
+      slots: { inject: (_name, run) => run(), register: () => {} },
+      effect: fn => fn(),
+      get: name => (name === 'locale'
+        ? {
+            register: () => () => {},
+            bind: () => (key, params) => (params === undefined
+              ? `EN<${key}>`
+              : key.replace(/\{(\w+)\}/g, (_match, slot) => String(params[slot]))),
+          }
+        : undefined),
+    });
+    return exported.__test;
+  }
+  const api = withLocale();
+  for (const [name, table] of [
+    ['modeLabels', api.modeLabels],
+    ['topModeLabels', api.topModeLabels],
+    ['stateLabels', api.stateLabels],
+    ['filterLabels', api.filterLabels],
+    ['slimFilterLabels', api.slimFilterLabels],
+    ['strategyLabels', api.strategyLabels],
+    ['subagentScopes', api.subagentScopes],
+    ['subagentHints', api.subagentHints],
+    ['modeHints', api.modeHints],
+  ]) {
+    const values = Object.values(table());
+    assert.ok(values.length > 0, `${name} is non-empty`);
+    for (const value of values) {
+      if (typeof value !== 'string') continue;
+      assert.ok(value.startsWith('EN<') || value.includes('EN<'),
+        `${name} renders through the translator after apply (got "${value}")`);
+    }
+  }
+  assert.equal(api.presetLabel({ id: 'standard' }), 'EN<标准模式>', 'preset names follow the locale too');
+});
+
+test('D1/B2: the 万 unit keeps its magnitude when translated to thousands', () => {
+  // The regression this guards: the en entry was "{p0}0k" while formatChars
+  // passed value/10000, so 1.8e4 (1.8 万) rendered as "1.80k" — a ten-fold
+  // understatement of the character budget.
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const dict = exported.__test.DICTIONARY_EN;
+  const dictZh = exported.__test.DICTIONARY_ZH;
+  const format = (table, key) => (value, params) => {
+    const template = table[key] ?? key;
+    return template.replace(/\{(\w+)\}/g, (_match, slot) => String(params[slot]));
+  };
+
+  const key = Object.keys(dictZh).find(item => item.includes('万') && item.includes('{p0}'));
+  assert.ok(key !== undefined, 'the 万 key exists');
+  const asZh = format(dictZh, key);
+  const asEn = format(dict, key);
+  // Both magnitudes travel together so neither locale rescales a formatted number.
+  const params = value => ({ p0: (value / 10000).toFixed(1), p1: (value / 1000).toFixed(1) });
+
+  assert.equal(asZh(18000, params(18000)), '1.8 万', 'zh reads the 万 count');
+  assert.equal(asEn(18000, params(18000)), '18.0k', 'en reads the same value in thousands');
+  assert.equal(asZh(123000, params(123000)), '12.3 万');
+  assert.equal(asEn(123000, params(123000)), '123.0k');
+  // The two renderings must denote the same number.
+  for (const value of [10000, 18000, 123456, 999999]) {
+    const zh = Number.parseFloat(asZh(value, params(value)));
+    const en = Number.parseFloat(asEn(value, params(value)));
+    assert.ok(Math.abs(zh * 10000 - en * 1000) < 1000,
+      `${value}: zh ${zh}万 and en ${en}k must agree (got ${zh * 10000} vs ${en * 1000})`);
+  }
 });

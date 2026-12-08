@@ -73,7 +73,9 @@ window.__ModuleLoader__.load({
       "可精简": "Slimmable",
       "已有文案": "Has copy",
       "已陈旧": "Stale",
-      "{p0} 万": "{p0}0k",
+      // `{p0}` is the 万 count, `{p1}` the same value in thousands: zh reads
+      // "1.8 万", en reads "18.0k". Both numbers are pre-scaled by the caller.
+      "{p0} 万": "{p1}k",
       "（当前没有可预览的目录文本）": "(no catalog text to preview)",
       "无样本": "No samples",
       "关闭提示": "Dismiss message",
@@ -589,7 +591,11 @@ window.__ModuleLoader__.load({
      * Fallback tier table, used only when an older host omits `plan.tiers`.
      * The host's numbers always win; this keeps the control rendering.
      */
-    const FALLBACK_TIERS = [
+    // Every label table below is a FUNCTION, not an object. `t` is rebound to the
+    // host translator inside `apply`, which runs after this factory body — an
+    // object literal built here would freeze the Chinese source text and leave
+    // an English UI half-translated. Call them at render time.
+    const fallbackTiers = () => [
       { id: 'compact', label: t("紧凑"), max: 14, batch: 24, maxTokens: 1200, descriptionChars: 600 },
       { id: 'standard', label: t("标准"), max: 30, batch: 24, maxTokens: 1600, descriptionChars: 900 },
       { id: 'detailed', label: t("详细"), max: 90, batch: 12, maxTokens: 3200, descriptionChars: 1200 },
@@ -597,9 +603,9 @@ window.__ModuleLoader__.load({
 
     /** Resolve the tier table, the active tier and its numbers from a draft plan. */
     function summaryTierPlan(plan) {
-      const tiers = Array.isArray(plan?.tiers) && plan.tiers.length > 0 ? plan.tiers : FALLBACK_TIERS
+      const tiers = Array.isArray(plan?.tiers) && plan.tiers.length > 0 ? plan.tiers : fallbackTiers()
       const active = tiers.some(spec => spec.id === plan?.lengthTier) ? plan.lengthTier : 'standard'
-      const spec = tiers.find(item => item.id === active) ?? FALLBACK_TIERS[1]
+      const spec = tiers.find(item => item.id === active) ?? fallbackTiers()[1]
       return { tiers, active, spec }
     }
 
@@ -1061,7 +1067,7 @@ window.__ModuleLoader__.load({
         // batch without it would drop `all` back to `fork-only`.
         // The field stays valid on every mode (§2.8), so a `preset-only`
         // record keeps the scope a later switch back to `governance` reuses.
-        if (SUBAGENT_SCOPES[draft.subagents] !== undefined) {
+        if (subagentScopes()[draft.subagents] !== undefined) {
           entry.subagents = draft.subagents
         }
         // Re-entry prefills these from the saved policy; dropping them here
@@ -1076,47 +1082,47 @@ window.__ModuleLoader__.load({
     // Underlying `mode` keeps the host's three-value enum. The UI only shows
     // two top-level states (直通 / 治理) and a secondary strategy inside
     // governance (v1.32); these labels name the saved enum in lists/tables.
-    const MODE_LABELS = {
+    const modeLabels = () => ({
       passthrough: t("直通"),
       governance: t("按需披露"),
       'preset-only': t("仅自带工具"),
-    }
-    const TOP_MODE_LABELS = {
+    })
+    const topModeLabels = () => ({
       passthrough: t("直通"),
       governance: t("治理"),
-    }
-    const STRATEGY_LABELS = {
+    })
+    const strategyLabels = () => ({
       governance: t("按需披露（常用常驻，其余按需展开）"),
       'preset-only': t("仅自带工具（禁用其余扩展工具）"),
-    }
+    })
     // Governance scope over subagents (`fork-only` default, or `all`).
-    const SUBAGENT_SCOPES = {
+    const subagentScopes = () => ({
       'fork-only': t("含分叉子代理"),
       all: t("含全部子代理"),
-    }
-    const SUBAGENT_HINTS = {
+    })
+    const subagentHints = () => ({
       'fork-only': t("主会话与分叉子代理共用策略以保缓存；独立子代理不受限。"),
       all: t("主会话与所有子代理共用本页策略，独立子代理也会按需披露并受彻底屏蔽限制。"),
-    }
+    })
     // Built-in preset ids stay the technical key for API paths and storage;
     // the Chinese UI shows a localized name instead of the id.
-    const PRESET_DISPLAY_NAMES = {
+    const presetDisplayNames = () => ({
       standard: t("标准模式"),
       ptc: t("PTC 模式"),
       minimal: t("极简模式"),
       cordis: t("创造模式"),
-    }
+    })
 
     /** Chinese display name for a preset; custom presets keep their own name. */
     function presetLabel(preset) {
       if (preset === undefined || preset === null) return ''
-      return PRESET_DISPLAY_NAMES[preset.id] ?? preset.name ?? preset.id
+      return presetDisplayNames()[preset.id] ?? preset.name ?? preset.id
     }
-    const MODE_HINTS = {
+    const modeHints = () => ({
       passthrough: t("已直通：全量加载所有工具，不做任何裁剪。"),
       governance: t("按需披露：完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态；按需工具只增不减，作用范围由子代理选项决定。"),
       'preset-only': t("仅保留预设自带工具与白名单，其余扩展工具对主会话与子代理一律禁用。"),
-    }
+    })
 
     /**
      * Whether this preset's scope can enumerate its own tools.
@@ -1145,24 +1151,24 @@ window.__ModuleLoader__.load({
       const recommended = RECOMMENDED_MODES[preset.id]
       return recommended === 'governance' || recommended === 'preset-only' ? recommended : 'governance'
     }
-    const STATE_LABELS = {
+    const stateLabels = () => ({
       resident: t("常驻"),
       slim: t("精简"),
       deferred: t("按需"),
       disabled: t("禁用"),
-    }
+    })
     /**
      * Status-filter option labels, shared by the dropdown and the empty state
      * so the guidance can only name options that actually exist.
      */
-    const FILTER_LABELS = {
+    const filterLabels = () => ({
       all: t("全部"),
       resident: t("常驻"),
       slim: t("精简"),
       deferred: t("按需"),
       disabled: t("禁用"),
       configured: t("已配置"),
-    }
+    })
     /**
      * Slim-view filter options. The empty state quotes these exact labels, so a
      * user is never sent looking for an option the dropdown does not offer.
@@ -1171,13 +1177,13 @@ window.__ModuleLoader__.load({
     const TOP_TAB_IDS = ['config', 'stats']
     const SUB_TAB_IDS = ['policy', 'slim', 'summaries']
 
-    const SLIM_FILTER_LABELS = {
+    const slimFilterLabels = () => ({
       all: t("全部"),
       pending: t("待补齐"),
       recommend: t("可精简"),
       ready: t("已有文案"),
       stale: t("已陈旧"),
-    }
+    })
     const TOKEN = {
       text: 'var(--dsw-alias-label-primary, #1f2328)',
       sub: 'var(--dsw-alias-label-secondary, #57606a)',
@@ -1478,9 +1484,17 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 
     function formatChars(value) {
       if (!Number.isFinite(value)) return '—'
-      // 万 is a Chinese magnitude unit; the English entry turns "{p0} 万" into
-      // "{p0}0k", so 1.8e4 renders as "1.8 万" in zh and "18.0k" in en.
-      if (Math.abs(value) >= 10000) return t("{p0} 万", { p0: (value / 10000).toFixed(1) })
+      // 万 is a Chinese magnitude unit: 1.8e4 reads "1.8 万" in zh. English has
+      // no such unit, so that entry renders "18.0k" — i.e. the translated string
+      // is already in thousands, not in 万. Passing value/10000 (the 万 count)
+      // therefore printed 1.8e4 as "1.80k", a ten-fold error; the formatter
+      // supplies the right magnitude for whichever unit the active locale uses.
+      if (Math.abs(value) >= 10000) {
+        // The value crosses the boundary as thousands and as 万: zh prints the
+        // 万 count, en prints the thousands count, so neither locale has to
+        // re-scale a number the other one formatted.
+        return t("{p0} 万", { p0: (value / 10000).toFixed(1), p1: (value / 1000).toFixed(1) })
+      }
       return String(value)
     }
 
@@ -1620,7 +1634,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       return {
         mode: preset.mode,
         // Older hosts omit the field; the default is `fork-only`.
-        subagents: SUBAGENT_SCOPES[preset.subagents] !== undefined ? preset.subagents : 'fork-only',
+        subagents: subagentScopes()[preset.subagents] !== undefined ? preset.subagents : 'fork-only',
         tools: Object.fromEntries(preset.rows
           .filter(row => row.state !== 'resident')
           // An upstream-managed tool gates itself; a `deferred` record is a
@@ -1666,10 +1680,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       )
     }
 
-    function Segmented({ value, onChange, disabled, disabledOptions = {}, optionTitles = {}, title, ariaLabel, options = ['resident', 'deferred', 'disabled'], labels = STATE_LABELS }) {
+    function Segmented({ value, onChange, disabled, disabledOptions = {}, optionTitles = {}, title, ariaLabel, options = ['resident', 'deferred', 'disabled'], labels }) {
+      const labelOf = labels ?? stateLabels()
       // Every group needs an accessible name; a row-level control without an
       // explicit label falls back to the option set it offers.
-      const name = ariaLabel ?? title ?? options.map(state => labels[state]).join(' / ')
+      const name = ariaLabel ?? title ?? options.map(state => labelOf[state]).join(' / ')
       return h(
         'div',
         { className: 'dsh-tg-seg', role: 'group', title, 'aria-label': name },
@@ -1685,7 +1700,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               onClick: () => onChange(state),
               className: 'dsh-tg-seg-btn',
             },
-            labels[state],
+            labelOf[state],
           ),
         ),
       )
@@ -2269,7 +2284,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         setInitDrafts(previous => Object.fromEntries(presets.map(item => {
           const next = recommendedPolicy(item)
           const prior = previous[item.id] ?? (configExists ? draftFromPreset(item) : undefined)
-          if (SUBAGENT_SCOPES[prior?.subagents] !== undefined) next.subagents = prior.subagents
+          if (subagentScopes()[prior?.subagents] !== undefined) next.subagents = prior.subagents
           if (Array.isArray(prior?.keep) && prior.keep.length > 0) next.keep = [...prior.keep]
           if (Array.isArray(prior?.keepPrefixes) && prior.keepPrefixes.length > 0) next.keepPrefixes = [...prior.keepPrefixes]
           return [item.id, next]
@@ -2294,7 +2309,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         setInitDrafts(previous => Object.fromEntries(presets.map(item => {
           const prior = previous[item.id] ?? (configExists ? draftFromPreset(item) : undefined)
           const entry = { mode: 'passthrough', tools: {} }
-          if (SUBAGENT_SCOPES[prior?.subagents] !== undefined) entry.subagents = prior.subagents
+          if (subagentScopes()[prior?.subagents] !== undefined) entry.subagents = prior.subagents
           if (Array.isArray(prior?.keep) && prior.keep.length > 0) entry.keep = [...prior.keep]
           if (Array.isArray(prior?.keepPrefixes) && prior.keepPrefixes.length > 0) entry.keepPrefixes = [...prior.keepPrefixes]
           return [item.id, entry]
@@ -2472,7 +2487,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           else tools[name] = next
           return { ...previous, [presetId]: { ...base, tools } }
         })
-        setMessage({ tone: 'warn', text: t("已将「{p0}」的草稿改为「{p1}」；返回「策略」保存后生效。", { p0: name, p1: STATE_LABELS[next] ?? next }) })
+        setMessage({ tone: 'warn', text: t("已将「{p0}」的草稿改为「{p1}」；返回「策略」保存后生效。", { p0: name, p1: stateLabels()[next] ?? next }) })
       }
 
       const jumpToStats = presetId => {
@@ -2556,7 +2571,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               disabled: busy,
               onChange: event => updateDraft({ subagents: event.target.value }),
             },
-              Object.entries(SUBAGENT_SCOPES).map(([value, label]) => h('option', { key: value, value }, label)),
+              Object.entries(subagentScopes()).map(([value, label]) => h('option', { key: value, value }, label)),
             ),
           )
 
@@ -2596,7 +2611,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 value: filter,
                 onChange: event => setFilter(event.target.value),
               },
-                Object.entries(FILTER_LABELS).map(([value, label]) => h('option', { key: value, value }, label)),
+                Object.entries(filterLabels()).map(([value, label]) => h('option', { key: value, value }, label)),
               ),
               h('button', {
                 type: 'button',
@@ -2658,7 +2673,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     h('span', null,
                       policyQueryTerm.length > 0
                         ? t("没有匹配「{p0}」的工具。", { p0: query.trim() })
-                        : t("当前筛选「{p0}」下没有工具。", { p0: FILTER_LABELS[filter] ?? filter })),
+                        : t("当前筛选「{p0}」下没有工具。", { p0: filterLabels()[filter] ?? filter })),
                     policyQueryTerm.length > 0 || filter !== 'all'
                       ? h('button', {
                           type: 'button',
@@ -3170,9 +3185,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             },
           },
             h('option', { value: 'pending' }, t("待补齐（{p0}）", { p0: pendingSlimRows.length })),
-            h('option', { value: 'recommend' }, t("{p0}（≥{p1} 字）", { p0: SLIM_FILTER_LABELS.recommend, p1: slimRecommendMin })),
-            h('option', { value: 'ready' }, `${SLIM_FILTER_LABELS.ready}（${slimReadyCount}）`),
-            h('option', { value: 'stale' }, `${SLIM_FILTER_LABELS.stale}（${slimStaleCount}）`),
+            h('option', { value: 'recommend' }, t("{p0}（≥{p1} 字）", { p0: slimFilterLabels().recommend, p1: slimRecommendMin })),
+            h('option', { value: 'ready' }, `${slimFilterLabels().ready}（${slimReadyCount}）`),
+            h('option', { value: 'stale' }, `${slimFilterLabels().stale}（${slimStaleCount}）`),
             h('option', { value: 'all' }, t("全部（{p0}）", { p0: slimEligibleRows.length })),
           ),
           h('button', {
@@ -3293,8 +3308,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 h('span', null, slimQueryTerm.length > 0
                   ? t("没有匹配「{p0}」的精简工具。", { p0: slimQuery.trim() })
                   : slimFilter === 'pending'
-                    ? t("当前策略草稿中没有待补文案的「精简」工具（筛选：{p0}，{p1} 项）。", { p0: SLIM_FILTER_LABELS.pending, p1: pendingSlimRows.length })
-                    : t("当前筛选「{p0}」下没有工具。", { p0: SLIM_FILTER_LABELS[slimFilter] ?? slimFilter })),
+                    ? t("当前策略草稿中没有待补文案的「精简」工具（筛选：{p0}，{p1} 项）。", { p0: slimFilterLabels().pending, p1: pendingSlimRows.length })
+                    : t("当前筛选「{p0}」下没有工具。", { p0: slimFilterLabels()[slimFilter] ?? slimFilter })),
                 slimQueryTerm.length > 0 || slimFilter !== 'all'
                   ? h('button', {
                       type: 'button',
@@ -3518,8 +3533,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         : preset.stalePreset
           ? t("该预设已不在当前注册表中，其策略不参与任何裁剪。")
           : subagentField !== null
-            ? (SUBAGENT_HINTS[draft.subagents ?? 'fork-only'] ?? SUBAGENT_HINTS['fork-only'])
-            : MODE_HINTS[draft.mode]
+            ? (subagentHints()[draft.subagents ?? 'fork-only'] ?? subagentHints()['fork-only'])
+            : modeHints()[draft.mode]
       const ptcNotice = preset !== undefined && !preset.stalePreset && isGovOn && !presetCanIsolate(preset)
         ? (draft.mode === 'preset-only'
             ? t("PTC 预设不支持预设隔离，当前选择会降级为不裁剪")
@@ -3537,7 +3552,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             onClick: () => setTopMode(!isGovOn),
           },
             h('span', { className: `dsh-tg-status-dot${isGovOn ? ' is-on' : ''}`, 'aria-hidden': true }),
-            h('span', null, isGovOn ? TOP_MODE_LABELS.governance : TOP_MODE_LABELS.passthrough),
+            h('span', null, isGovOn ? topModeLabels().governance : topModeLabels().passthrough),
           )
         : null
 
@@ -3639,7 +3654,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             },
               h('option', { value: 'all' }, t("全部预设对比（{p0}）", { p0: active.length })),
               active.map(item => h('option', { key: item.id, value: item.id },
-                `${presetLabel(item)} · ${MODE_LABELS[draftOf(item).mode] ?? draftOf(item).mode}${dirtyOf(item) ? ' *' : ''}`)),
+                `${presetLabel(item)} · ${modeLabels()[draftOf(item).mode] ?? draftOf(item).mode}${dirtyOf(item) ? ' *' : ''}`)),
             ),
           ),
           scope === 'all'
@@ -3714,7 +3729,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                               }, t("建议直通"))
                             : null,
                           entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("含未保存草稿"), style: { marginLeft: '5px' } }) : null),
-                        h('td', null, h('span', { className: 'dsh-tg-pill' }, MODE_LABELS[entry.stats.mode] ?? entry.stats.mode)),
+                        h('td', null, h('span', { className: 'dsh-tg-pill' }, modeLabels()[entry.stats.mode] ?? entry.stats.mode)),
                         h('td', { className: 'num' }, `${entry.stats.residentCount} / ${entry.stats.activeTotalCount}`),
                         h('td', { className: 'num' }, formatChars(entry.stats.residentChars)),
                         h('td', { className: 'num' }, entry.stats.catalogChars > 0 ? formatChars(entry.stats.catalogChars) : '—'),
@@ -3843,7 +3858,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const badgeOf = row => {
             const state = stateOf(row)
             if (state === 'upstream') return t("内置自管")
-            return STATE_LABELS[state] ?? state
+            return stateLabels()[state] ?? state
           }
 
           return h(React.Fragment, null,
@@ -4072,7 +4087,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 disabled: initBusy,
                 className: 'dsh-tg-seg-btn',
                 onClick: () => setWizardTop(item, enabled),
-              }, enabled ? TOP_MODE_LABELS.governance : TOP_MODE_LABELS.passthrough)))
+              }, enabled ? topModeLabels().governance : topModeLabels().passthrough)))
             const strategy = !isGov
               ? null
               : canIsolate
@@ -4098,7 +4113,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 h('div', { style: styles.row },
                   h('span', { style: { fontWeight: 600 } }, presetLabel(item)),
                   h('span', { style: styles.badge(itemDraft.mode === 'passthrough' ? TOKEN.muted : TOKEN.ok) },
-                    t("推荐：{p0}", { p0: MODE_LABELS[RECOMMENDED_MODES[item.id] ?? 'passthrough'] })),
+                    t("推荐：{p0}", { p0: modeLabels()[RECOMMENDED_MODES[item.id] ?? 'passthrough'] })),
                 ),
                 h('div', { className: 'dsh-tg-wiz-modes' }, topMode, strategy),
               ),
@@ -4130,7 +4145,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               : t("预计常驻 {p0} · 净省 {p1}%", { p0: formatChars(stats.residentChars), p1: Math.round(stats.netSaving * 100) })
             return h('tr', { key: item.id },
               h('td', null, h('strong', null, presetLabel(item)), h('span', { style: { ...styles.dim, marginLeft: '6px' } }, item.id)),
-              h('td', null, h('span', { className: 'dsh-tg-pill' }, MODE_LABELS[itemDraft.mode])),
+              h('td', null, h('span', { className: 'dsh-tg-pill' }, modeLabels()[itemDraft.mode])),
               h('td', null, effect),
             )
           })
@@ -5592,15 +5607,20 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         RECOMMENDED_RESIDENT_MIN_RATE,
         SPARSE_MODEL_RESIDENT_SOFT_CAP,
         slimDirtyNames,
-        FILTER_LABELS,
-        SLIM_FILTER_LABELS,
+        filterLabels,
+        slimFilterLabels,
+        stateLabels,
+        subagentScopes,
+        subagentHints,
+        modeHints,
+        presetLabel,
         tablistKeyHandler,
         TOP_TAB_IDS,
         SUB_TAB_IDS,
         MessageBar,
-        MODE_LABELS,
-        TOP_MODE_LABELS,
-        STRATEGY_LABELS,
+        modeLabels,
+        topModeLabels,
+        strategyLabels,
         presetCanIsolate,
         defaultGovStrategy,
         formatSavedAt,
