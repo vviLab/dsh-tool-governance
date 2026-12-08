@@ -4691,3 +4691,22 @@ test('S1: every way of switching presets resets the same view state', async () =
   assert.match(source, /onClick: \(\) => switchPreset\(scope, \{ toConfig: true \}\)/,
     'the analytics deep link goes through the shared switch');
 });
+
+test('F13/S4: no hover rule escapes the hover-capable guard', () => {
+  // The regression this guards: only 7 of 21 :hover rules sat inside
+  // @media (hover: hover), so on a touch screen a tap left the hover state
+  // stuck on the last-touched row. The only exceptions are the paired
+  // :hover/:focus-visible rules, where the focus half must stay unconditional.
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  const css = source.slice(source.indexOf('const PANEL_CSS = `'), source.indexOf('`\n\n    const TOKEN'));
+  const lines = css.split('\n').filter(line => line.includes(':hover'));
+  const unguarded = lines.filter(line => !line.trim().startsWith('@media (hover:hover)') && !line.includes(':focus-visible'));
+  assert.deepEqual(unguarded, [], 'every hover-only rule sits inside @media (hover:hover)');
+  assert.ok(lines.length >= 12, `hover rules are still present (${lines.length})`);
+  // focus-visible must never be gated behind a hover media query.
+  for (const line of lines) {
+    if (!line.includes(':focus-visible')) continue;
+    assert.ok(!line.trim().startsWith('@media (hover:hover)'),
+      'a rule that also serves keyboard focus must not be hover-gated');
+  }
+});
