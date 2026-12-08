@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08）完成设置页 UI 审核 31 项问题的 A–G 全批次修复（见 `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md`，验收清单 `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` F01–F31）：跨预设草稿分桶与未保存标记、搜索态折叠语义、默认筛选与页签计数口径、主题 token 对比度（文字色按主题声明 `--dsh-tg-tone-*`，浅深两套均 ≥4.5:1）、次级表面 `--dsh-tg-surface-2`、焦点环与 hover 守卫、全量中英双语（以宿主 locale 服务注册 514 条文案，未安装时可回退中文源码）、术语统一为「直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」、键盘与无障碍（roving tabindex、tabpanel、alert、菜单焦点归还）、按面板宽度的容器查询窄屏（560/440 两档）、以及流程与统计口径（悬浮条跨视图常驻、损坏预设标识、「全设为常驻」保留受保护项、`budgetChars` 统一分母、徽标列放宽、禁用态原因说明）；347/347 自动化测试通过，详见 `docs/handoffs/2026-12-08-ui-review-fixes.md`。此前 v2.3.0（`6fc47d8`，含同类加载器冲突隔离 `0412080`、第三方自管预设兼容、三视图 UI 统一与搜索）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08，`9e20fa6`）完成设置页 UI 审核 31 项 A–G 修复并发布后，同日在运行中的本机 DSH 完成全部真机未验证项复测（含 A02 `claude-code`/`liangshen` 真实会话、浅色主题、英文界面、560/440 窄屏、O2 `preset-only` 与向导 3 步），补修英文界面异步 `ctx.inject(['locale'])` 绑定与热切换、统计徽标单行、440px 顶栏折行、向导 `Esc` 隔离与归焦、以及浅色三级文字 `--dsh-tg-label-tertiary`（AA 对比度达标），并清理 `docs/ui-demo/` 过程评审稿；两轮独立只读 Review 闭环，347/347 自动化测试与 `npm run check:counts` 通过（本地 `f1d9d77` → `65824bb`，暂未升版发布/推送），详见 `docs/handoffs/2026-12-08-live-verification-and-polish.md`。此前 v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -73,7 +73,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-ui-review-fixes.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-live-verification-and-polish.md` |
 | 更早的交接记录（v1.0.1–v2.4.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |
