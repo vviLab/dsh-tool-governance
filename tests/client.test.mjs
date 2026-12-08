@@ -841,7 +841,7 @@ test('v3 config view uses a preset dropdown, a mode segmented control and one su
   const modeChip = collect(element, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0];
   assert.ok(modeChip !== undefined, 'mode toggle chip is missing');
   assert.equal(modeChip.props['data-top-mode'], 'on');
-  assert.ok(textOf(modeChip).includes('开启'));
+  assert.ok(textOf(modeChip).includes('治理'));
 
   // The five large KPI cards are gone; the compact summary sits inside the
   // sub-view navigation row, not in a full-width strip above the search box.
@@ -902,7 +902,7 @@ test('the second row follows the mode and hides the subagent field outside on-de
   const passthroughChip = collect(passthrough, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0]
   assert.equal(passthroughChip.props['data-top-mode'], 'off')
   const passthroughTip = collect(passthrough, node => node.props?.className === 'dsh-tg-info-pop')[0]
-  assert.ok(textOf(passthroughTip).includes('已关闭：全量加载所有工具'))
+  assert.ok(textOf(passthroughTip).includes('已直通：全量加载所有工具'))
   assert.equal(collect(passthrough, node => node.type === 'select' && node.props?.['aria-label'] === '治理方式').length, 0)
   assert.equal(collect(passthrough, node => node.type === 'select' && node.props?.['aria-label'] === '子代理范围').length, 0)
 
@@ -1136,10 +1136,10 @@ test('a governance round trip and 放弃改动 keep the subagent scope draft coh
 
 test('presetCanIsolate and defaultGovStrategy derive capability instead of preset ids', () => {  const { presetCanIsolate, defaultGovStrategy, TOP_MODE_LABELS, MODE_LABELS, STRATEGY_LABELS } =
     loadClient().factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
-  assert.deepEqual(JSON.parse(JSON.stringify(TOP_MODE_LABELS)), { passthrough: '关闭', governance: '开启' });
+  assert.deepEqual(JSON.parse(JSON.stringify(TOP_MODE_LABELS)), { passthrough: '直通', governance: '治理' });
   assert.deepEqual(JSON.parse(JSON.stringify(MODE_LABELS)), {
-    passthrough: '关闭',
-    governance: '按需加载',
+    passthrough: '直通',
+    governance: '按需披露',
     'preset-only': '仅自带工具',
   });
   assert.equal(STRATEGY_LABELS['preset-only'], '仅自带工具（禁用其余扩展工具）');
@@ -1184,7 +1184,7 @@ test('v3 analytics tab compares every active preset and can drill into one', asy
   assert.ok(text.includes('分析'));
 });
 
-test('the analytics comparison uses the 直通 / 治理 · 按需 / 治理 · 仅预设 labels', async () => {
+test('the analytics comparison uses the unified 直通 / 按需披露 / 仅自带工具 labels', async () => {
   const state = v3State();
   state.presets.push({
     ...state.presets[1],
@@ -1202,14 +1202,14 @@ test('the analytics comparison uses the 直通 / 治理 · 按需 / 治理 · �
     },
   ]);
   const text = textOf(element).replace(/\s+/g, ' ');
-  assert.ok(text.includes('按需加载'));
+  assert.ok(text.includes('按需披露'));
   assert.ok(text.includes('仅自带工具'));
-  assert.ok(text.includes('关闭'));
+  assert.ok(text.includes('直通'));
   // The mode selector in the statistics view opts into the same vocabulary.
   const select = collect(element, node => node.type === 'select'
     && node.props?.['aria-label'] === '选择统计分析的 Agent 预设')[0];
   const options = collect(select, node => node.type === 'option');
-  assert.ok(textOf(options[1]).includes('标准模式 · 按需加载'));
+  assert.ok(textOf(options[1]).includes('标准模式 · 按需披露'));
   assert.ok(options.some(option => textOf(option).includes('极简模式 · 仅自带工具')));
 });
 
@@ -1231,7 +1231,7 @@ test('v3 single-preset analytics shows budget, diagnostics, clusters and Top 10'
 
   const text = textOf(element).replace(/\s+/g, ' ');
   assert.ok(text.includes('常驻定义字符'));
-  assert.ok(text.includes('目录摘要开销'));
+  assert.ok(text.includes('按需目录开销'));
   assert.ok(text.includes('真实净节省（扣目录，不含内置自管）'), 'the KPI names its denominator');
   assert.ok(text.includes('可治理') && text.includes('内置自管'), 'the stacked bar splits the two populations');
   assert.ok(text.includes('内置自管 · 200'));
@@ -1912,11 +1912,11 @@ test('the wizard walks from inventory to the confirmation step without writing a
     },
     tree => {
       const text = textOf(tree).replace(/\s+/g, ' ');
-      assert.ok(text.includes('推荐：按需加载'));
+      assert.ok(text.includes('推荐：按需披露'));
       assert.ok(text.includes('推荐：仅自带工具'));
-      assert.ok(text.includes('推荐：关闭'));
+      assert.ok(text.includes('推荐：直通'));
       assert.ok(text.includes('套用保守推荐'));
-      assert.ok(text.includes('全部直通'));
+      assert.ok(text.includes('全部设为直通'));
       const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：确认生效 →')[0];
       if (button === undefined) return false;
       button.props.onClick();
@@ -1928,9 +1928,9 @@ test('the wizard walks from inventory to the confirmation step without writing a
   assert.ok(text.includes('第 3 / 3 步') === false, 'footer switches to the previous-step button');
   assert.ok(text.includes('目标模式'));
   assert.ok(text.includes('零干预（不写裁剪项）'));
-  assert.ok(text.includes('目录摘要衔接（零等待生效）'));
-  assert.ok(text.includes('启用后自动跳转至「目录摘要」页'));
-  assert.ok(text.includes('查看将通过 POST /initialize 原子写入的策略预览'));
+  assert.ok(text.includes('按需目录衔接（零等待生效）'));
+  assert.ok(text.includes('启用后自动跳转至「按需目录」页'));
+  assert.ok(text.includes('查看将要原子写入的配置预览'));
   assert.ok(text.includes('初始化并启用'));
   assert.equal(requests.filter(entry => entry.url.endsWith('/initialize')).length, 0);
 });
@@ -2057,9 +2057,9 @@ test('the wizard uses the two-state top level and nests the governance strategy'
     },
     tree => {
       const text = textOf(tree).replace(/\s+/g, ' ');
-      assert.ok(text.includes('推荐：按需加载'));
+      assert.ok(text.includes('推荐：按需披露'));
       assert.ok(text.includes('推荐：仅自带工具'));
-      assert.ok(text.includes('推荐：关闭'));
+      assert.ok(text.includes('推荐：直通'));
       // Two-state control per card (four cards), not the old three-way picker.
       assert.equal(collect(tree, node => node.props?.['data-wiz-top'] !== undefined).length, 8);
       assert.equal(buttonBy(tree, 'data-wiz-strat', 'minimal:preset-only').props['aria-pressed'], true);
@@ -2954,7 +2954,7 @@ test('four-state governance rows gate slim on ready descriptions and deduct slim
   assert.equal(findSlimBtn(editSeg).props.disabled, false);
   assert.match(findSlimBtn(editSeg).props.title, /精简描述/);
   assert.equal(findSlimBtn(dynSeg).props.disabled, true);
-  assert.match(findSlimBtn(dynSeg).props.title, /动态 description getter/);
+  assert.match(findSlimBtn(dynSeg).props.title, /运行期动态生成/);
 
   const clusterSeg = segGroups.find(node => node.props?.ariaLabel === '核心 工具簇策略');
   assert.deepEqual([...clusterSeg.props.options], ['resident', 'slim', 'deferred', 'disabled']);
@@ -3483,13 +3483,13 @@ test('unified Plan A SummaryStudio supports search, status filter, preview toggl
   const previewBtn = collect(element, node => node.type === 'button' && textOf(node).startsWith('目录预览'))[0];
   previewBtn.props.onClick();
   await pump();
-  const ghInput = collect(element, node => node.type === 'textarea' && node.props?.['aria-label'] === 'github_prs 的目录摘要')[0];
+  const ghInput = collect(element, node => node.type === 'textarea' && node.props?.['aria-label'] === 'github_prs 的按需目录摘要')[0];
   assert.ok(ghInput !== undefined);
   assert.ok(textOf(element).includes('收起预览'));
   ghInput.props.onChange({ target: { value: '自定义 GitHub 变更摘要' } });
   await pump();
   assert.equal(
-    collect(element, node => node.type === 'textarea' && node.props?.['aria-label'] === 'github_prs 的目录摘要').length,
+    collect(element, node => node.type === 'textarea' && node.props?.['aria-label'] === 'github_prs 的按需目录摘要').length,
     1,
     'expanded row must stay mounted while editing even when text stops matching search query',
   );
@@ -4269,9 +4269,9 @@ test('G batch: bulk resident keeps upstream 禁用, stats split the two denomina
   assert.ok(source.includes('activeSummaryDirty || slimDraftDirty || dirty'), 'the summary view also surfaces a policy draft');
   // G2: a broken preset is named in both views.
   assert.ok(source.includes('的注册记录已损坏，宿主不会加载它'), 'the config view explains a broken preset');
-  assert.ok(source.includes("}, '损坏')"), 'the stats table badges it');
+  assert.ok(source.includes("t(\"损坏\"))"), 'the stats table badges it');
   // G3/Q6: the bulk action no longer wipes a stored upstream 禁用.
-  const bulk = /}, '全设为常驻'\)/.exec(source);
+  const bulk = /\}, t\("全设为常驻"\)\)/.exec(source);
   assert.ok(bulk !== null);
   const bulkBody = source.slice(source.lastIndexOf('onClick:', bulk.index), bulk.index);
   assert.ok(bulkBody.includes('row.upstream') && bulkBody.includes('row.stale'), 'bulk resident preserves upstream and stale entries');
@@ -4279,4 +4279,104 @@ test('G batch: bulk resident keeps upstream 禁用, stats split the two denomina
   assert.ok(source.includes('正在切换起草模型，切换完成后即可起草'));
   assert.ok(source.includes('也可以把对应工具改回「常驻」或「按需」'));
   assert.ok(source.includes('刷新中…'));
+});
+
+test('D1: the panel translates through the host locale service and falls back to its Chinese source', () => {
+  const entry = loadClient();
+  const fakeReact = { createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }), useState: () => [undefined, () => {}], useEffect() {}, useMemo: fn => fn() };
+  const exported = entry.factory(() => fakeReact);
+
+  // A host without the locale service still mounts: no throw, no undefined.
+  const registrations = [];
+  const slots = { inject: (_name, run) => run(), register: (options, Component) => registrations.push({ options, Component }) };
+  exported.apply({
+    slots,
+    effect: fn => fn(),
+    get: () => undefined,
+  });
+  assert.equal(registrations.length, 1);
+  assert.equal(registrations[0].options.label(), '工具治理', 'the section label falls back to Chinese');
+
+  // With the service, the panel registers both dictionaries and rebinds t.
+  const registered = [];
+  const bound = [];
+  exported.apply({
+    slots,
+    effect: fn => fn(),
+    get: name => (name === 'locale'
+      ? {
+          register: (ns, dicts) => { registered.push({ ns, dicts }); return () => {} },
+          bind: ns => { bound.push(ns); return key => `EN:${key}` },
+        }
+      : undefined),
+  });
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].ns, 'plugin.toolGovernance');
+  assert.deepEqual(Object.keys(registered[0].dicts).sort(), ['en', 'zh']);
+  assert.deepEqual(bound, ['plugin.toolGovernance']);
+  assert.equal(registrations.at(-1).options.label(), 'EN:工具治理', 'the label now goes through the bound translator');
+
+  // Every English entry is a real translation, and the Chinese map is identity.
+  const { DICTIONARY_EN, DICTIONARY_ZH } = exported.__test;
+  const keys = Object.keys(DICTIONARY_EN);
+  assert.ok(keys.length > 400, `the dictionary covers the whole panel (${keys.length} keys)`);
+  for (const key of keys) {
+    assert.equal(DICTIONARY_ZH[key], key, 'the Chinese dictionary maps every key to itself');
+    assert.ok(DICTIONARY_EN[key].length > 0, `no empty translation for ${key}`);
+    assert.ok(!/[\u4e00-\u9fa5]/.test(DICTIONARY_EN[key]) || DICTIONARY_EN[key].includes('{p'),
+      `English entry for "${key}" still contains Chinese`);
+  }
+  // Placeholder names survive translation, so no argument is silently dropped.
+  for (const key of keys) {
+    const inKey = [...key.matchAll(/\{(p\d+)\}/g)].map(m => m[1]).sort();
+    const inEn = [...DICTIONARY_EN[key].matchAll(/\{(p\d+)\}/g)].map(m => m[1]).sort();
+    assert.deepEqual(inEn, inKey, `placeholders of "${key}" match its translation`);
+  }
+});
+
+test('D1: every t() call site has a dictionary entry', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const dict = exported.__test.DICTIONARY_EN;
+  const raw = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  // The dictionaries are the one place Chinese literals legitimately stand on
+  // their own (they are the keys), so the scan skips both blocks.
+  const dictStart = raw.indexOf('const DICTIONARY_EN = {');
+  const dictEnd = raw.indexOf('Object.fromEntries(Object.keys(DICTIONARY_EN)', dictStart);
+  const file = raw.slice(0, dictStart) + raw.slice(dictEnd);
+
+  // Walk the source once, skipping comments, and collect the string literals
+  // that reach the translator plus any literal that does not.
+  const literals = [];
+  let i = 0;
+  while (i < file.length) {
+    const ch = file[i];
+    if (ch === '/' && file[i + 1] === '/') { while (i < file.length && file[i] !== '\n') i++; continue; }
+    if (ch === '/' && file[i + 1] === '*') { i += 2; while (i < file.length && !(file[i] === '*' && file[i + 1] === '/')) i++; i += 2; continue; }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      const start = i;
+      i++;
+      while (i < file.length && file[i] !== quote) { if (file[i] === '\\') i++; i++; }
+      const text = file.slice(start + 1, i);
+      i++;
+      // `request('/state')` also ends in `t(`; only a standalone call counts.
+      literals.push({ text, translated: /(?:^|[^\w$.])t\($/.test(file.slice(Math.max(0, start - 6), start)) });
+      continue;
+    }
+    i++;
+  }
+  const cjk = /[\u4e00-\u9fa5]/;
+  // Template literals carrying Chinese are wrapped as a whole, so only the
+  // inner expressions can still hold raw text; the code below checks the ones
+  // that are not already translated.
+  const used = new Set(literals.filter(item => item.translated).map(item => item.text.replace(/\\(.)/g, '$1')));
+  const missing = [...used].filter(key => !(key in dict));
+  assert.deepEqual(missing, [], 'no call site is missing from the dictionary');
+
+  // Nested argument literals reach t() as parameters, not as keys; only the
+  // ones passed straight to t( are keys and must be covered above.
+
+  const untranslated = literals.filter(item => !item.translated && cjk.test(item.text) && !item.text.includes('{p'));
+  assert.deepEqual(untranslated.map(item => item.text), [], 'no Chinese literal escapes the translator');
 });

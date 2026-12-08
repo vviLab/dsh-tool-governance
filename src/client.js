@@ -14,6 +14,546 @@ window.__ModuleLoader__.load({
 
     const API = '/api/plugins/tool-governance'
     const SECTION_ID = 'tool-governance'
+    /** Dictionary namespace owned by this plugin. */
+    const LOCALE_NS = 'plugin.toolGovernance'
+
+    /**
+     * Translation function for the panel.
+     *
+     * The Chinese source text is the key: an entry missing from a dictionary
+     * renders the text authored in this file, so a host without the locale
+     * plugin needs no branch here and a missing English entry degrades to
+     * Chinese rather than to a raw identifier. `apply` rebinds this to the
+     * host's namespace-bound translator once the service is available.
+     */
+    let t = (key, params) => (params === undefined
+      ? key
+      : key.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match)))
+
+    /**
+     * English dictionary for {@link LOCALE_NS}.
+     *
+     * Only English is stored: the key IS the Chinese source text, so the
+     * Chinese dictionary is the identity map built from these keys (see
+     * DICTIONARY_ZH). Every key here corresponds to one t("…") call site, and a
+     * key that is absent renders its Chinese source, never a raw identifier.
+     */
+    const DICTIONARY_EN = {
+      "紧凑": "Compact",
+      "标准": "Standard",
+      "详细": "Detailed",
+      "跟随 Profile 默认模型": "Follow the profile default model",
+      "跟随插件配置": "Follow the plugin configuration",
+      "面板保存的模型": "Model saved on this panel",
+      "暂无可用的起草模型": "No drafting model available",
+      "直通": "Passthrough",
+      "按需披露": "On-demand disclosure",
+      "仅自带工具": "Preset tools only",
+      "治理": "Governance",
+      "按需披露（常用常驻，其余按需展开）": "On-demand disclosure (frequent tools stay resident, the rest load on demand)",
+      "仅自带工具（禁用其余扩展工具）": "Preset tools only (all other extension tools are blocked)",
+      "含分叉子代理": "Forked subagents included",
+      "含全部子代理": "All subagents included",
+      "主会话与分叉子代理共用策略以保缓存；独立子代理不受限。": "The main session and forked subagents share one policy to preserve the prompt cache; standalone subagents are unrestricted.",
+      "主会话与所有子代理共用本页策略，独立子代理也会按需披露并受彻底屏蔽限制。": "The main session and every subagent share this page's policy; standalone subagents also follow on-demand disclosure and blocking.",
+      "标准模式": "Standard",
+      "PTC 模式": "PTC",
+      "极简模式": "Minimal",
+      "创造模式": "Create",
+      "已直通：全量加载所有工具，不做任何裁剪。": "Passthrough: every tool loads in full, nothing is cropped.",
+      "按需披露：完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态；按需工具只增不减，作用范围由子代理选项决定。": "On-demand disclosure: full resident / slim resident / on-demand / blocked. Tools unlocked on demand only accumulate, and the subagent scope decides who shares this policy.",
+      "仅保留预设自带工具与白名单，其余扩展工具对主会话与子代理一律禁用。": "Only the preset's own tools and the allow list stay; every other extension tool is blocked for the main session and subagents.",
+      "常驻": "Resident",
+      "精简": "Slim",
+      "按需": "On demand",
+      "禁用": "Blocked",
+      "全部": "All",
+      "已配置": "Configured",
+      "待补齐": "Awaiting copy",
+      "可精简": "Slimmable",
+      "已有文案": "Has copy",
+      "已陈旧": "Stale",
+      "{p0} 万": "{p0}0k",
+      "（当前没有可预览的目录文本）": "(no catalog text to preview)",
+      "无样本": "No samples",
+      "关闭提示": "Dismiss message",
+      "起草模型": "Drafting model",
+      "选择即生效（精简描述与按需目录共用）": "Applies immediately (shared by slim descriptions and the on-demand catalog)",
+      "跟随插件配置（{p0} / {p1}）": "Follow the plugin configuration ({p0} / {p1})",
+      "跟随 Profile 默认（{p0} / {p1}）": "Follow the profile default ({p0} / {p1})",
+      "保存中…": "Saving…",
+      "清除搜索": "Clear search",
+      "暂无": "None",
+      "移除 {p0}": "Remove {p0}",
+      "刷新状态失败：{p0}": "Refreshing the state failed: {p0}",
+      "已保存，活动会话将在下一步生效。": "Saved. Active sessions apply it on their next step.",
+      "保存失败：{p0}": "Saving failed: {p0}",
+      "已放弃当前预设的未保存策略改动与精简草稿。": "Discarded this preset's unsaved policy changes and slim drafts.",
+      "环境已重新扫描。": "The environment has been rescanned.",
+      "重扫失败：{p0}": "Rescanning failed: {p0}",
+      "当前没有可用的预设视图，未删除任何配置。": "No preset view is available, so nothing was deleted.",
+      "已清理 {p0} 条失效配置。": "Removed {p0} stale entries.",
+      "清理失败：{p0}": "Cleanup failed: {p0}",
+      "工具「{p0}」已在保留名单中。": "Tool \"{p0}\" is already on the allow list.",
+      "前缀「{p0}」已在保留名单中。": "Prefix \"{p0}\" is already on the allow list.",
+      "环境扫描失败：{p0}": "Environment scan failed: {p0}",
+      "已跳过初始化：未写入配置，所有预设保持直通零干预。": "Setup skipped: nothing was written, and every preset stays passthrough with zero intervention.",
+      "（原配置已自动备份，可随时回退）": "(the previous configuration was backed up automatically and can be restored at any time)",
+      "初始化已生效{p0}，已跳转至「按需目录」；摘要保存对新会话生效。": "Setup is in effect{p0} and the on-demand catalog is open; saved summaries apply to new sessions.",
+      "初始化已生效{p0}，活动会话将于下一步应用新策略。": "Setup is in effect{p0}; active sessions apply the new policy on their next step.",
+      "初始化已写入{p0}，但状态刷新失败；请点击「重试」读取最新状态。": "Setup was written{p0}, but refreshing the state failed; click Retry to read the latest state.",
+      "初始化失败：{p0}": "Setup failed: {p0}",
+      "正在读取工具治理状态…": "Reading tool governance state…",
+      "工具治理": "Tool Governance",
+      "无法读取状态：{p0}": "Cannot read the state: {p0}",
+      "重试": "Retry",
+      "关闭": "Close",
+      "未知": "Unknown",
+      "已将「{p0}」的草稿改为「{p1}」；返回「策略」保存后生效。": "\"{p0}\" is now drafted as \"{p1}\"; go back to Policy and save to apply it.",
+      "（预计 {p0}{p1}% / {p2}）": "(estimated {p0}{p1}% / {p2})",
+      "当前草稿指标": "Current draft metrics",
+      "{p0}字": "{p0} chars",
+      "· 节省": " · saved",
+      "{p0} / {p1} 项": "{p0} / {p1} tools",
+      "（含精简 {p0}）": "(including {p0} slim)",
+      "· 精简省 {p0}字": " · slim saves {p0} chars",
+      "· 按需": " · on demand",
+      "· 禁用": " · blocked",
+      "· 内置": " · built-in",
+      "治理方式": "Strategy",
+      "该预设无法枚举预设自带工具，此选择会降级为不裁剪": "This preset cannot enumerate its own tools, so this choice degrades to no cropping",
+      "改为按需披露": "Switch to on-demand disclosure",
+      "PTC 预设不支持仅自带工具隔离": "PTC presets cannot isolate preset tools",
+      "子代理范围": "Subagent scope",
+      "搜索工具、簇名或文案…": "Search tools, clusters or copy…",
+      "搜索工具": "Search tools",
+      "按状态筛选": "Filter by state",
+      "套用推荐": "Apply recommendation",
+      "把普通工具全部设为常驻；上游自管的屏蔽与失效配置保持原样": "Set every ordinary tool to resident; upstream blocking and stale entries stay as they are",
+      "全设为常驻": "Make all resident",
+      "清理失效（{p0}）": "Clean up stale ({p0})",
+      "工具名；右侧标签标注豁免 / 自管": "Tool name; the badges to the right mark exempt / preset-managed tools",
+      "工具": "Tool",
+      "工具定义字符数：常驻时计入首轮上下文，数值越大越占预算": "Tool definition size: charged to the first turn while resident, so larger numbers cost more budget",
+      "字符": "Chars",
+      "使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见该工具的会话数；悬停行内数字可看具体样本": "Usage rate = sampled sessions that called this tool ÷ sampled sessions where it was visible; hover a number to see the sample",
+      "使用率": "Usage",
+      "豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行": "Exempt: registered on the agent's own layer, outside this plugin's governance. Managed: upstream-managed, released by the host per skill or state",
+      "状态": "State",
+      "常驻：首轮即提供；按需：进目录，按需解锁；禁用：不下发且拒绝解锁": "Resident: offered from the first turn. On demand: listed in the catalog and unlocked when needed. Blocked: never sent and never unlockable",
+      "加载方式": "Loading",
+      "没有匹配「{p0}」的工具。": "No tool matches \"{p0}\".",
+      "当前筛选「{p0}」下没有工具。": "No tool matches the \"{p0}\" filter.",
+      "清除筛选": "Clear filters",
+      "{p0} 个": "{p0}",
+      "{p0} 工具簇策略": "{p0} cluster strategy",
+      "内置自管，由宿主按技能/状态放行": "Upstream-managed; the host releases it per skill or state",
+      "不可配置": "Not configurable",
+      "预设自管，实际常驻": "Preset-managed, effectively resident",
+      "豁免：注册在 agent 自有层，不受本插件治理": "Exempt: registered on the agent's own layer, outside this plugin's governance",
+      "预设自管": "Preset-managed",
+      "豁免": "Exempt",
+      "同类加载器由插件保护常驻，避免折叠后自锁死": "Another loader of the same kind keeps this resident, so folding it cannot lock the loader out",
+      "保护": "Protected",
+      "自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理": "Managed: upstream-managed and released by the host per skill or state, so this plugin cannot fold it",
+      "自管": "Managed",
+      "点击前往「精简描述」为该工具填写或 AI 起草文案": "Open Slim descriptions to write or AI-draft copy for this tool",
+      "待补文案 →": "Needs copy →",
+      "失效工具不可精简": "Stale tools cannot be slimmed",
+      "该工具的描述由运行期动态生成，无法安全精简，暂不支持精简常驻": "This tool builds its description at runtime, so it cannot be slimmed safely and does not support slim residency yet",
+      "该工具不可精简": "This tool cannot be slimmed",
+      "原文已变更（哈希失配）：可先选中，保存前需在「精简描述」重新保存": "The source text changed (hash mismatch): you may select it now, but save it again under Slim descriptions before committing",
+      "暂无精简文案：可先选中，保存前统一在「精简描述」手动输入或 AI 起草": "No slim copy yet: you may select it now, but write or AI-draft one under Slim descriptions before committing",
+      "自有层，实际常驻": "Own-layer tool, effectively resident",
+      "防死锁保护，实际常驻": "Protected against deadlock, effectively resident",
+      "已保存配置对该工具不生效，当前会话实际常驻": "The saved configuration does not apply to this tool; the current session keeps it resident",
+      "上游原描述已变更，已回退原版": "The upstream description changed, so the original is back in force",
+      "精简已陈旧": "Slim copy is stale",
+      "顶层描述 {p0} 字（≥ {p1}），可前往「精简描述」优化": "Top-level description is {p0} chars (≥ {p1}); consider trimming it under Slim descriptions",
+      "精简后字符数：{p0}（原文 {p1}，省 {p2}）": "After slimming: {p0} chars (was {p1}, saving {p2})",
+      "工具定义字符数：{p0}（本工具定义原文的长度，常驻时计入首轮上下文）": "Tool definition size: {p0} (the length of this definition; charged to the first turn while resident)",
+      "工具定义字符数 {p0}": "Tool definition size {p0}",
+      "使用率：采样窗口内该工具未出现过，暂无可比数据": "Usage: this tool never appeared in the sampling window, so there is nothing to compare",
+      "使用率：{p0}（{p1}/{p2} 个采样会话调用过该工具）": "Usage: {p0} ({p1}/{p2} sampled sessions called this tool)",
+      "使用率 {p0}": "Usage {p0}",
+      "保留项": "Kept",
+      "{p0} 策略（{p1}，不可修改）": "{p0} strategy ({p1}, read-only)",
+      "内置": "Built-in",
+      "{p0} 策略（内置自管）": "{p0} strategy (built-in, host-managed)",
+      "{p0} 策略": "{p0} strategy",
+      "目录仅列工具名与简介，会话内固定不变以保缓存；「内置自管」工具由宿主按需放行，不写入目录。": "The catalog lists names and one-line summaries only; it stays fixed within a session to preserve the prompt cache. Built-in host-managed tools are released by the host on demand and never appear there.",
+      "其他工具": "Other tools",
+      "单条上限须为 {p0}–{p1} 之间的整数": "The per-entry limit must be an integer between {p0} and {p1}",
+      "精简描述单条上限已更新为 {p0} 字符": "The per-entry slim description limit is now {p0} characters",
+      "更新上限失败：{p0}": "Updating the limit failed: {p0}",
+      "{p0} 长度为 {p1} 字符，超过上限 {p2}": "{p0} is {p1} characters, over the {p2} limit",
+      "没有可保存的非空精简描述": "There is no non-empty slim description to save",
+      "以下待精简工具尚未填写文案：{p0}": "These tools still need slim copy: {p0}",
+      "已保存 {p0} 条精简文案，但策略保存失败：{p1}": "Saved {p0} slim descriptions, but saving the policy failed: {p1}",
+      "已批量保存 {p0} 条精简文案并生效策略，活动会话将在下一步生效。": "Saved {p0} slim descriptions and committed the policy; active sessions apply it on their next step.",
+      "已保存「{p0}」精简描述，可在工具列表保存「精简」策略": "Saved the slim description for \"{p0}\"; save the Slim strategy in the tool list to apply it",
+      "已批量保存 {p0} 条精简描述": "Saved {p0} slim descriptions",
+      "保存精简描述失败：{p0}": "Saving the slim description failed: {p0}",
+      "精简描述不能为空；如需删除请点击「清空」": "A slim description cannot be empty; click Clear to delete it",
+      "已清空「{p0}」精简描述": "Cleared the slim description for \"{p0}\"",
+      "清空精简描述失败：{p0}": "Clearing the slim description failed: {p0}",
+      "起草中 0/{p0}…": "Drafting 0/{p0}…",
+      "起草中 {p0}/{p1}…": "Drafting {p0}/{p1}…",
+      "已为 {p0} 个工具生成候选精简文案，核对后点击「保存全部文案」或「保存文案并生效策略」": "Drafted candidate copy for {p0} tools; review it, then click Save all copy or Save copy and apply the policy",
+      "未生成候选文案": "No candidate copy was produced",
+      "（前 {p0} 项已填入草稿）": "(the first {p0} entries are filled in)",
+      "AI 起草精简描述失败{p0}：{p1}": "AI drafting slim descriptions failed{p0}: {p1}",
+      "起草模型已重置为「{p0}」。": "The drafting model was reset to \"{p0}\".",
+      "起草模型已改为 {p0} / {p1}。": "The drafting model is now {p0} / {p1}.",
+      "保存起草模型失败：{p0}": "Saving the drafting model failed: {p0}",
+      "搜索精简描述工具": "Search slim-description tools",
+      "按精简状态筛选": "Filter by slim status",
+      "待补齐（{p0}）": "Awaiting copy ({p0})",
+      "{p0}（≥{p1} 字）": "{p0} (≥ {p1} chars)",
+      "全部（{p0}）": "All ({p0})",
+      "正在起草，请等待本批返回": "Drafting is running; wait for this batch to return",
+      "正在切换起草模型，切换完成后即可起草": "The drafting model is switching; drafting becomes available once it settles",
+      "当前筛选下没有需要起草的工具（已有文案的无需重写）": "No tool in this filter needs copy (ones that already have copy are left alone)",
+      "为当前筛选下 {p0} 个尚无文案的工具起草精简描述": "Draft slim descriptions for the {p0} tools in this filter that have no copy yet",
+      "批量 AI 起草（{p0}）": "Batch AI draft ({p0})",
+      "当前筛选下没有可保存的文案（改动需与已保存内容不同）": "Nothing to save in this filter (a change must differ from what is stored)",
+      "保存当前可见的 {p0} 条未保存精简文案；与起草模型是否就绪无关": "Save the {p0} unsaved slim descriptions currently visible; this does not depend on the drafting model",
+      "保存全部（{p0}）": "Save all ({p0})",
+      "单条上限": "Per-entry limit",
+      "精简上限预设": "Slim limit presets",
+      "精简描述单条上限": "Slim description limit",
+      "应用上限": "Apply limit",
+      "精简描述起草使用的模型": "Model used to draft slim descriptions",
+      "全部收起": "Collapse all",
+      "全部展开": "Expand all",
+      "策略草稿中有 {p0} 个工具已选「精简」但尚缺有效文案，补齐后可一次性保存生效。": "{p0} tools in the policy draft are set to Slim but have no valid copy yet; fill them in and the whole policy can be saved at once.",
+      "仅看待补齐（{p0}）": "Only awaiting copy ({p0})",
+      "一次性保存所有待补精简文案并提交当前策略": "Save every pending slim description and commit the current policy in one go",
+      "请先为全部待补齐工具填写或起草合法长度的精简文案": "Write or draft a valid-length slim description for every pending tool first",
+      "保存文案并生效策略": "Save copy and apply the policy",
+      "精简描述预览（点击行展开编辑）": "Slim description preview (click a row to edit)",
+      "字数 / 节省": "Chars / saved",
+      "操作": "Actions",
+      "没有匹配「{p0}」的精简工具。": "No slimmable tool matches \"{p0}\".",
+      "当前策略草稿中没有待补文案的「精简」工具（筛选：{p0}，{p1} 项）。": "The policy draft has no Slim tool awaiting copy (filter: {p0}, {p1} tools).",
+      "已就绪": "Ready",
+      "原文已变更": "Source changed",
+      "待编写": "To write",
+      "策略草稿待精简": "Policy draft needs slim copy",
+      "暂无精简文案，点击展开编写或 AI 起草": "No slim copy yet; expand to write it or draft with AI",
+      "暂无精简文案，点击展开编写或 AI 起草…": "No slim copy yet; expand to write it or draft with AI…",
+      "{p0}字{p1}": "{p0} chars{p1}",
+      "原 {p0}字": "was {p0} chars",
+      "AI 起草": "AI draft",
+      "{p0} {p1} 精简描述": "{p0} {p1} slim description",
+      "收起": "Collapse",
+      "编辑": "Edit",
+      "原顶层描述 {p0} 字（上限 {p1} 字符）": "Original top-level description: {p0} chars (limit {p1})",
+      "{p0} / {p1} 字符": "{p0} / {p1} chars",
+      "· 省 {p0} 字（{p1}%）": " · saves {p0} chars ({p1}%)",
+      "{p0} 精简描述": "{p0} slim description",
+      "手动输入或点击「AI 起草」生成精简描述（上限 {p0} 字符）…": "Type it, or click AI draft to generate a slim description (limit {p0} characters)…",
+      "清空": "Clear",
+      "保存文案": "Save copy",
+      "当前展示已保存的 {p0} 项；「工具列表」改动保存后同步。": "Showing the {p0} stored entries; the tool list syncs once its changes are saved.",
+      "没有可用的预设。": "No preset is available.",
+      "该预设已不在当前注册表中，其策略不参与任何裁剪。": "This preset is no longer registered, so its policy crops nothing.",
+      "PTC 预设不支持预设隔离，当前选择会降级为不裁剪": "PTC presets cannot isolate preset tools, so this choice degrades to no cropping",
+      "切换工具治理": "Toggle tool governance",
+      "点击关闭工具治理": "Click to turn tool governance off",
+      "点击开启工具治理": "Click to turn tool governance on",
+      "预设": "Preset",
+      "选择要配置的 Agent 预设": "Choose the agent preset to configure",
+      "保存或起草进行中，完成后可切换预设": "Saving or drafting is running; switch presets once it finishes",
+      "{p0}{p1}{p2}": "{p0}{p1}{p2}",
+      "切换到留有未保存草稿的预设": "Switch to a preset that still has an unsaved draft",
+      "切换到「{p0}」处理未保存草稿": "Switch to \"{p0}\" to handle its unsaved draft",
+      "另有 {p0} 个预设未保存": "{p0} other presets have unsaved changes",
+      "分析对象": "Analyze",
+      "选择统计分析的 Agent 预设": "Choose the agent preset to analyze",
+      "全部预设对比（{p0}）": "Compare all presets ({p0})",
+      "配置该预设 →": "Configure this preset →",
+      "活跃预设总数": "Active presets",
+      "已启用裁剪": "Cropping enabled",
+      "最高真实净节省{p0}": "Best true net saving{p0}",
+      "没有活跃的预设。": "No preset is active.",
+      "Agent 预设": "Agent preset",
+      "模式": "Mode",
+      "常驻工具数": "Resident tools",
+      "常驻字符": "Resident chars",
+      "目录开销": "Catalog cost",
+      "真实净节省": "True net saving",
+      "该预设的注册记录损坏，宿主不会加载它；下面的数字仅按保存的配置推算": "This preset's registration is broken and the host will not load it; the numbers below are projected from the saved configuration",
+      "损坏": "Broken",
+      "与其它插件存在工具定义冲突，推荐保持直通": "Tool definitions conflict with another plugin, so staying passthrough is recommended",
+      "建议直通": "Passthrough suggested",
+      "含未保存草稿": "Has an unsaved draft",
+      "分析 {p0}": "Analyze {p0}",
+      "分析": "Analyze",
+      "「真实净节省」已扣除按需披露静态目录自身的字符开销；直通模式预设也可点「分析」查看其潜在可折叠的大工具。": "True net saving already subtracts the catalog's own character cost; a passthrough preset can still be analyzed to see which large tools could be folded.",
+      "该预设已失效，无法统计。": "This preset is no longer registered, so it cannot be analyzed.",
+      "其他": "Other",
+      "优化诊断建议": "Optimization suggestions",
+      "该模式只保留预设自带工具与白名单，没有可调的三态；如需精细裁剪，可切到「治理」模式。": "This mode keeps only the preset's own tools and the allow list, so there is no per-tool state; switch to Governance for finer control.",
+      "当前未检出明显的大体积低频常驻项或高频折叠项。": "No obviously oversized low-frequency resident tool or frequently folded tool was detected.",
+      "定义 {p0} 字符 · 使用率仅 {p1} · 当前常驻": "{p0} chars of definition · usage only {p1} · currently resident",
+      "切为按需": "Make on demand",
+      "开启治理模式": "Enable governance",
+      "使用率高达 {p0} · 当前按需（可能增加解锁轮次）": "Usage as high as {p0} · currently on demand (may cost extra unlock rounds)",
+      "切为常驻": "Make resident",
+      "内置自管": "Built-in, host-managed",
+      "当前图表基于「策略」中的未保存草稿实时计算；返回策略页可保存或撤销。": "These charts use the unsaved policy draft; go back to Policy to save or discard it.",
+      "常驻定义字符（{p0} / {p1} 项）": "Resident definition chars ({p0} / {p1} tools)",
+      "按需目录开销": "On-demand catalog cost",
+      "分母为可治理字符（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪": "The denominator is governable characters (resident + saved + on demand + blocked) and excludes host-managed built-ins, which this plugin cannot crop",
+      "真实净节省（扣目录，不含内置自管）": "True net saving (after catalog cost, excluding host-managed built-ins)",
+      "{p0} 项": "{p0} tools",
+      "内置自管 · {p0}": "Host-managed built-ins · {p0}",
+      "字符预算构成（全量 {p0} 字符 = 可治理 {p1} + 内置自管 {p2}）": "Character budget (total {p0} = governable {p1} + host-managed built-ins {p2})",
+      "常驻、目录开销、按需折叠、禁用与内置自管占比条": "Share of resident, catalog cost, folded on demand, blocked and host-managed built-ins",
+      "常驻 {p0}": "Resident {p0}",
+      "目录开销 {p0}": "Catalog cost {p0}",
+      "按需折叠 {p0}": "Folded on demand {p0}",
+      "禁用 {p0}": "Blocked {p0}",
+      "内置自管 {p0}": "Host-managed built-ins {p0}",
+      "按需已折叠 {p0}": "Folded on demand {p0}",
+      "目录开销按已保存的目录文本计；保存策略后随新的按需集合更新。": "Catalog cost counts the saved catalog text; it follows the new on-demand set once the policy is saved.",
+      "该模式不生成按需目录，目录开销为零。": "This mode builds no catalog, so the catalog cost is zero.",
+      "按工具簇分布": "Distribution by cluster",
+      "工具数": "Tools",
+      "总字符": "Total chars",
+      "均使用率": "Average usage",
+      "Top 10 最占字符工具": "Top 10 largest tools",
+      "字符数": "Chars",
+      "当前态": "Current state",
+      "当前状态：未初始化（零干预）": "Current state: not initialized (zero intervention)",
+      "尚未保存任何治理配置；启动时未扫描历史会话，也未预热预设视图。": "No governance configuration is saved yet; startup scanned no sessions and warmed no preset view.",
+      "所有预设当前保持「直通」：不裁剪工具、不注入按需加载器、不输出目录段。": "Every preset is passthrough: no tool is cropped, no on-demand loader is injected and no catalog section is emitted.",
+      "先做一次环境盘点，看清各预设的工具占用，再决定启用范围。": "Run an inventory first to see what each preset costs, then decide what to enable.",
+      "正在扫描环境与会话日志…": "Scanning the environment and session logs…",
+      "开始环境扫描": "Start environment scan",
+      "只读扫描，不改动任何配置或会话": "Read-only scan; it changes no configuration and no session",
+      "上游 {p0}": "Upstream {p0}",
+      "豁免 {p0}": "Exempt {p0}",
+      "采样会话中可见该预设工具的会话里，调用过任一工具的平均比例": "Average share of sampled sessions that called any tool, among sessions where these preset tools were visible",
+      "暂无历史会话日志（0 个采样会话）。向导将按工具定义字符体积给出保守推荐，不影响后续启用。": "No session log is available (0 sampled sessions). The wizard recommends conservatively from definition size, and later enablement is unaffected.",
+      "已盘点": "Inventoried",
+      "个预设 · 历史采样": " presets · historical sampling",
+      "个会话": " sessions",
+      "重扫中…": "Rescanning…",
+      "重新扫描": "Rescan",
+      "首轮字符": "First-turn chars",
+      "命中覆盖": "Overrides used",
+      "展开预览将按需折叠的工具（共 {p0} 项）": "Preview the {p0} tools that will be folded on demand",
+      "屏蔽其余 {p0} 项全局工具 · 净省 {p1}%": "Block the other {p0} global tools · net saving {p1}%",
+      "其余全局工具均由内置自管，本层无需屏蔽": "Every other global tool is host-managed, so this layer blocks nothing",
+      "预计常驻 {p0} 字符 · 按需 {p1} 项 · 净省 {p2}%": "Expected resident {p0} chars · on demand {p1} tools · net saving {p2}%",
+      "仅保留预设自带 {p0} · {p1}": "Preset tools only {p0} · {p1}",
+      "保持直通（零干预，不裁剪、不注入装载器）": "Stay passthrough (zero intervention: no cropping, no loader)",
+      "{p0} 是否启用工具治理": "{p0}: enable tool governance",
+      "{p0} 治理方式": "{p0} strategy",
+      "治理方式：按需披露（PTC 预设不支持预设隔离）": "Strategy: on-demand disclosure (PTC presets cannot isolate preset tools)",
+      "推荐：{p0}": "Recommended: {p0}",
+      "已按当前保存策略预填；取消不会改动现有配置。需要恢复出厂保守建议时点「套用保守推荐」。": "Prefilled from the saved policy; cancelling changes nothing. Click Apply conservative recommendation to return to the factory default.",
+      "已启用治理": "Governance enabled",
+      "个预设 · 预计首轮节省": " presets · expected first-turn saving",
+      "{p0}%（-{p1} 字符）": "{p0}% (-{p1} chars)",
+      "套用保守推荐": "Apply conservative recommendation",
+      "全部设为直通": "Set all to passthrough",
+      "零干预（不写裁剪项）": "Zero intervention (no cropping entries)",
+      "预计常驻 {p0} · 净省 {p1}%": "Expected resident {p0} · net saving {p1}%",
+      "按需目录衔接（零等待生效）": "Catalog hand-off (effective immediately)",
+      "内置出厂表 + 规则截断": "Built-in factory table + rule truncation",
+      "已选「治理」的预设将立即使用内置出厂摘要与确定性边界截断生成静态目录，不在向导内调用模型，避免耗时或缺少模型凭据阻塞初始化。": "Presets set to Governance get their static catalog immediately from the built-in factory summaries and deterministic truncation. No model is called inside the wizard, so a slow call or a missing credential cannot block setup.",
+      "启用后自动跳转至「按需目录」页，便于顺手用模型润色摘要": "After enabling, jump to the on-demand catalog so the summaries can be polished with a model right away",
+      "当前所有预设均保持直通；确认后将写入空策略，标记已完成初始化并保持零干预。": "Every preset stays passthrough; confirming writes an empty policy, marks setup complete and keeps zero intervention.",
+      "目标模式": "Target mode",
+      "预计效果": "Expected effect",
+      "查看将要原子写入的配置预览{p0}": "Preview the configuration that will be written atomically{p0}",
+      "取消并返回": "Cancel and go back",
+      "跳过，直接进入高级配置": "Skip to the advanced panel",
+      "工具治理 · 重新运行初始化向导": "Tool Governance · Re-run setup",
+      "工具治理 · 初始化向导": "Tool Governance · Setup",
+      "已按当前保存策略预填；取消不会改动现有配置。": "Prefilled from the saved policy; cancelling changes nothing.",
+      "安装后默认零干预，完成以下 3 步盘点与选择后才会写入配置并生效。": "Installed with zero intervention; nothing is written until you finish these 3 inventory and choice steps.",
+      "初始化步骤": "Setup steps",
+      "环境盘点": "Inventory",
+      "初始策略": "Initial policy",
+      "确认生效": "Confirm",
+      "第 1 / 3 步 · 环境盘点": "Step 1 / 3 · Inventory",
+      "← 上一步": "← Back",
+      "保存并更新配置": "Save and update the configuration",
+      "初始化并启用": "Initialize and enable",
+      "下一步：选择初始策略 →": "Next: choose the initial policy →",
+      "下一步：确认生效 →": "Next: confirm →",
+      "采样自最近 {p0} 个会话": "Sampled from the last {p0} sessions",
+      "{p0} 工具 · {p1}字": "{p0} tools · {p1} chars",
+      "刷新中…": "Refreshing…",
+      "扫描工具": "Scan tools",
+      "更多操作": "More actions",
+      "刷新状态": "Refresh state",
+      "重新运行初始化向导": "Re-run setup",
+      "关闭面板": "Close panel",
+      "已跳过初始化且尚未保存配置，所有预设仍保持直通零干预。": "Setup was skipped and nothing is saved, so every preset stays passthrough with zero intervention.",
+      "启动向导": "Start setup",
+      "主视图": "Main views",
+      "策略": "Policy",
+      "存在未保存改动": "Unsaved changes exist",
+      "统计": "Statistics",
+      "预设「{p0}」已不在当前注册表中，其配置不参与任何裁剪。": "Preset \"{p0}\" is no longer registered, so its configuration crops nothing.",
+      "清理该预设的残留配置": "Remove this preset's leftover configuration",
+      "预设「{p0}」的注册记录已损坏，宿主不会加载它。": "Preset \"{p0}\" has a broken registration and the host will not load it.",
+      "下方策略仍可编辑与保存，但只有在预设恢复后才会生效；统计页该行的数字为推算值，不代表实际生效。": "The policy below can still be edited and saved, but it only takes effect once the preset recovers; the statistics row is a projection, not an active state.",
+      "治理子视图": "Governance views",
+      "工具列表": "Tool list",
+      "策略未保存": "Policy unsaved",
+      "精简描述（{p0}）": "Slim descriptions ({p0})",
+      "待补 {p0}": "Needs copy {p0}",
+      "按需目录（{p0}）": "On-demand catalog ({p0})",
+      "摘要未保存": "Catalog unsaved",
+      "查看统计 →": "View statistics →",
+      "提示：当前常驻暴露工具数为 {p0} 项（超过 {p1} 项建议值），可能影响稀疏/轻量模型的选工具精度；该提示不阻断保存，可直接保存或将低频工具设为「按需」。": "Note: {p0} tools are exposed as resident (above the suggested {p1}), which can hurt tool selection on sparse or lightweight models. This does not block saving; save as is, or set low-frequency tools to On demand.",
+      "该预设使用 PTC 根：无法枚举预设自带绑定，已降级为不裁剪。": "This preset runs on a PTC root, so its own bindings cannot be enumerated; it degrades to no cropping.",
+      "保留定义": "Kept by definition",
+      "· 将屏蔽": " · will block",
+      "个全局工具（去重后）": " global tools (deduplicated)",
+      "· 净节省": " · net saving",
+      "详细统计 →": "Detailed statistics →",
+      "预设自带工具（只读）": "Preset's own tools (read-only)",
+      "{p0} 个，始终保留": "{p0} tools, always kept",
+      "额外保留": "Extra allow-list",
+      "输入工具名": "Enter a tool name",
+      "添加额外保留工具名": "Add an extra allowed tool name",
+      "添加": "Add",
+      "支持逐个工具名": "One tool name at a time",
+      "前缀保留": "Prefix allow-list",
+      "例如 maid_ 或 mcp__github__": "e.g. maid_ or mcp__github__",
+      "添加前缀保留": "Add a prefix",
+      "按前缀保留一组工具": "Keep a group of tools by prefix",
+      "将被屏蔽": "Will be blocked",
+      "{p0} / {p1} 个可裁剪全局工具": "{p0} / {p1} croppable global tools",
+      "屏蔽列表：{p0}。已纳入前缀保留规则并去重；改动对主会话与同预设子代理同时生效。": "Blocked list: {p0}. Prefix allow-list rules are folded in and deduplicated; the change applies to the main session and same-preset subagents together.",
+      "直通模式不注册装载器、不改写提示、不裁剪工具；该预设不写入任何工具状态。": "Passthrough registers no loader, rewrites no prompt and crops no tool; this preset stores no tool state.",
+      "当前预计首轮工具定义约 {p0} 字符": "The first turn currently carries about {p0} characters of tool definitions",
+      "（另含内置自管 {p0} 项）。": " (plus {p0} host-managed built-ins).",
+      "在「统计」中查看该预设占用分布 →": "See this preset's breakdown under Statistics →",
+      "查看配置文件 · {p0}": "View the configuration file · {p0}",
+      "UTC 完整时间：{p0}": "Exact UTC time: {p0}",
+      "已保存 {p0}": "Saved {p0}",
+      "已保存": "Saved",
+      "尚未保存配置": "Nothing saved yet",
+      "未保存改动操作条": "Unsaved changes bar",
+      "目录未保存": "Catalog unsaved",
+      "策略未保存 · 还有 {p0} 项精简待补文案": "Policy unsaved · {p0} tools still need slim copy",
+      "精简草稿未保存": "Slim draft unsaved",
+      "策略与精简草稿未保存": "Policy and slim draft unsaved",
+      "切换到「{p0}」处理它的未保存草稿": "Switch to \"{p0}\" to handle its unsaved draft",
+      "另有 {p0} 个预设未保存 →": "{p0} other presets have unsaved changes →",
+      "撤销": "Discard",
+      "补齐这些工具的精简文案后即可保存策略；也可以把对应工具改回「常驻」或「按需」，同样能解除阻塞": "Fill in these tools' slim copy to save the policy; moving the tools back to Resident or On demand also clears the block",
+      "去补齐 {p0} 条精简文案 →": "Fill in {p0} slim descriptions →",
+      "需先补齐 {p0} 条精简文案后再保存策略": "Fill in {p0} slim descriptions before saving the policy",
+      "保存目录": "Save catalog",
+      "保存": "Save",
+      "摘要覆盖表损坏或版本不兼容，当前未加载任何覆盖。": "The summary override table is corrupt or from an incompatible version; no overrides are loaded.",
+      "摘要覆盖表读取失败：{p0}": "Reading the summary override table failed: {p0}",
+      "摘要挡位已改为「{p0}」：{p1} 字以内，{p2} 条/批，maxTokens {p3}。": "Summary tier is now \"{p0}\": up to {p1} characters, {p2} per batch, maxTokens {p3}.",
+      "下一次起草按新挡位执行，已保存的摘要与当前会话目录不变。": "The next draft follows the new tier; saved summaries and the current session's catalog are unchanged.",
+      "保存挡位失败：{p0}": "Saving the tier failed: {p0}",
+      "当前预设没有可起草的工具。": "This preset has no tool to draft for.",
+      "已起草 {p0} 条工具摘要{p1}{p2}，逐条确认后保存。": "Drafted {p0} tool summaries{p1}{p2}; review each one, then save.",
+      "没有可起草的条目，或模型未返回文本。": "There was nothing to draft, or the model returned no text.",
+      "起草失败：{p0}": "Drafting failed: {p0}",
+      "已重起草「{p0}」，确认后保存。": "Re-drafted \"{p0}\"; save once you are happy with it.",
+      "模型没有返回「{p0}」的文本，该行保持不变。": "The model returned no text for \"{p0}\", so that row is unchanged.",
+      "重起草失败：{p0}": "Re-drafting failed: {p0}",
+      "已重起草「{p0}」簇导语，确认后保存。": "Re-drafted the cluster intro for \"{p0}\"; save once you are happy with it.",
+      "模型没有返回「{p0}」的簇导语，当前内容保持不变。": "The model returned no cluster intro for \"{p0}\", so the current text stays.",
+      "重起草簇导语失败：{p0}": "Re-drafting the cluster intro failed: {p0}",
+      "没有需要保存的改动。": "There is nothing to save.",
+      "已保存目录覆盖（修改 {p0} 项，删除 {p1} 项）；当前会话目录保持冻结，新会话生效。": "Saved the catalog overrides ({p0} changed, {p1} removed); the current session's catalog stays frozen and new sessions pick them up.",
+      "已放弃按需目录的未保存改动。": "Discarded the unsaved on-demand catalog changes.",
+      "正在读取摘要覆盖表…": "Reading the summary override table…",
+      "当前预设没有已保存的按需披露工具，按需目录为空。": "This preset has no saved on-demand tools, so the catalog is empty.",
+      "搜索工具、簇名或摘要…": "Search tools, clusters or summaries…",
+      "搜索按需目录工具": "Search on-demand catalog tools",
+      "按目录状态筛选": "Filter by catalog status",
+      "全部按需（{p0}）": "All on-demand ({p0})",
+      "已覆盖（{p0}）": "Overridden ({p0})",
+      "出厂默认（{p0}）": "Factory default ({p0})",
+      "未保存改动（{p0}）": "Unsaved changes ({p0})",
+      "用 {p0} / {p1} 批量起草（含簇导语）": "Batch draft with {p0} / {p1} (cluster intros included)",
+      "起草不可用": "Drafting unavailable",
+      "起草中（{p0}/{p1} 批）…": "Drafting ({p0}/{p1} batches)…",
+      "已在草稿中恢复出厂摘要与默认簇导语，点击「保存目录」后落盘。": "Factory summaries and default cluster intros are back in the draft; click Save catalog to persist them.",
+      "恢复出厂": "Reset to factory",
+      "摘要挡位": "Summary tier",
+      "{p0} 字以内 · {p1} 条/批 · maxTokens {p2}": "up to {p0} chars · {p1} per batch · maxTokens {p2}",
+      "{p0} 字以内 · {p1} 条/批": "up to {p0} chars · {p1} per batch",
+      "起草摘要使用的模型": "Model used to draft summaries",
+      "收起预览": "Hide preview",
+      "目录预览（{p0} 字）": "Catalog preview ({p0} chars)",
+      "模型起草当前不可用：{p0}。手写摘要不受影响。": "Model drafting is unavailable: {p0}. Writing summaries by hand still works.",
+      "未发现可选的模型目录，当前沿用已配置的路线；模型选择不可用。": "No selectable model catalog was found, so the configured route stays in use; the model picker is unavailable.",
+      "未发现可选的模型目录。": "No selectable model catalog was found.",
+      "目录预览（新会话中模型收到的文本，{p0} 字符）": "Catalog preview (the text the model receives in a new session, {p0} chars)",
+      "目录预览显示方式": "Catalog preview format",
+      "原文": "Raw text",
+      "按需目录摘要（点击行展开编辑）": "On-demand catalog summaries (click a row to edit)",
+      "字数 / 来源": "Chars / source",
+      "没有匹配当前搜索词的按需目录条目。": "No on-demand catalog entry matches the search.",
+      "当前筛选下没有按需目录条目。": "No on-demand catalog entry matches this filter.",
+      "导语已改": "Intro edited",
+      "内置导语": "Built-in intro",
+      "无导语": "No intro",
+      "簇导语": "Cluster intro",
+      "填写适用场景，如：需要调用该 MCP 扩展能力时加载": "Describe when to load it, e.g. when this MCP extension is needed",
+      "{p0} 的簇级导语": "Cluster intro for {p0}",
+      "{p0}/80 · {p1}": "{p0}/80 · {p1}",
+      "重起草 {p0} 的簇级导语": "Re-draft the cluster intro for {p0}",
+      "用 {p0} / {p1} 重起草该簇导语（不改动工具摘要）": "Re-draft this cluster intro with {p0} / {p1} (tool summaries untouched)",
+      "重起草": "Re-draft",
+      "恢复默认": "Restore default",
+      "暂无摘要，点击展开编辑…": "No summary yet; click to expand and edit…",
+      "{p0}/120 · {p1}": "{p0}/120 · {p1}",
+      "用 {p0} / {p1} 重起草这一条": "Re-draft this entry with {p0} / {p1}",
+      "{p0} {p1} 的按需目录摘要": "{p0} {p1} on-demand catalog summary",
+      "{p0} 的按需目录摘要": "On-demand catalog summary for {p0}",
+      "出厂摘要：{p0}": "Factory summary: {p0}",
+      "{p0} / 120 字符": "{p0} / 120 chars",
+    }
+
+    /**
+     * Chinese dictionary: every key maps to itself.
+     *
+     * Registering it (rather than relying on the fallback chain) matters: a
+     * Chinese reader of a namespace with only an English dictionary would
+     * otherwise receive English through the fallback, because the source text
+     * lives in the code and not in a dictionary.
+     */
+    // Short fragments that only ever appear as an argument to another key (a
+    // state name inside a sentence, a unit, a parenthesised qualifier). They
+    // live in the same dictionary because the arg is translated where it is
+    // produced, and a missing entry would leave a Chinese fragment inside an
+    // English sentence.
+    Object.assign(DICTIONARY_EN, {
+      "保护常驻": "Protected residency",
+      " · 省{p0}%": " · saves {p0}%",
+      "（损坏）": " (broken)",
+      "（已失效）": " (stale)",
+      "（无）": " (none)",
+      "（写前自动备份旧配置）": " (the previous configuration is backed up first)",
+      "无": "None",
+      "与 {p0} 条簇导语": " and {p0} cluster intros",
+      "（含已覆盖项，已重新生成）": " (including overridden entries, regenerated)",
+      "未知原因": "unknown reason",
+      "已改": "edited",
+      "未填": "empty",
+      "出厂": "factory",
+    })
+
+    const DICTIONARY_ZH = Object.fromEntries(Object.keys(DICTIONARY_EN).map(key => [key, key]))
+
 
     /**
      * Differences the summary editor would persist for one preset.
@@ -48,9 +588,9 @@ window.__ModuleLoader__.load({
      * The host's numbers always win; this keeps the control rendering.
      */
     const FALLBACK_TIERS = [
-      { id: 'compact', label: '紧凑', max: 14, batch: 24, maxTokens: 1200, descriptionChars: 600 },
-      { id: 'standard', label: '标准', max: 30, batch: 24, maxTokens: 1600, descriptionChars: 900 },
-      { id: 'detailed', label: '详细', max: 90, batch: 12, maxTokens: 3200, descriptionChars: 1200 },
+      { id: 'compact', label: t("紧凑"), max: 14, batch: 24, maxTokens: 1200, descriptionChars: 600 },
+      { id: 'standard', label: t("标准"), max: 30, batch: 24, maxTokens: 1600, descriptionChars: 900 },
+      { id: 'detailed', label: t("详细"), max: 90, batch: 12, maxTokens: 3200, descriptionChars: 1200 },
     ]
 
     /** Resolve the tier table, the active tier and its numbers from a draft plan. */
@@ -63,10 +603,10 @@ window.__ModuleLoader__.load({
 
     /** Human label for the route a reset actually fell back to. */
     function draftRouteLabel(source) {
-      if (source === 'profile') return '跟随 Profile 默认模型'
-      if (source === 'config') return '跟随插件配置'
-      if (source === 'saved') return '面板保存的模型'
-      return '暂无可用的起草模型'
+      if (source === 'profile') return t("跟随 Profile 默认模型")
+      if (source === 'config') return t("跟随插件配置")
+      if (source === 'saved') return t("面板保存的模型")
+      return t("暂无可用的起草模型")
     }
 
     /** Length in Unicode code points (a surrogate pair counts once). */
@@ -535,34 +1075,34 @@ window.__ModuleLoader__.load({
     // two top-level states (直通 / 治理) and a secondary strategy inside
     // governance (v1.32); these labels name the saved enum in lists/tables.
     const MODE_LABELS = {
-      passthrough: '关闭',
-      governance: '按需加载',
-      'preset-only': '仅自带工具',
+      passthrough: t("直通"),
+      governance: t("按需披露"),
+      'preset-only': t("仅自带工具"),
     }
     const TOP_MODE_LABELS = {
-      passthrough: '关闭',
-      governance: '开启',
+      passthrough: t("直通"),
+      governance: t("治理"),
     }
     const STRATEGY_LABELS = {
-      governance: '按需加载（常用常驻，其余按需展开）',
-      'preset-only': '仅自带工具（禁用其余扩展工具）',
+      governance: t("按需披露（常用常驻，其余按需展开）"),
+      'preset-only': t("仅自带工具（禁用其余扩展工具）"),
     }
     // Governance scope over subagents (`fork-only` default, or `all`).
     const SUBAGENT_SCOPES = {
-      'fork-only': '含分叉子代理',
-      all: '含全部子代理',
+      'fork-only': t("含分叉子代理"),
+      all: t("含全部子代理"),
     }
     const SUBAGENT_HINTS = {
-      'fork-only': '主会话与分叉子代理共用策略以保缓存；独立子代理不受限。',
-      all: '主会话与所有子代理共用本页策略，独立子代理也会按需加载并受禁用限制。',
+      'fork-only': t("主会话与分叉子代理共用策略以保缓存；独立子代理不受限。"),
+      all: t("主会话与所有子代理共用本页策略，独立子代理也会按需披露并受彻底屏蔽限制。"),
     }
     // Built-in preset ids stay the technical key for API paths and storage;
     // the Chinese UI shows a localized name instead of the id.
     const PRESET_DISPLAY_NAMES = {
-      standard: '标准模式',
-      ptc: 'PTC 模式',
-      minimal: '极简模式',
-      cordis: '创造模式',
+      standard: t("标准模式"),
+      ptc: t("PTC 模式"),
+      minimal: t("极简模式"),
+      cordis: t("创造模式"),
     }
 
     /** Chinese display name for a preset; custom presets keep their own name. */
@@ -571,9 +1111,9 @@ window.__ModuleLoader__.load({
       return PRESET_DISPLAY_NAMES[preset.id] ?? preset.name ?? preset.id
     }
     const MODE_HINTS = {
-      passthrough: '已关闭：全量加载所有工具，不做精简。',
-      governance: '按需加载：常驻 / 按需 / 禁用三态；按需工具只增不减，作用范围由子代理选项决定。',
-      'preset-only': '仅保留预设自带工具与白名单，其余扩展工具对主会话与子代理一律禁用。',
+      passthrough: t("已直通：全量加载所有工具，不做任何裁剪。"),
+      governance: t("按需披露：完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态；按需工具只增不减，作用范围由子代理选项决定。"),
+      'preset-only': t("仅保留预设自带工具与白名单，其余扩展工具对主会话与子代理一律禁用。"),
     }
 
     /**
@@ -604,22 +1144,22 @@ window.__ModuleLoader__.load({
       return recommended === 'governance' || recommended === 'preset-only' ? recommended : 'governance'
     }
     const STATE_LABELS = {
-      resident: '常驻',
-      slim: '精简',
-      deferred: '按需',
-      disabled: '禁用',
+      resident: t("常驻"),
+      slim: t("精简"),
+      deferred: t("按需"),
+      disabled: t("禁用"),
     }
     /**
      * Status-filter option labels, shared by the dropdown and the empty state
      * so the guidance can only name options that actually exist.
      */
     const FILTER_LABELS = {
-      all: '全部',
-      resident: '常驻',
-      slim: '精简',
-      deferred: '按需',
-      disabled: '禁用',
-      configured: '已配置',
+      all: t("全部"),
+      resident: t("常驻"),
+      slim: t("精简"),
+      deferred: t("按需"),
+      disabled: t("禁用"),
+      configured: t("已配置"),
     }
     /**
      * Slim-view filter options. The empty state quotes these exact labels, so a
@@ -630,11 +1170,11 @@ window.__ModuleLoader__.load({
     const SUB_TAB_IDS = ['policy', 'slim', 'summaries']
 
     const SLIM_FILTER_LABELS = {
-      all: '全部',
-      pending: '待补齐',
-      recommend: '可精简',
-      ready: '已有文案',
-      stale: '已陈旧',
+      all: t("全部"),
+      pending: t("待补齐"),
+      recommend: t("可精简"),
+      ready: t("已有文案"),
+      stale: t("已陈旧"),
     }
     const TOKEN = {
       text: 'var(--dsw-alias-label-primary, #1f2328)',
@@ -931,7 +1471,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 
     function formatChars(value) {
       if (!Number.isFinite(value)) return '—'
-      if (Math.abs(value) >= 10000) return `${(value / 10000).toFixed(1)} 万`
+      if (Math.abs(value) >= 10000) return t("{p0} 万", { p0: (value / 10000).toFixed(1) })
       return String(value)
     }
 
@@ -1027,10 +1567,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
     // surrounding <details> and the mode switch stay in SummaryStudio.
     function CatalogPreview({ text, mode }) {
       if (mode === 'markdown') {
-        if (!text) return h('p', { style: styles.hint }, '（当前没有可预览的目录文本）')
+        if (!text) return h('p', { style: styles.hint }, t("（当前没有可预览的目录文本）"))
         return h('div', { className: 'dsh-tg-md', 'data-preview-mode': 'markdown' }, renderMarkdown(text))
       }
-      return h('pre', { className: 'dsh-tg-pre' }, text || '（当前没有可预览的目录文本）')
+      return h('pre', { className: 'dsh-tg-pre' }, text || t("（当前没有可预览的目录文本）"))
     }
 
     function signedChars(value) {
@@ -1039,7 +1579,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
     }
 
     function formatRate(rate) {
-      if (rate === null || rate === undefined) return '无样本'
+      if (rate === null || rate === undefined) return t("无样本")
       return `${Math.round(rate * 100)}%`
     }
 
@@ -1110,8 +1650,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         h('button', {
           type: 'button',
           className: 'dsh-tg-alert-close',
-          'aria-label': '关闭提示',
-          title: '关闭提示',
+          'aria-label': t("关闭提示"),
+          title: t("关闭提示"),
           onClick: onClose,
         }, '×'),
       )
@@ -1153,23 +1693,23 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         : ''
       const routeGroups = plan?.options?.groups ?? []
       return h('div', { className: 'dsh-tg-field-atom' },
-        h('span', null, '起草模型'),
+        h('span', null, t("起草模型")),
         h('select', {
           className: 'dsh-tg-select',
           style: { flex: '0 1 210px', maxWidth: '210px', padding: '2px 6px', fontSize: '11px' },
           value: routeValue,
           disabled: disabled || routing,
           'aria-label': ariaLabel,
-          title: '选择即生效（精简描述与按需目录共用）',
+          title: t("选择即生效（精简描述与按需目录共用）"),
           onChange,
         },
           h('option', { value: '' }, plan?.enabled !== true
-            ? '跟随 Profile 默认模型'
+            ? t("跟随 Profile 默认模型")
             : plan.source === 'config'
-              ? `跟随插件配置（${plan.provider} / ${plan.model}）`
+              ? t("跟随插件配置（{p0} / {p1}）", { p0: plan.provider, p1: plan.model })
               : plan.source === 'profile'
-                ? `跟随 Profile 默认（${plan.provider} / ${plan.model}）`
-                : '跟随 Profile 默认模型'),
+                ? t("跟随 Profile 默认（{p0} / {p1}）", { p0: plan.provider, p1: plan.model })
+                : t("跟随 Profile 默认模型")),
           routeGroups.map(group => h('optgroup', { key: group.id, label: group.name },
             group.models.map(model => h('option', {
               key: `${group.id}/${model.id}`,
@@ -1177,7 +1717,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             }, `${model.name}（${group.name}）`)),
           )),
         ),
-        routing ? h('span', { role: 'status', style: styles.dim }, '保存中…') : null,
+        routing ? h('span', { role: 'status', style: styles.dim }, t("保存中…")) : null,
       )
     }
 
@@ -1194,8 +1734,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           ? h('button', {
               type: 'button',
               className: 'dsh-tg-search-clear',
-              'aria-label': '清除搜索',
-              title: '清除搜索',
+              'aria-label': t("清除搜索"),
+              title: t("清除搜索"),
               onClick: () => onChange(''),
             }, '×')
           : null,
@@ -1203,7 +1743,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
     }
 
     function Chips({ items, onRemove }) {
-      if (items.length === 0) return h('span', { style: styles.dim }, '暂无')
+      if (items.length === 0) return h('span', { style: styles.dim }, t("暂无"))
       const removable = typeof onRemove === 'function'
       return h(
         'div',
@@ -1217,7 +1757,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               ? h('button', {
                   type: 'button',
                   onClick: () => onRemove(item),
-                  'aria-label': `移除 ${item}`,
+                  'aria-label': t("移除 {p0}", { p0: item }),
                   className: 'dsh-tg-chip-rm',
                 }, '×')
               : null,
@@ -1371,7 +1911,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const text = String(error?.message ?? error)
           if (dataRef.current !== undefined) {
             setState({ status: 'ready', data: dataRef.current })
-            setMessage({ tone: 'error', text: `刷新状态失败：${text}` })
+            setMessage({ tone: 'error', text: t("刷新状态失败：{p0}", { p0: text }) })
           } else {
             setState({ status: 'error', error: text })
           }
@@ -1545,10 +2085,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           })
           if (!alive.current) return
           const ok = await load(preset.id)
-          if (ok) setMessage({ tone: 'ok', text: '已保存，活动会话将在下一步生效。' })
+          if (ok) setMessage({ tone: 'ok', text: t("已保存，活动会话将在下一步生效。") })
         } catch (error) {
           if (!alive.current) return
-          setMessage({ tone: 'error', text: `保存失败：${String(error?.message ?? error)}` })
+          setMessage({ tone: 'error', text: t("保存失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setBusy(false)
         }
@@ -1565,7 +2105,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             return next
           })
         }
-        setMessage({ tone: 'warn', text: '已放弃当前预设的未保存策略改动与精简草稿。' })
+        setMessage({ tone: 'warn', text: t("已放弃当前预设的未保存策略改动与精简草稿。") })
       }, [preset])
 
       const rescan = useCallback(async () => {
@@ -1575,10 +2115,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           await request('/rescan', { method: 'POST' })
           if (!alive.current) return
           const ok = await load()
-          if (ok) setMessage({ tone: 'ok', text: '环境已重新扫描。' })
+          if (ok) setMessage({ tone: 'ok', text: t("环境已重新扫描。") })
         } catch (error) {
           if (!alive.current) return
-          setMessage({ tone: 'error', text: `重扫失败：${String(error?.message ?? error)}` })
+          setMessage({ tone: 'error', text: t("重扫失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setBusy(false)
         }
@@ -1595,13 +2135,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             setMessage({
               tone: 'ok',
               text: result.skipped === 'no-authoritative-view'
-                ? '当前没有可用的预设视图，未删除任何配置。'
-                : `已清理 ${result.removed ?? 0} 条失效配置。`,
+                ? t("当前没有可用的预设视图，未删除任何配置。")
+                : t("已清理 {p0} 条失效配置。", { p0: result.removed ?? 0 }),
             })
           }
         } catch (error) {
           if (!alive.current) return
-          setMessage({ tone: 'error', text: `清理失败：${String(error?.message ?? error)}` })
+          setMessage({ tone: 'error', text: t("清理失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setBusy(false)
         }
@@ -1616,7 +2156,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         const text = String(value ?? '').trim()
         if (draft === undefined || text.length === 0) return
         if (draft.keep.includes(text)) {
-          setMessage({ tone: 'warn', text: `工具「${text}」已在 keep 白名单中。` })
+          setMessage({ tone: 'warn', text: t("工具「{p0}」已在保留名单中。", { p0: text }) })
           return
         }
         updateDraft({ keep: [...draft.keep, text] })
@@ -1628,7 +2168,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         const text = String(value ?? '').trim()
         if (draft === undefined || text.length === 0) return
         if (draft.keepPrefixes.includes(text)) {
-          setMessage({ tone: 'warn', text: `前缀「${text}」已在保留列表中。` })
+          setMessage({ tone: 'warn', text: t("前缀「{p0}」已在保留名单中。", { p0: text }) })
           return
         }
         updateDraft({ keepPrefixes: [...draft.keepPrefixes, text] })
@@ -1653,7 +2193,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           return true
         } catch (error) {
           if (!alive.current) return false
-          setMessage({ tone: 'error', text: `环境扫描失败：${String(error?.message ?? error)}` })
+          setMessage({ tone: 'error', text: t("环境扫描失败：{p0}", { p0: String(error?.message ?? error) }) })
           return false
         } finally {
           if (alive.current) setInitBusy(false)
@@ -1668,7 +2208,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           if (!ok || !alive.current) return
         }
         setWizardOpen(false)
-        setMessage({ tone: 'warn', text: '已跳过初始化：未写入配置，所有预设保持直通零干预。' })
+        setMessage({ tone: 'warn', text: t("已跳过初始化：未写入配置，所有预设保持直通零干预。") })
       }
 
       // Wizard cards use the same two-state top level as the regular panel:
@@ -1760,7 +2300,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const result = await request('/initialize', { method: 'POST', body: JSON.stringify(payload) })
           if (!alive.current) return
           const firstGoverned = initTargets.find(item => initDraftOf(item).mode === 'governance')
-          const suffix = result?.backup ? '（原配置已备份为 tool-governance.json.bak）' : ''
+          const suffix = result?.backup ? t("（原配置已自动备份，可随时回退）") : ''
           // The write succeeded: leaving the wizard is not conditional on the
           // follow-up read, or a transient `/state` failure would leave the
           // wizard on step 3 able to submit the same payload again. The
@@ -1777,15 +2317,15 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             ? {
               tone: 'ok',
               text: jumpSummary && firstGoverned !== undefined
-                ? `初始化已生效${suffix}，已跳转至「目录摘要」；摘要保存对新会话生效。`
-                : `初始化已生效${suffix}，活动会话将于下一步应用新策略。`,
+                ? t("初始化已生效{p0}，已跳转至「按需目录」；摘要保存对新会话生效。", { p0: suffix })
+                : t("初始化已生效{p0}，活动会话将于下一步应用新策略。", { p0: suffix }),
             }
             // `load` already reported the refresh error; add that the write itself landed.
-            : { tone: 'warn', text: `初始化已写入${suffix}，但状态刷新失败；请点击「重试」读取最新状态。` })
+            : { tone: 'warn', text: t("初始化已写入{p0}，但状态刷新失败；请点击「重试」读取最新状态。", { p0: suffix }) })
           setJumpSummary(false)
         } catch (error) {
           if (!alive.current) return
-          setMessage({ tone: 'error', text: `初始化失败：${String(error?.message ?? error)}` })
+          setMessage({ tone: 'error', text: t("初始化失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setInitBusy(false)
         }
@@ -1794,16 +2334,16 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       if (state.status === 'loading' && data === undefined) {
         return h('div', { style: styles.root, 'data-tg-scope': '' },
           h('style', null, PANEL_CSS),
-          h('p', { style: styles.hint }, '正在读取工具治理状态…'))
+          h('p', { style: styles.hint }, t("正在读取工具治理状态…")))
       }
       if (state.status === 'error' && data === undefined) {
         return h('div', { style: styles.root, 'data-tg-scope': '' },
           h('style', null, PANEL_CSS),
-          h('p', { style: styles.title }, '工具治理'),
-          h('div', { style: styles.alert(TOKEN.error), role: 'alert' }, `无法读取状态：${state.error}`),
+          h('p', { style: styles.title }, t("工具治理")),
+          h('div', { style: styles.alert(TOKEN.error), role: 'alert' }, t("无法读取状态：{p0}", { p0: state.error })),
           h('div', { style: styles.row },
-            h('button', { type: 'button', className: btnClass(), onClick: () => void load() }, '重试'),
-            close ? h('button', { type: 'button', className: btnClass(), onClick: close }, '关闭') : null,
+            h('button', { type: 'button', className: btnClass(), onClick: () => void load() }, t("重试")),
+            close ? h('button', { type: 'button', className: btnClass(), onClick: close }, t("关闭")) : null,
           ),
         )
       }
@@ -1867,7 +2407,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const activeDirty = inSummaryView
         ? (activeSummaryDirty || slimDraftDirty || dirty)
         : (dirty || slimDraftDirty)
-      const policyPath = data?.profile?.policyPath ?? '未知'
+      const policyPath = data?.profile?.policyPath ?? t("未知")
 
       const deltaResident = liveMetrics.residentChars - savedMetrics.residentChars
       const deltaSaving = Math.round(liveMetrics.netSaving * 100) - Math.round(savedMetrics.netSaving * 100)
@@ -1915,7 +2455,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           else tools[name] = next
           return { ...previous, [presetId]: { ...base, tools } }
         })
-        setMessage({ tone: 'warn', text: `已将「${name}」的草稿改为「${STATE_LABELS[next] ?? next}」；返回「策略」保存后生效。` })
+        setMessage({ tone: 'warn', text: t("已将「{p0}」的草稿改为「{p1}」；返回「策略」保存后生效。", { p0: name, p1: STATE_LABELS[next] ?? next }) })
       }
 
       const jumpToStats = presetId => {
@@ -1925,27 +2465,27 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       }
 
       const deltaLabel = deltaResident !== 0 || deltaSaving !== 0
-        ? `（预计 ${deltaSaving > 0 ? '+' : ''}${deltaSaving}% / ${signedChars(deltaResident) || '0'}）`
+        ? t("（预计 {p0}{p1}% / {p2}）", { p0: deltaSaving > 0 ? '+' : '', p1: deltaSaving, p2: signedChars(deltaResident) || '0' })
         : ''
       // Plan 2: full-width dedicated metric strip below the sub-tabs row so
       // long breakdown counters never wrap into a floating right-aligned stair.
       const compactSummary = h('div', {
         className: 'dsh-tg-subnav-metrics',
         role: 'status',
-        'aria-label': '当前草稿指标',
+        'aria-label': t("当前草稿指标"),
       },
         h('span', { className: 'dsh-tg-subnav-metrics-line' },
-          '常驻 ', h('strong', null, `${formatChars(liveMetrics.residentChars)}字`),
+          t("常驻"), h('strong', null, t("{p0}字", { p0: formatChars(liveMetrics.residentChars) })),
           deltaLabel !== '' ? h('span', { className: 'dsh-tg-kpi-delta' }, deltaLabel) : null,
-          ' · 节省 ', h('strong', null, `${Math.round(liveMetrics.netSaving * 100)}%`),
+          t("· 节省"), h('strong', null, `${Math.round(liveMetrics.netSaving * 100)}%`),
         ),
         h('span', { className: 'dsh-tg-subnav-metrics-sub' },
-          '常驻 ', h('strong', null, `${liveMetrics.residentCount} / ${liveMetrics.activeTotalCount} 项`),
-          liveMetrics.slimCount > 0 ? `（含精简 ${liveMetrics.slimCount}）` : null,
-          liveMetrics.slimSavedChars > 0 ? ` · 精简省 ${formatChars(liveMetrics.slimSavedChars)}字` : null,
-          ' · 按需 ', h('strong', null, String(liveMetrics.deferredCount)),
-          ' · 禁用 ', h('strong', null, String(liveMetrics.disabledCount)),
-          ' · 内置 ', h('strong', null, String(liveMetrics.upstreamCount)),
+          t("常驻"), h('strong', null, t("{p0} / {p1} 项", { p0: liveMetrics.residentCount, p1: liveMetrics.activeTotalCount })),
+          liveMetrics.slimCount > 0 ? t("（含精简 {p0}）", { p0: liveMetrics.slimCount }) : null,
+          liveMetrics.slimSavedChars > 0 ? t("· 精简省 {p0}字", { p0: formatChars(liveMetrics.slimSavedChars) }) : null,
+          t("· 按需"), h('strong', null, String(liveMetrics.deferredCount)),
+          t("· 禁用"), h('strong', null, String(liveMetrics.disabledCount)),
+          t("· 内置"), h('strong', null, String(liveMetrics.upstreamCount)),
         ),
       )
 
@@ -1957,33 +2497,33 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         : presetCanIsolate(preset)
           ? h('select', {
               className: 'dsh-tg-ghost-select',
-              'aria-label': '治理方式',
+              'aria-label': t("治理方式"),
               'data-gov-strategy': draft.mode,
               value: draft.mode,
               disabled: busy,
               onChange: event => setGovStrategy(event.target.value),
             },
-              h('option', { value: 'governance' }, '按需加载'),
-              h('option', { value: 'preset-only' }, '仅自带工具'),
+              h('option', { value: 'governance' }, t("按需披露")),
+              h('option', { value: 'preset-only' }, t("仅自带工具")),
             )
           : draft.mode === 'preset-only'
             ? h('div', { className: 'dsh-tg-scope-value' },
                 h('span', {
                   className: 'dsh-tg-scope-static',
                   'data-gov-strategy': 'preset-only',
-                  title: '该预设无法枚举预设自带工具，此选择会降级为不裁剪',
-                }, '仅自带工具'),
+                  title: t("该预设无法枚举预设自带工具，此选择会降级为不裁剪"),
+                }, t("仅自带工具")),
                 h('button', {
                   type: 'button',
                   className: 'dsh-tg-linkbtn',
                   'data-gov-strategy': 'governance',
                   onClick: () => setGovStrategy('governance'),
-                }, '改为按需加载'))
+                }, t("改为按需披露")))
             : h('span', {
                 className: 'dsh-tg-scope-static',
                 'data-gov-strategy': 'governance',
-                title: 'PTC 预设不支持仅自带工具隔离',
-              }, '按需加载')
+                title: t("PTC 预设不支持仅自带工具隔离"),
+              }, t("按需披露"))
 
       // Subagent scope only exists inside on-demand governance.
       const subagentField = preset === undefined || preset.stalePreset || draft === undefined
@@ -1993,7 +2533,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             h('span', { style: styles.dim, 'aria-hidden': true }, '·'),
             h('select', {
               className: 'dsh-tg-ghost-select',
-              'aria-label': '子代理范围',
+              'aria-label': t("子代理范围"),
               'data-subagent-scope': draft.subagents ?? 'fork-only',
               value: draft.subagents ?? 'fork-only',
               disabled: busy,
@@ -2030,12 +2570,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               renderSearchBox({
                 value: query,
                 onChange: setQuery,
-                placeholder: '搜索工具、簇名或文案…',
-                ariaLabel: '搜索工具',
+                placeholder: t("搜索工具、簇名或文案…"),
+                ariaLabel: t("搜索工具"),
               }),
               h('select', {
                 className: 'dsh-tg-select',
-                'aria-label': '按状态筛选',
+                'aria-label': t("按状态筛选"),
                 value: filter,
                 onChange: event => setFilter(event.target.value),
               },
@@ -2064,14 +2604,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                   }
                   updateDraft({ mode: 'governance', tools })
                 },
-              }, '套用推荐'),
+              }, t("套用推荐")),
               h('button', {
                 type: 'button',
                 className: btnClass(),
                 // Q6: mirror 套用推荐's preservation rule. Clearing the table
                 // would silently drop a saved upstream 禁用 and every stale
                 // entry, so those rows keep their stored state here too.
-                title: '把普通工具全部设为常驻；上游自管的屏蔽与失效配置保持原样',
+                title: t("把普通工具全部设为常驻；上游自管的屏蔽与失效配置保持原样"),
                 onClick: () => {
                   const tools = {}
                   for (const row of rows) {
@@ -2083,31 +2623,31 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                   }
                   updateDraft({ mode: 'governance', tools })
                 },
-              }, '全设为常驻'),
+              }, t("全设为常驻")),
               staleCount > 0
-                ? h('button', { type: 'button', className: btnClass(), disabled: busy, onClick: () => void cleanStale() }, `清理失效（${staleCount}）`)
+                ? h('button', { type: 'button', className: btnClass(), disabled: busy, onClick: () => void cleanStale() }, t("清理失效（{p0}）", { p0: staleCount }))
                 : null,
             ),
             h('div', { className: 'dsh-tg-tool dsh-tg-tool-head' },
-              h('span', { className: 'dsh-tg-col-head', title: '工具名；右侧标签标注豁免 / 自管' }, '工具'),
-              h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: '工具定义字符数：常驻时计入首轮上下文，数值越大越占预算' }, '字符'),
-              h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: '使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见该工具的会话数；悬停行内数字可看具体样本' }, '使用率'),
-              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: '豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行' }, '状态'),
-              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: '常驻：首轮即提供；按需：进目录，按需解锁；禁用：不下发且拒绝解锁' }, '加载方式'),
+              h('span', { className: 'dsh-tg-col-head', title: t("工具名；右侧标签标注豁免 / 自管") }, t("工具")),
+              h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: t("工具定义字符数：常驻时计入首轮上下文，数值越大越占预算") }, t("字符")),
+              h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: t("使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见该工具的会话数；悬停行内数字可看具体样本") }, t("使用率")),
+              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: t("豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行") }, t("状态")),
+              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: t("常驻：首轮即提供；按需：进目录，按需解锁；禁用：不下发且拒绝解锁") }, t("加载方式")),
             ),
             h('div', { className: 'dsh-tg-cluster-list' },
               clusters.length === 0
                 ? h('div', { style: { ...styles.hint, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
                     h('span', null,
                       policyQueryTerm.length > 0
-                        ? `没有匹配「${query.trim()}」的工具。`
-                        : `当前筛选「${FILTER_LABELS[filter] ?? filter}」下没有工具。`),
+                        ? t("没有匹配「{p0}」的工具。", { p0: query.trim() })
+                        : t("当前筛选「{p0}」下没有工具。", { p0: FILTER_LABELS[filter] ?? filter })),
                     policyQueryTerm.length > 0 || filter !== 'all'
                       ? h('button', {
                           type: 'button',
                           className: 'dsh-tg-linkbtn',
                           onClick: () => { setFilter('all'); setQuery('') },
-                        }, '清除筛选')
+                        }, t("清除筛选"))
                       : null,
                   )
                 : clusters.map(cluster => {
@@ -2141,7 +2681,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         },
                           h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
                           h('span', null, cluster.name),
-                          h('span', { style: styles.dim }, `${cluster.tools.length} 个`),
+                          h('span', { style: styles.dim }, t("{p0} 个", { p0: cluster.tools.length })),
                         ),
                         editable.length > 0
                           ? h(Segmented, {
@@ -2154,12 +2694,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                 }),
                               },
                               onChange: next => setClusterState(cluster, next),
-                              ariaLabel: `${cluster.name} 工具簇策略`,
+                              ariaLabel: t("{p0} 工具簇策略", { p0: cluster.name }),
                             })
                           : h('span', { style: styles.dim },
                               cluster.tools.some(item => item.upstream)
-                                ? '内置自管，由宿主按技能/状态放行'
-                                : '不可配置'),
+                                ? t("内置自管，由宿主按技能/状态放行")
+                                : t("不可配置")),
                       ),
                       isCollapsed ? null : cluster.tools.map(clusterItem => {
                         const fullRow = rows.find(entry => entry.name === clusterItem.name)
@@ -2172,12 +2712,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         // rendered; stale rows are surfaced by the 清理失效（N）
                         // button above instead of a per-row badge.
                         if (item.exempt) {
-                          const exemptTitle = item.exemptReason || (item.presetManaged ? '预设自管，实际常驻' : '豁免：注册在 agent 自有层，不受本插件治理')
-                          badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: exemptTitle }, item.presetManaged ? '预设自管' : '豁免'))
+                          const exemptTitle = item.exemptReason || (item.presetManaged ? t("预设自管，实际常驻") : t("豁免：注册在 agent 自有层，不受本插件治理"))
+                          badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: exemptTitle }, item.presetManaged ? t("预设自管") : t("豁免")))
                         } else if (item.conflictLoader) {
-                          badges.push(h('span', { key: 'conflict-loader', style: styles.badge(TOKEN.warn), title: '同类加载器由插件保护常驻，避免折叠后自锁死' }, '保护'))
+                          badges.push(h('span', { key: 'conflict-loader', style: styles.badge(TOKEN.warn), title: t("同类加载器由插件保护常驻，避免折叠后自锁死") }, t("保护")))
                         }
-                        if (item.upstream) badges.push(h('span', { key: 'upstream', style: styles.badge(TOKEN.warn), title: '自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理' }, '自管'))
+                        if (item.upstream) badges.push(h('span', { key: 'upstream', style: styles.badge(TOKEN.warn), title: t("自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理") }, t("自管")))
                         const slimEligibleRow = item.stale !== true && item.slimEligible === true
                         const slimReady = slimEligibleRow && item.slimStatus === 'ready'
                         const slimPending = current === 'slim' && slimEligibleRow && item.slimStatus !== 'ready'
@@ -2186,20 +2726,20 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                             key: 'slim-pending',
                             type: 'button',
                             style: { ...styles.badge(TOKEN.warn), background: 'transparent', cursor: 'pointer' },
-                            title: '点击前往「精简描述」为该工具填写或 AI 起草文案',
+                            title: t("点击前往「精简描述」为该工具填写或 AI 起草文案"),
                             onClick: () => openPendingSlim(item.name),
-                          }, '待补文案 →'))
+                          }, t("待补文案 →")))
                         }
                         const slimDisableTitle = item.stale === true
-                          ? '失效工具不可精简'
+                          ? t("失效工具不可精简")
                           : item.slimEligible !== true
                             ? (item.slimIneligibleReason === 'dynamic-description'
-                                ? '动态 description getter 工具不支持精简常驻'
-                                : '该工具不可精简')
+                                ? t("该工具的描述由运行期动态生成，无法安全精简，暂不支持精简常驻")
+                                : t("该工具不可精简"))
                             : item.slimStatus === 'stale'
-                              ? '原文已变更（哈希失配）：可先选中，保存前需在「精简描述」重新保存'
+                              ? t("原文已变更（哈希失配）：可先选中，保存前需在「精简描述」重新保存")
                               : !slimReady
-                                ? '暂无精简文案：可先选中，保存前统一在「精简描述」手动输入或 AI 起草'
+                                ? t("暂无精简文案：可先选中，保存前统一在「精简描述」手动输入或 AI 起草")
                                 : undefined
                         const recommendMin = data?.slim?.recommendMinDesc ?? 600
                         const showRecommendSlim = current === 'resident'
@@ -2211,56 +2751,56 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                           : item.chars
                         const inlineConfiguredNote = (item.configuredState === 'deferred' || item.configuredState === 'disabled' || item.configuredState === 'slim')
                           ? (item.exempt
-                              ? (item.presetManaged ? '预设自管，实际常驻' : '自有层，实际常驻')
-                              : (item.conflictLoader ? '防死锁保护，实际常驻' : null))
+                              ? (item.presetManaged ? t("预设自管，实际常驻") : t("自有层，实际常驻"))
+                              : (item.conflictLoader ? t("防死锁保护，实际常驻") : null))
                           : null
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
                           h('div', { className: 'dsh-tg-tool-name-cell' },
                             h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
                             inlineConfiguredNote
-                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: '已保存配置对该工具不生效，当前会话实际常驻' }, inlineConfiguredNote)
+                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("已保存配置对该工具不生效，当前会话实际常驻") }, inlineConfiguredNote)
                               : item.slimStatus === 'stale'
-                                ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: '上游原描述已变更，已回退原版' }, '精简已陈旧')
+                                ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("上游原描述已变更，已回退原版") }, t("精简已陈旧"))
                                 : showRecommendSlim
-                                  ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: `顶层描述 ${item.descriptionChars} 字（≥ ${recommendMin}），可前往「精简描述」优化` }, '可精简')
+                                  ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: t("顶层描述 {p0} 字（≥ {p1}），可前往「精简描述」优化", { p0: item.descriptionChars, p1: recommendMin }) }, t("可精简"))
                                   : null,
                           ),
                           h('span', {
                             className: 'dsh-tg-num',
                             style: { cursor: 'help' },
                             title: current === 'slim' && slimReady && (item.slimSavedChars ?? 0) > 0
-                              ? `精简后字符数：${formatChars(effectiveChars)}（原文 ${formatChars(item.chars)}，省 ${formatChars(item.slimSavedChars)}）`
-                              : `工具定义字符数：${formatChars(item.chars)}（本工具定义原文的长度，常驻时计入首轮上下文）`,
-                            'aria-label': `工具定义字符数 ${formatChars(effectiveChars)}`,
+                              ? t("精简后字符数：{p0}（原文 {p1}，省 {p2}）", { p0: formatChars(effectiveChars), p1: formatChars(item.chars), p2: formatChars(item.slimSavedChars) })
+                              : t("工具定义字符数：{p0}（本工具定义原文的长度，常驻时计入首轮上下文）", { p0: formatChars(item.chars) }),
+                            'aria-label': t("工具定义字符数 {p0}", { p0: formatChars(effectiveChars) }),
                           }, formatChars(effectiveChars)),
                           h('span', {
                             className: 'dsh-tg-num',
                             style: { cursor: 'help' },
                             title: item.rate === null || item.rate === undefined
-                              ? '使用率：采样窗口内该工具未出现过，暂无可比数据'
-                              : `使用率：${formatRate(item.rate)}（${item.callSessions ?? '?'}/${item.visibleSessions ?? '?'} 个采样会话调用过该工具）`,
-                            'aria-label': `使用率 ${formatRate(item.rate)}`,
+                              ? t("使用率：采样窗口内该工具未出现过，暂无可比数据")
+                              : t("使用率：{p0}（{p1}/{p2} 个采样会话调用过该工具）", { p0: formatRate(item.rate), p1: item.callSessions ?? '?', p2: item.visibleSessions ?? '?' }),
+                            'aria-label': t("使用率 {p0}", { p0: formatRate(item.rate) }),
                           }, formatRate(item.rate)),
                           h('div', { className: 'dsh-tg-tool-badges' }, badges),
                           item.reserved
-                            ? h('span', { style: { ...styles.dim, justifySelf: 'end' } }, '保留项')
+                            ? h('span', { style: { ...styles.dim, justifySelf: 'end' } }, t("保留项"))
                             : (item.exempt || item.conflictLoader)
                               ? h(Segmented, {
                                   value: 'resident',
                                   onChange: () => {},
                                   disabled: true,
                                   title: item.conflictLoader
-                                    ? '同类加载器由插件保护常驻，避免折叠后自锁死'
-                                    : (item.exemptReason || (item.presetManaged ? '预设自管，实际常驻' : '豁免：注册在 agent 自有层，不受本插件治理')),
-                                  ariaLabel: `${item.name} 策略（${item.conflictLoader ? '保护常驻' : (item.presetManaged ? '预设自管' : '豁免')}，不可修改）`,
+                                    ? t("同类加载器由插件保护常驻，避免折叠后自锁死")
+                                    : (item.exemptReason || (item.presetManaged ? t("预设自管，实际常驻") : t("豁免：注册在 agent 自有层，不受本插件治理"))),
+                                  ariaLabel: t("{p0} 策略（{p1}，不可修改）", { p0: item.name, p1: item.conflictLoader ? t('保护常驻') : (item.presetManaged ? t('预设自管') : t('豁免')) }),
                                 })
                               : item.upstream
                                 ? h(Segmented, {
                                     value: current === 'disabled' ? 'disabled' : 'resident',
                                     options: ['resident', 'disabled'],
-                                    labels: { resident: '内置', disabled: '禁用' },
+                                    labels: { resident: t("内置"), disabled: t("禁用") },
                                     onChange: next => setToolState(item.name, next),
-                                    ariaLabel: `${item.name} 策略（内置自管）`,
+                                    ariaLabel: t("{p0} 策略（内置自管）", { p0: item.name }),
                                   })
                                 : h(Segmented, {
                                     value: current,
@@ -2268,14 +2808,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                     disabledOptions: { slim: !slimEligibleRow },
                                     optionTitles: slimDisableTitle ? { slim: slimDisableTitle } : {},
                                     onChange: next => setToolState(item.name, next),
-                                    ariaLabel: `${item.name} 策略`,
+                                    ariaLabel: t("{p0} 策略", { p0: item.name }),
                                   }),
                         )
                       }),
                     )
                   }),
             ),
-            h('p', { style: styles.hint }, '目录仅列工具名与简介，会话内固定不变以保缓存；「内置自管」工具由宿主按需放行，不写入目录。'),
+            h('p', { style: styles.hint }, t("目录仅列工具名与简介，会话内固定不变以保缓存；「内置自管」工具由宿主按需放行，不写入目录。")),
           )
         : null
 
@@ -2332,14 +2872,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           }
         }
         const leftovers = slimVisibleRows.filter(row => !seen.has(row.name))
-        if (leftovers.length > 0) out.push({ id: 'other', name: '其他工具', tools: leftovers })
+        if (leftovers.length > 0) out.push({ id: 'other', name: t("其他工具"), tools: leftovers })
         return out
       })()
 
       const saveSlimMaxLength = async nextCap => {
         const parsed = Math.round(Number(nextCap))
         if (!Number.isFinite(parsed) || parsed < slimMinLength || parsed > slimMaxAllowed) {
-          setMessage({ tone: 'error', text: `单条上限须为 ${slimMinLength}–${slimMaxAllowed} 之间的整数` })
+          setMessage({ tone: 'error', text: t("单条上限须为 {p0}–{p1} 之间的整数", { p0: slimMinLength, p1: slimMaxAllowed }) })
           return
         }
         setSlimBusy(true)
@@ -2348,9 +2888,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           if (!alive.current) return
           setSlimLimitInput('')
           const ok = await load()
-          if (alive.current && ok) setMessage({ tone: 'ok', text: `精简描述单条上限已更新为 ${parsed} 码点` })
+          if (alive.current && ok) setMessage({ tone: 'ok', text: t("精简描述单条上限已更新为 {p0} 字符", { p0: parsed }) })
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `更新上限失败：${error?.message ?? error}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("更新上限失败：{p0}", { p0: error?.message ?? error }) })
         } finally {
           if (alive.current) setSlimBusy(false)
         }
@@ -2369,18 +2909,18 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           }
           const len = Array.from(text).length
           if (len > slimMaxLength) {
-            setMessage({ tone: 'error', text: `${row.name} 长度为 ${len} 码点，超过上限 ${slimMaxLength}` })
+            setMessage({ tone: 'error', text: t("{p0} 长度为 {p1} 字符，超过上限 {p2}", { p0: row.name, p1: len, p2: slimMaxLength }) })
             return
           }
           entries[row.name] = text
         }
         const savedNames = Object.keys(entries)
         if (savedNames.length === 0) {
-          setMessage({ tone: 'error', text: '没有可保存的非空精简描述' })
+          setMessage({ tone: 'error', text: t("没有可保存的非空精简描述") })
           return
         }
         if (alsoCommitPolicy && missingNames.length > 0) {
-          setMessage({ tone: 'error', text: `以下待精简工具尚未填写文案：${missingNames.join('、')}` })
+          setMessage({ tone: 'error', text: t("以下待精简工具尚未填写文案：{p0}", { p0: missingNames.join('、') }) })
           return
         }
         setSlimBusy(true)
@@ -2404,7 +2944,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             } catch (policyError) {
               if (!alive.current) return
               await load()
-              if (alive.current) setMessage({ tone: 'error', text: `已保存 ${savedNames.length} 条精简文案，但策略保存失败：${policyError?.message ?? policyError}` })
+              if (alive.current) setMessage({ tone: 'error', text: t("已保存 {p0} 条精简文案，但策略保存失败：{p1}", { p0: savedNames.length, p1: policyError?.message ?? policyError }) })
               return
             }
             if (!alive.current) return
@@ -2412,7 +2952,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             if (!alive.current) return
             setSubTab('policy')
             setFocusedSlimTool(undefined)
-            if (ok) setMessage({ tone: 'ok', text: `已批量保存 ${savedNames.length} 条精简文案并生效策略，活动会话将在下一步生效。` })
+            if (ok) setMessage({ tone: 'ok', text: t("已批量保存 {p0} 条精简文案并生效策略，活动会话将在下一步生效。", { p0: savedNames.length }) })
             return
           }
           const ok = await load()
@@ -2420,12 +2960,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             setMessage({
               tone: 'ok',
               text: savedNames.length === 1
-                ? `已保存「${savedNames[0]}」精简描述，可在工具列表保存「精简」策略`
-                : `已批量保存 ${savedNames.length} 条精简描述`,
+                ? t("已保存「{p0}」精简描述，可在工具列表保存「精简」策略", { p0: savedNames[0] })
+                : t("已批量保存 {p0} 条精简描述", { p0: savedNames.length }),
             })
           }
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `保存精简描述失败：${error?.message ?? error}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("保存精简描述失败：{p0}", { p0: error?.message ?? error }) })
         } finally {
           if (alive.current) setSlimBusy(false)
         }
@@ -2434,12 +2974,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const saveSlimEntry = async (toolName, rawText) => {
         const text = String(rawText ?? '').trim()
         if (text.length === 0) {
-          setMessage({ tone: 'error', text: '精简描述不能为空；如需删除请点击「清空」' })
+          setMessage({ tone: 'error', text: t("精简描述不能为空；如需删除请点击「清空」") })
           return
         }
         const len = Array.from(text).length
         if (len > slimMaxLength) {
-          setMessage({ tone: 'error', text: `${toolName} 长度为 ${len} 码点，超过上限 ${slimMaxLength}` })
+          setMessage({ tone: 'error', text: t("{p0} 长度为 {p1} 字符，超过上限 {p2}", { p0: toolName, p1: len, p2: slimMaxLength }) })
           return
         }
         setSlimBusy(true)
@@ -2455,9 +2995,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             return next
           })
           const ok = await load()
-          if (alive.current && ok) setMessage({ tone: 'ok', text: `已保存「${toolName}」精简描述，可在工具列表保存「精简」策略` })
+          if (alive.current && ok) setMessage({ tone: 'ok', text: t("已保存「{p0}」精简描述，可在工具列表保存「精简」策略", { p0: toolName }) })
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `保存精简描述失败：${error?.message ?? error}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("保存精简描述失败：{p0}", { p0: error?.message ?? error }) })
         } finally {
           if (alive.current) setSlimBusy(false)
         }
@@ -2477,9 +3017,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             return next
           })
           const ok = await load()
-          if (alive.current && ok) setMessage({ tone: 'ok', text: `已清空「${toolName}」精简描述` })
+          if (alive.current && ok) setMessage({ tone: 'ok', text: t("已清空「{p0}」精简描述", { p0: toolName }) })
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `清空精简描述失败：${error?.message ?? error}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("清空精简描述失败：{p0}", { p0: error?.message ?? error }) })
         } finally {
           if (alive.current) setSlimBusy(false)
         }
@@ -2488,7 +3028,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const draftSlimTools = async names => {
         if (!Array.isArray(names) || names.length === 0) return
         setSlimBusy(true)
-        setSlimProgress(`起草中 0/${names.length}…`)
+        setSlimProgress(t("起草中 0/{p0}…", { p0: names.length }))
         let totalCount = 0
         try {
           const CHUNK_SIZE = 8
@@ -2506,20 +3046,20 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             if (chunkCount > 0) {
               setSlimDrafts(previous => ({ ...previous, ...nextDrafts }))
             }
-            setSlimProgress(`起草中 ${Math.min(offset + chunk.length, names.length)}/${names.length}…`)
+            setSlimProgress(t("起草中 {p0}/{p1}…", { p0: Math.min(offset + chunk.length, names.length), p1: names.length }))
           }
           if (alive.current) {
             setMessage({
               tone: 'ok',
               text: totalCount > 0
-                ? `已为 ${totalCount} 个工具生成候选精简文案，核对后点击「保存全部文案」或「保存文案并生效策略」`
-                : '未生成候选文案',
+                ? t("已为 {p0} 个工具生成候选精简文案，核对后点击「保存全部文案」或「保存文案并生效策略」", { p0: totalCount })
+                : t("未生成候选文案"),
             })
           }
         } catch (error) {
           if (alive.current) {
-            const partial = totalCount > 0 ? `（前 ${totalCount} 项已填入草稿）` : ''
-            setMessage({ tone: 'error', text: `AI 起草精简描述失败${partial}：${error?.message ?? error}` })
+            const partial = totalCount > 0 ? t("（前 {p0} 项已填入草稿）", { p0: totalCount }) : ''
+            setMessage({ tone: 'error', text: t("AI 起草精简描述失败{p0}：{p1}", { p0: partial, p1: error?.message ?? error }) })
           }
         } finally {
           if (alive.current) {
@@ -2576,11 +3116,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           setMessage({
             tone: 'ok',
             text: reply?.reset === true
-              ? `起草模型已重置为「${fallback}」。`
-              : `起草模型已改为 ${reply?.route?.provider ?? draftPlan.provider} / ${reply?.route?.model ?? draftPlan.model}。`,
+              ? t("起草模型已重置为「{p0}」。", { p0: fallback })
+              : t("起草模型已改为 {p0} / {p1}。", { p0: reply?.route?.provider ?? draftPlan.provider, p1: reply?.route?.model ?? draftPlan.model }),
           })
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `保存起草模型失败：${String(error?.message ?? error)}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("保存起草模型失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setDraftRouting(false)
         }
@@ -2599,12 +3139,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           renderSearchBox({
             value: slimQuery,
             onChange: setSlimQuery,
-            placeholder: '搜索工具、簇名或文案…',
-            ariaLabel: '搜索精简描述工具',
+            placeholder: t("搜索工具、簇名或文案…"),
+            ariaLabel: t("搜索精简描述工具"),
           }),
           h('select', {
             className: 'dsh-tg-select',
-            'aria-label': '按精简状态筛选',
+            'aria-label': t("按精简状态筛选"),
             value: slimFilter,
             onChange: event => {
               setSlimFilter(event.target.value)
@@ -2612,11 +3152,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               setSlimExpanded({})
             },
           },
-            h('option', { value: 'pending' }, `待补齐（${pendingSlimRows.length}）`),
-            h('option', { value: 'recommend' }, `${SLIM_FILTER_LABELS.recommend}（≥${slimRecommendMin} 字）`),
+            h('option', { value: 'pending' }, t("待补齐（{p0}）", { p0: pendingSlimRows.length })),
+            h('option', { value: 'recommend' }, t("{p0}（≥{p1} 字）", { p0: SLIM_FILTER_LABELS.recommend, p1: slimRecommendMin })),
             h('option', { value: 'ready' }, `${SLIM_FILTER_LABELS.ready}（${slimReadyCount}）`),
             h('option', { value: 'stale' }, `${SLIM_FILTER_LABELS.stale}（${slimStaleCount}）`),
-            h('option', { value: 'all' }, `全部（${slimEligibleRows.length}）`),
+            h('option', { value: 'all' }, t("全部（{p0}）", { p0: slimEligibleRows.length })),
           ),
           h('button', {
             type: 'button',
@@ -2625,14 +3165,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             // A disabled button with no explanation reads as a bug; name the
             // exact reason it cannot be used right now.
             title: slimBusy
-              ? '正在起草，请等待本批返回'
+              ? t("正在起草，请等待本批返回")
               : draftRouting
-                ? '正在切换起草模型，切换完成后即可起草'
+                ? t("正在切换起草模型，切换完成后即可起草")
                 : slimDraftableRows.length === 0
-                  ? '当前筛选下没有需要起草的工具（已有文案的无需重写）'
-                  : `为当前筛选下 ${slimDraftableRows.length} 个尚无文案的工具起草精简描述`,
+                  ? t("当前筛选下没有需要起草的工具（已有文案的无需重写）")
+                  : t("为当前筛选下 {p0} 个尚无文案的工具起草精简描述", { p0: slimDraftableRows.length }),
             onClick: () => void draftSlimTools(slimDraftableRows.map(r => r.name)),
-          }, slimBusy && slimProgress ? slimProgress : `批量 AI 起草（${slimDraftableRows.length}）`),
+          }, slimBusy && slimProgress ? slimProgress : t("批量 AI 起草（{p0}）", { p0: slimDraftableRows.length })),
           h('button', {
             type: 'button',
             className: btnClass(slimSavableVisibleRows.length > 0 ? 'primary' : undefined),
@@ -2640,15 +3180,15 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             // batch-draft button depends on a settled model route.
             disabled: slimBusy || slimSavableVisibleRows.length === 0,
             title: slimSavableVisibleRows.length === 0
-              ? '当前筛选下没有可保存的文案（改动需与已保存内容不同）'
-              : `保存当前可见的 ${slimSavableVisibleRows.length} 条未保存精简文案；与起草模型是否就绪无关`,
+              ? t("当前筛选下没有可保存的文案（改动需与已保存内容不同）")
+              : t("保存当前可见的 {p0} 条未保存精简文案；与起草模型是否就绪无关", { p0: slimSavableVisibleRows.length }),
             onClick: () => void saveSlimEntries(slimSavableVisibleRows),
-          }, `保存全部（${slimSavableVisibleRows.length}）`),
+          }, t("保存全部（{p0}）", { p0: slimSavableVisibleRows.length })),
         ),
         h('div', { className: 'dsh-tg-config-strip' },
           h('div', { className: 'dsh-tg-field-atom' },
-            h('span', null, '单条上限'),
-            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '精简上限预设' },
+            h('span', null, t("单条上限")),
+            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("精简上限预设") },
               [200, 400, 600].map(cap =>
                 h('button', {
                   key: cap,
@@ -2667,7 +3207,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               min: slimMinLength,
               max: slimMaxAllowed,
               step: 20,
-              'aria-label': '精简描述单条上限',
+              'aria-label': t("精简描述单条上限"),
               value: slimLimitInput !== '' ? slimLimitInput : String(slimMaxLength),
               disabled: slimBusy,
               onChange: event => setSlimLimitInput(event.target.value),
@@ -2678,13 +3218,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               style: { padding: '2px 8px' },
               disabled: slimBusy,
               onClick: () => void saveSlimMaxLength(slimLimitInput !== '' ? slimLimitInput : slimMaxLength),
-            }, '应用上限'),
+            }, t("应用上限")),
           ),
           renderDraftModelSelect({
             plan: draftPlan,
             routing: draftRouting,
             disabled: slimBusy || busy || summaryBusy,
-            ariaLabel: '精简描述起草使用的模型',
+            ariaLabel: t("精简描述起草使用的模型"),
             onChange: event => void chooseSlimDraftRoute(event),
           }),
           slimVisibleRows.length > 0
@@ -2693,13 +3233,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                   type: 'button',
                   className: 'dsh-tg-linkbtn',
                   onClick: toggleExpandAllSlim,
-                }, anySlimExpanded ? '全部收起' : '全部展开'),
+                }, anySlimExpanded ? t("全部收起") : t("全部展开")),
               )
             : null,
         ),
         pendingSlimRows.length > 0
           ? h('div', { style: { ...styles.alert(TOKEN.warn), display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
-              h('span', null, `策略草稿中有 ${pendingSlimRows.length} 个工具已选「精简」但尚缺有效文案，补齐后可一次性保存生效。`),
+              h('span', null, t("策略草稿中有 {p0} 个工具已选「精简」但尚缺有效文案，补齐后可一次性保存生效。", { p0: pendingSlimRows.length })),
               h('div', { className: 'dsh-tg-row-actions' },
                 slimFilter !== 'pending'
                   ? h('button', {
@@ -2711,39 +3251,39 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         setFocusedSlimTool(undefined)
                         setSlimExpanded({})
                       },
-                    }, `仅看待补齐（${pendingSlimRows.length}）`)
+                    }, t("仅看待补齐（{p0}）", { p0: pendingSlimRows.length }))
                   : null,
                 h('button', {
                   type: 'button',
                   className: btnClass('primary'),
                   disabled: busy || slimBusy || !pendingSlimAllValid,
-                  title: pendingSlimAllValid ? '一次性保存所有待补精简文案并提交当前策略' : '请先为全部待补齐工具填写或起草合法长度的精简文案',
+                  title: pendingSlimAllValid ? t("一次性保存所有待补精简文案并提交当前策略") : t("请先为全部待补齐工具填写或起草合法长度的精简文案"),
                   onClick: () => void saveSlimEntries(pendingSlimRows, { alsoCommitPolicy: true }),
-                }, '保存文案并生效策略'),
+                }, t("保存文案并生效策略")),
               ),
             )
           : null,
         h('div', { className: 'dsh-tg-slim-row dsh-tg-tool-head' },
-          h('span', { className: 'dsh-tg-col-head' }, '工具'),
-          h('span', { className: 'dsh-tg-col-head' }, '精简描述预览（点击行展开编辑）'),
-          h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, '字数 / 节省'),
-          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, '状态'),
-          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, '操作'),
+          h('span', { className: 'dsh-tg-col-head' }, t("工具")),
+          h('span', { className: 'dsh-tg-col-head' }, t("精简描述预览（点击行展开编辑）")),
+          h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, t("字数 / 节省")),
+          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("状态")),
+          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("操作")),
         ),
         h('div', { className: 'dsh-tg-cluster-list' },
           slimClusters.length === 0
             ? h('div', { style: { ...styles.hint, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
                 h('span', null, slimQueryTerm.length > 0
-                  ? `没有匹配「${slimQuery.trim()}」的精简工具。`
+                  ? t("没有匹配「{p0}」的精简工具。", { p0: slimQuery.trim() })
                   : slimFilter === 'pending'
-                    ? `当前策略草稿中没有待补文案的「精简」工具（筛选：${SLIM_FILTER_LABELS.pending}，${pendingSlimRows.length} 项）。`
-                    : `当前筛选「${SLIM_FILTER_LABELS[slimFilter] ?? slimFilter}」下没有工具。`),
+                    ? t("当前策略草稿中没有待补文案的「精简」工具（筛选：{p0}，{p1} 项）。", { p0: SLIM_FILTER_LABELS.pending, p1: pendingSlimRows.length })
+                    : t("当前筛选「{p0}」下没有工具。", { p0: SLIM_FILTER_LABELS[slimFilter] ?? slimFilter })),
                 slimQueryTerm.length > 0 || slimFilter !== 'all'
                   ? h('button', {
                       type: 'button',
                       className: 'dsh-tg-linkbtn',
                       onClick: () => { setSlimFilter('all'); setSlimQuery('') },
-                    }, `清除筛选`)
+                    }, t("清除筛选"))
                   : null,
               )
             : slimClusters.map(cluster => {
@@ -2771,7 +3311,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     },
                       h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
                       h('span', null, cluster.name),
-                      h('span', { style: styles.dim }, `${cluster.tools.length} 个`),
+                      h('span', { style: styles.dim }, t("{p0} 个", { p0: cluster.tools.length })),
                     ),
                   ),
                   isCollapsed ? null : cluster.tools.map(row => {
@@ -2785,10 +3325,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     const isPending = pendingSlimSet.has(row.name)
                     const expanded = isSlimRowExpanded(row.name)
                     const statusBadge = row.slimStatus === 'ready'
-                      ? h('span', { style: styles.badge(TOKEN.ok) }, '已就绪')
+                      ? h('span', { style: styles.badge(TOKEN.ok) }, t("已就绪"))
                       : row.slimStatus === 'stale'
-                        ? h('span', { style: styles.badge(TOKEN.warn) }, '原文已变更')
-                        : h('span', { style: styles.badge(TOKEN.muted) }, '待编写')
+                        ? h('span', { style: styles.badge(TOKEN.warn) }, t("原文已变更"))
+                        : h('span', { style: styles.badge(TOKEN.muted) }, t("待编写"))
                     return h('div', {
                       key: row.name,
                       'data-slim-row': row.name,
@@ -2812,16 +3352,16 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                       },
                         h('div', { className: 'dsh-tg-tool-name-cell' },
                           h('span', { className: 'dsh-tg-tool-name', title: row.name }, row.name),
-                          isPending ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '策略草稿待精简' }) : null,
+                          isPending ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("策略草稿待精简") }) : null,
                         ),
                         h('span', {
                           className: `dsh-tg-preview-line${val.trim().length === 0 ? ' is-empty' : ''}`,
-                          title: val.trim().length > 0 ? val : '暂无精简文案，点击展开编写或 AI 起草',
-                        }, val.trim().length > 0 ? val : '暂无精简文案，点击展开编写或 AI 起草…'),
+                          title: val.trim().length > 0 ? val : t("暂无精简文案，点击展开编写或 AI 起草"),
+                        }, val.trim().length > 0 ? val : t("暂无精简文案，点击展开编写或 AI 起草…")),
                         h('span', {
                           className: 'dsh-tg-num',
                           style: over ? { color: TOKEN.error } : undefined,
-                        }, len > 0 ? `${len}字${origChars > 0 ? ` · 省${savedPct}%` : ''}` : `原 ${origChars}字`),
+                        }, len > 0 ? t("{p0}字{p1}", { p0: len, p1: origChars > 0 ? t(' · 省{p0}%', { p0: savedPct }) : '' }) : t("原 {p0}字", { p0: origChars })),
                         h('div', { className: 'dsh-tg-tool-badges' }, statusBadge),
                         h('div', {
                           className: 'dsh-tg-row-actions',
@@ -2836,33 +3376,33 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                               setSlimExpanded(previous => ({ ...previous, [row.name]: true }))
                               void draftSlimTools([row.name])
                             },
-                          }, 'AI 起草'),
+                          }, t("AI 起草")),
                           h('button', {
                             type: 'button',
                             className: btnClass(),
                             style: { padding: '2px 7px', fontSize: '11px' },
-                            'aria-label': `${expanded ? '收起' : '编辑'} ${row.name} 精简描述`,
+                            'aria-label': t("{p0} {p1} 精简描述", { p0: expanded ? t('收起') : t('编辑'), p1: row.name }),
                             'aria-expanded': expanded,
                             onClick: () => toggleSlimRow(row.name),
-                          }, expanded ? '收起' : '编辑'),
+                          }, expanded ? t("收起") : t("编辑")),
                         ),
                       ),
                       expanded
                         ? h('div', { className: 'dsh-tg-inline-editor' },
                             h('div', { style: styles.spread },
-                              h('span', { style: styles.dim }, `原顶层描述 ${origChars} 字（上限 ${slimMaxLength} 码点）`),
+                              h('span', { style: styles.dim }, t("原顶层描述 {p0} 字（上限 {p1} 字符）", { p0: origChars, p1: slimMaxLength })),
                               h('span', { style: { ...styles.dim, color: over ? TOKEN.error : TOKEN.muted } },
-                                `${len} / ${slimMaxLength} 码点`
+                                t("{p0} / {p1} 字符", { p0: len, p1: slimMaxLength })
                                 + (origChars > 0 && len > 0
-                                  ? ` · 省 ${Math.max(0, origChars - len)} 字（${savedPct}%）`
+                                  ? t("· 省 {p0} 字（{p1}%）", { p0: Math.max(0, origChars - len), p1: savedPct })
                                   : ''),
                               ),
                             ),
                             h('textarea', {
                               className: 'dsh-tg-textarea',
                               rows: 3,
-                              'aria-label': `${row.name} 精简描述`,
-                              placeholder: `手动输入或点击「AI 起草」生成精简描述（上限 ${slimMaxLength} 码点）…`,
+                              'aria-label': t("{p0} 精简描述", { p0: row.name }),
+                              placeholder: t("手动输入或点击「AI 起草」生成精简描述（上限 {p0} 字符）…", { p0: slimMaxLength }),
                               value: val,
                               disabled: slimBusy,
                               onChange: event => setSlimDrafts(previous => ({ ...previous, [row.name]: event.target.value })),
@@ -2874,14 +3414,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                     className: btnClass(),
                                     disabled: slimBusy,
                                     onClick: () => void clearSlimEntry(row.name),
-                                  }, '清空')
+                                  }, t("清空"))
                                 : null,
                               h('button', {
                                 type: 'button',
                                 className: btnClass('primary'),
                                 disabled: slimBusy || len === 0 || over,
                                 onClick: () => void saveSlimEntry(row.name, val),
-                              }, '保存文案'),
+                              }, t("保存文案")),
                             ),
                           )
                         : null,
@@ -2902,7 +3442,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       },
         inSummaryView && dirty
           ? h('div', { style: styles.alert(TOKEN.warn) },
-              `当前展示已保存的 ${deferredSaved.length} 项；「工具列表」改动保存后同步。`)
+              t("当前展示已保存的 {p0} 项；「工具列表」改动保存后同步。", { p0: deferredSaved.length }))
           : null,
         // Remount on preset switch: the studio owns per-preset busy/progress
         // state and an unmount cancels its in-flight writers instead of
@@ -2957,26 +3497,26 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       // inline ghost selects for strategy & subagent scope + hover info tooltip.
       const isGovOn = draft !== undefined && draft.mode !== 'passthrough'
       const primaryHint = preset === undefined
-        ? '没有可用的预设。'
+        ? t("没有可用的预设。")
         : preset.stalePreset
-          ? '该预设已不在当前注册表中，其策略不参与任何裁剪。'
+          ? t("该预设已不在当前注册表中，其策略不参与任何裁剪。")
           : subagentField !== null
             ? (SUBAGENT_HINTS[draft.subagents ?? 'fork-only'] ?? SUBAGENT_HINTS['fork-only'])
             : MODE_HINTS[draft.mode]
       const ptcNotice = preset !== undefined && !preset.stalePreset && isGovOn && !presetCanIsolate(preset)
         ? (draft.mode === 'preset-only'
-            ? 'PTC 预设不支持预设隔离，当前选择会降级为不裁剪'
-            : 'PTC 预设不支持仅自带工具隔离')
+            ? t("PTC 预设不支持预设隔离，当前选择会降级为不裁剪")
+            : t("PTC 预设不支持仅自带工具隔离"))
         : ''
       const modeToggleChip = preset !== undefined && !preset.stalePreset
         ? h('button', {
             type: 'button',
             className: `dsh-tg-status-chip${isGovOn ? ' is-on' : ''}`,
-            'aria-label': '切换工具治理',
+            'aria-label': t("切换工具治理"),
             'aria-pressed': isGovOn,
             'data-top-mode': isGovOn ? 'on' : 'off',
             disabled: busy,
-            title: isGovOn ? '点击关闭工具治理' : '点击开启工具治理',
+            title: isGovOn ? t("点击关闭工具治理") : t("点击开启工具治理"),
             onClick: () => setTopMode(!isGovOn),
           },
             h('span', { className: `dsh-tg-status-dot${isGovOn ? ' is-on' : ''}`, 'aria-hidden': true }),
@@ -2986,16 +3526,16 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 
       const scopeBar = h('div', { className: 'dsh-tg-scope-inline', 'data-scope-layout': 'compact-b' },
         h('div', { className: 'dsh-tg-scope-inline-left' },
-          h('span', { style: styles.dim }, '预设'),
+          h('span', { style: styles.dim }, t("预设")),
           h('select', {
             className: 'dsh-tg-ghost-select is-preset',
             value: preset?.id ?? '',
-            'aria-label': '选择要配置的 Agent 预设',
+            'aria-label': t("选择要配置的 Agent 预设"),
             // Switching while a summary save/draft is in flight would mix the
             // old preset's progress into the new tab; the studio is remounted
             // on switch, so block the switch instead of losing that work.
             disabled: summaryBusy || slimBusy || busy,
-            title: (summaryBusy || slimBusy || busy) ? '保存或起草进行中，完成后可切换预设' : undefined,
+            title: (summaryBusy || slimBusy || busy) ? t("保存或起草进行中，完成后可切换预设") : undefined,
             onChange: event => {
               setActiveId(event.target.value)
               setQuery('')
@@ -3017,7 +3557,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               const itemDraft = drafts[item.id] ?? draftFromPreset(item)
               return h('option', { key: item.id, value: item.id },
                 `${presetLabel(item)}`
-                + `${item.broken ? '（损坏）' : ''}${item.stalePreset ? '（已失效）' : ''}${itemDirty ? ' *' : ''}`)
+                + t("{p0}{p1}{p2}", { p0: item.broken ? t('（损坏）') : '', p1: item.stalePreset ? t('（已失效）') : '', p2: itemDirty ? ' *' : '' }))
             }),
           ),
           modeToggleChip !== null ? h('span', { className: 'dsh-tg-vsep', 'aria-hidden': true }) : null,
@@ -3032,14 +3572,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 className: 'dsh-tg-pill dsh-tg-pill-action',
                 disabled: summaryBusy || slimBusy || busy,
                 title: firstOtherDirty === undefined
-                  ? '切换到留有未保存草稿的预设'
-                  : `切换到「${presetLabel(firstOtherDirty)}」处理未保存草稿`,
+                  ? t("切换到留有未保存草稿的预设")
+                  : t("切换到「{p0}」处理未保存草稿", { p0: presetLabel(firstOtherDirty) }),
                 onClick: () => {
                   if (firstOtherDirty !== undefined) switchPreset(firstOtherDirty.id)
                 },
               },
                 h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true }),
-                `另有 ${otherDirty} 个预设未保存`,
+                t("另有 {p0} 个预设未保存", { p0: otherDirty }),
                 firstOtherDirty === undefined ? null : h('span', { 'aria-hidden': true }, ' →'),
               )
             : null,
@@ -3073,14 +3613,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 
         const selector = h('div', { className: 'dsh-tg-scope-inline' },
           h('div', { className: 'dsh-tg-scope-inline-left' },
-            h('span', { style: styles.dim }, '分析对象'),
+            h('span', { style: styles.dim }, t("分析对象")),
             h('select', {
               className: 'dsh-tg-ghost-select is-preset',
               value: scope,
-              'aria-label': '选择统计分析的 Agent 预设',
+              'aria-label': t("选择统计分析的 Agent 预设"),
               onChange: event => setStatsScope(event.target.value),
             },
-              h('option', { value: 'all' }, `全部预设对比（${active.length}）`),
+              h('option', { value: 'all' }, t("全部预设对比（{p0}）", { p0: active.length })),
               active.map(item => h('option', { key: item.id, value: item.id },
                 `${presetLabel(item)} · ${MODE_LABELS[draftOf(item).mode] ?? draftOf(item).mode}${dirtyOf(item) ? ' *' : ''}`)),
             ),
@@ -3105,7 +3645,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                   setSubTab('policy')
                   setTopTab('config')
                 },
-              }, '配置该预设 →'),
+              }, t("配置该预设 →")),
         )
 
         const allView = () => {
@@ -3116,26 +3656,26 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             h('div', { className: 'dsh-tg-stats-kpis' },
               h('div', { className: 'dsh-tg-stat' },
                 h('span', { className: 'dsh-tg-stat-val' }, String(active.length)),
-                h('span', { className: 'dsh-tg-stat-label' }, '活跃预设总数')),
+                h('span', { className: 'dsh-tg-stat-label' }, t("活跃预设总数"))),
               h('div', { className: 'dsh-tg-stat' },
                 h('span', { className: 'dsh-tg-stat-val' }, `${cropped} / ${active.length}`),
-                h('span', { className: 'dsh-tg-stat-label' }, '已启用裁剪')),
+                h('span', { className: 'dsh-tg-stat-label' }, t("已启用裁剪"))),
               h('div', { className: 'dsh-tg-stat accent' },
                 h('span', { className: 'dsh-tg-stat-val brand' }, `${Math.round((best?.stats.trueSaving ?? 0) * 100)}%`),
-                h('span', { className: 'dsh-tg-stat-label' }, `最高真实净节省${best === undefined ? '' : `（${presetLabel(best.preset)}）`}`)),
+                h('span', { className: 'dsh-tg-stat-label' }, t("最高真实净节省{p0}", { p0: best === undefined ? '' : `（${presetLabel(best.preset)}）` }))),
             ),
             items.length === 0
-              ? h('p', { style: styles.hint }, '没有活跃的预设。')
+              ? h('p', { style: styles.hint }, t("没有活跃的预设。"))
               : h('div', { className: 'dsh-tg-table-wrap' },
                   h('table', { className: 'dsh-tg-table' },
                     h('thead', null, h('tr', null,
-                      h('th', { scope: 'col' }, 'Agent 预设'),
-                      h('th', { scope: 'col' }, '模式'),
-                      h('th', { scope: 'col', className: 'num' }, '常驻工具数'),
-                      h('th', { scope: 'col', className: 'num' }, '常驻字符'),
-                      h('th', { scope: 'col', className: 'num' }, '目录开销'),
-                      h('th', { scope: 'col', className: 'num' }, '真实净节省'),
-                      h('th', { scope: 'col', className: 'num' }, '操作'),
+                      h('th', { scope: 'col' }, t("Agent 预设")),
+                      h('th', { scope: 'col' }, t("模式")),
+                      h('th', { scope: 'col', className: 'num' }, t("常驻工具数")),
+                      h('th', { scope: 'col', className: 'num' }, t("常驻字符")),
+                      h('th', { scope: 'col', className: 'num' }, t("目录开销")),
+                      h('th', { scope: 'col', className: 'num' }, t("真实净节省")),
+                      h('th', { scope: 'col', className: 'num' }, t("操作")),
                     )),
                     h('tbody', null, items.map(entry => {
                       const pct = Math.round(entry.stats.trueSaving * 100)
@@ -3146,17 +3686,17 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                             ? h('span', {
                                 className: 'dsh-tg-badge warn',
                                 style: { marginLeft: '6px' },
-                                title: '该预设的注册记录损坏，宿主不会加载它；下面的数字仅按保存的配置推算',
-                              }, '损坏')
+                                title: t("该预设的注册记录损坏，宿主不会加载它；下面的数字仅按保存的配置推算"),
+                              }, t("损坏"))
                             : null,
                           entry.preset.recommendPassthrough === true && entry.preset.broken !== true
                             ? h('span', {
                                 className: 'dsh-tg-badge',
                                 style: { marginLeft: '6px' },
-                                title: '与其它插件存在工具定义冲突，推荐保持直通',
-                              }, '建议直通')
+                                title: t("与其它插件存在工具定义冲突，推荐保持直通"),
+                              }, t("建议直通"))
                             : null,
-                          entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '含未保存草稿', style: { marginLeft: '5px' } }) : null),
+                          entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("含未保存草稿"), style: { marginLeft: '5px' } }) : null),
                         h('td', null, h('span', { className: 'dsh-tg-pill' }, MODE_LABELS[entry.stats.mode] ?? entry.stats.mode)),
                         h('td', { className: 'num' }, `${entry.stats.residentCount} / ${entry.stats.activeTotalCount}`),
                         h('td', { className: 'num' }, formatChars(entry.stats.residentChars)),
@@ -3169,20 +3709,20 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                           h('button', {
                             type: 'button',
                             className: 'dsh-tg-linkbtn',
-                            'aria-label': `分析 ${presetLabel(entry.preset)}`,
+                            'aria-label': t("分析 {p0}", { p0: presetLabel(entry.preset) }),
                             onClick: () => setStatsScope(entry.preset.id),
-                          }, '分析')),
+                          }, t("分析"))),
                       )
                     })),
                   ),
                 ),
-            h('p', { style: styles.hint }, '「真实净节省」已扣除按需披露静态目录自身的字符开销；直通模式预设也可点「分析」查看其潜在可折叠的大工具。'),
+            h('p', { style: styles.hint }, t("「真实净节省」已扣除按需披露静态目录自身的字符开销；直通模式预设也可点「分析」查看其潜在可折叠的大工具。")),
           )
         }
 
         const singleView = () => {
           const target = active.find(item => item.id === scope)
-          if (target === undefined) return h('p', { style: styles.hint }, '该预设已失效，无法统计。')
+          if (target === undefined) return h('p', { style: styles.hint }, t("该预设已失效，无法统计。"))
           const targetDraft = draftOf(target)
           const stats = presetStats(target, targetDraft)
           const mode = stats.mode
@@ -3213,7 +3753,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           }
           const clusterMap = new Map()
           for (const row of rows) {
-            const info = clusterOf.get(row.name) ?? { id: 'other', name: '其他' }
+            const info = clusterOf.get(row.name) ?? { id: 'other', name: t("其他") }
             const entry = clusterMap.get(info.id)
               ?? { id: info.id, name: info.name, count: 0, total: 0, resident: 0, rateSum: 0, rateCount: 0 }
             entry.count += 1
@@ -3254,95 +3794,95 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             : []
 
           const diagnostics = h('div', { style: styles.card },
-            h('strong', { style: { fontSize: '12px' } }, '优化诊断建议'),
+            h('strong', { style: { fontSize: '12px' } }, t("优化诊断建议")),
             mode === 'preset-only'
-              ? h('p', { style: styles.hint }, '该模式只保留预设自带工具与白名单，没有可调的三态；如需精细裁剪，可切到「治理」模式。')
+              ? h('p', { style: styles.hint }, t("该模式只保留预设自带工具与白名单，没有可调的三态；如需精细裁剪，可切到「治理」模式。"))
               : null,
             heavy.length === 0 && frequent.length === 0 && mode !== 'preset-only'
-              ? h('p', { style: styles.hint }, '当前未检出明显的大体积低频常驻项或高频折叠项。')
+              ? h('p', { style: styles.hint }, t("当前未检出明显的大体积低频常驻项或高频折叠项。"))
               : null,
             heavy.map(row => h('div', { key: `heavy-${row.name}`, className: 'dsh-tg-diag' },
               h('div', null,
                 h('strong', { style: { fontSize: '12px' } }, row.name),
-                h('div', { className: 'dsh-tg-diag-meta' }, `定义 ${formatChars(row.chars)} 字符 · 使用率仅 ${formatRate(row.rate)} · 当前常驻`)),
+                h('div', { className: 'dsh-tg-diag-meta' }, t("定义 {p0} 字符 · 使用率仅 {p1} · 当前常驻", { p0: formatChars(row.chars), p1: formatRate(row.rate) }))),
               mode === 'governance'
-                ? h('button', { type: 'button', className: btnClass(), onClick: () => patchDraftTool(target.id, row.name, 'deferred') }, '切为按需')
+                ? h('button', { type: 'button', className: btnClass(), onClick: () => patchDraftTool(target.id, row.name, 'deferred') }, t("切为按需"))
                 : h('button', {
                     type: 'button',
                     className: btnClass(),
                     onClick: () => patchDraft(target.id, { mode: 'governance' }),
-                  }, '开启治理模式'),
+                  }, t("开启治理模式")),
             )),
             frequent.map(row => h('div', { key: `freq-${row.name}`, className: 'dsh-tg-diag' },
               h('div', null,
                 h('strong', { style: { fontSize: '12px' } }, row.name),
-                h('div', { className: 'dsh-tg-diag-meta' }, `使用率高达 ${formatRate(row.rate)} · 当前按需（可能增加解锁轮次）`)),
-              h('button', { type: 'button', className: btnClass(), onClick: () => patchDraftTool(target.id, row.name, 'resident') }, '切为常驻'),
+                h('div', { className: 'dsh-tg-diag-meta' }, t("使用率高达 {p0} · 当前按需（可能增加解锁轮次）", { p0: formatRate(row.rate) }))),
+              h('button', { type: 'button', className: btnClass(), onClick: () => patchDraftTool(target.id, row.name, 'resident') }, t("切为常驻")),
             )),
           )
 
           const top = [...rows].sort((a, b) => b.chars - a.chars).slice(0, 10)
           const badgeOf = row => {
             const state = stateOf(row)
-            if (state === 'upstream') return '内置自管'
+            if (state === 'upstream') return t("内置自管")
             return STATE_LABELS[state] ?? state
           }
 
           return h(React.Fragment, null,
             dirtyOf(target)
-              ? h('div', { style: styles.alert(TOKEN.warn) }, '当前图表基于「策略」中的未保存草稿实时计算；返回策略页可保存或撤销。')
+              ? h('div', { style: styles.alert(TOKEN.warn) }, t("当前图表基于「策略」中的未保存草稿实时计算；返回策略页可保存或撤销。"))
               : null,
             h('div', { className: 'dsh-tg-stats-kpis' },
               h('div', { className: 'dsh-tg-stat' },
                 h('span', { className: 'dsh-tg-stat-val' }, formatChars(stats.residentChars)),
-                h('span', { className: 'dsh-tg-stat-label' }, `常驻定义字符（${stats.residentCount} / ${stats.activeTotalCount} 项）`)),
+                h('span', { className: 'dsh-tg-stat-label' }, t("常驻定义字符（{p0} / {p1} 项）", { p0: stats.residentCount, p1: stats.activeTotalCount }))),
               h('div', { className: 'dsh-tg-stat' },
                 h('span', { className: 'dsh-tg-stat-val' }, stats.catalogChars > 0 ? formatChars(stats.catalogChars) : '0'),
-                h('span', { className: 'dsh-tg-stat-label' }, '目录摘要开销')),
+                h('span', { className: 'dsh-tg-stat-label' }, t("按需目录开销"))),
               h('div', { className: 'dsh-tg-stat accent' },
                 h('span', { className: 'dsh-tg-stat-val brand' }, `${Math.round(stats.trueSaving * 100)}%`),
                 h('span', {
                   className: 'dsh-tg-stat-label',
-                  title: '分母为可治理字符（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪',
-                }, '真实净节省（扣目录，不含内置自管）')),
+                  title: t("分母为可治理字符（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪"),
+                }, t("真实净节省（扣目录，不含内置自管）"))),
               h('div', { className: 'dsh-tg-stat' },
-                h('span', { className: 'dsh-tg-stat-val' }, `${stats.upstreamCount} 项`),
-                h('span', { className: 'dsh-tg-stat-label' }, `内置自管 · ${formatChars(stats.upstreamChars)}`)),
+                h('span', { className: 'dsh-tg-stat-val' }, t("{p0} 项", { p0: stats.upstreamCount })),
+                h('span', { className: 'dsh-tg-stat-label' }, t("内置自管 · {p0}", { p0: formatChars(stats.upstreamChars) }))),
             ),
             h('div', { style: styles.card },
               h('strong', { style: { fontSize: '12px' } },
-                `字符预算构成（全量 ${formatChars(totalRaw)} 字符 = 可治理 ${formatChars(stats.totalChars)} + 内置自管 ${formatChars(stats.upstreamChars)}）`),
+                t("字符预算构成（全量 {p0} 字符 = 可治理 {p1} + 内置自管 {p2}）", { p0: formatChars(totalRaw), p1: formatChars(stats.totalChars), p2: formatChars(stats.upstreamChars) })),
               h('div', {
                 className: 'dsh-tg-stack',
                 role: 'img',
-                'aria-label': '常驻、目录开销、按需折叠、禁用与内置自管占比条',
+                'aria-label': t("常驻、目录开销、按需折叠、禁用与内置自管占比条"),
               },
-                seg(stats.residentChars, TOKEN.brand, `常驻 ${formatChars(stats.residentChars)}`),
-                seg(stats.catalogChars, TOKEN.muted, `目录开销 ${formatChars(stats.catalogChars)}`),
-                seg(stats.deferredChars, TOKEN.okFill, `按需折叠 ${formatChars(stats.deferredChars)}`),
-                seg(stats.disabledChars, TOKEN.sub, `禁用 ${formatChars(stats.disabledChars)}`),
-                seg(stats.upstreamChars, TOKEN.warnFill, `内置自管 ${formatChars(stats.upstreamChars)}`),
+                seg(stats.residentChars, TOKEN.brand, t("常驻 {p0}", { p0: formatChars(stats.residentChars) })),
+                seg(stats.catalogChars, TOKEN.muted, t("目录开销 {p0}", { p0: formatChars(stats.catalogChars) })),
+                seg(stats.deferredChars, TOKEN.okFill, t("按需折叠 {p0}", { p0: formatChars(stats.deferredChars) })),
+                seg(stats.disabledChars, TOKEN.sub, t("禁用 {p0}", { p0: formatChars(stats.disabledChars) })),
+                seg(stats.upstreamChars, TOKEN.warnFill, t("内置自管 {p0}", { p0: formatChars(stats.upstreamChars) })),
               ),
               h('div', { className: 'dsh-tg-legend' },
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.brand } }), `常驻 ${formatChars(stats.residentChars)}`),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.muted } }), `目录开销 ${formatChars(stats.catalogChars)}`),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.okFill } }), `按需已折叠 ${formatChars(stats.deferredChars)}`),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.sub } }), `禁用 ${formatChars(stats.disabledChars)}`),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.warnFill } }), `内置自管 ${formatChars(stats.upstreamChars)}`),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.brand } }), t("常驻 {p0}", { p0: formatChars(stats.residentChars) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.muted } }), t("目录开销 {p0}", { p0: formatChars(stats.catalogChars) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.okFill } }), t("按需已折叠 {p0}", { p0: formatChars(stats.deferredChars) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.sub } }), t("禁用 {p0}", { p0: formatChars(stats.disabledChars) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.warnFill } }), t("内置自管 {p0}", { p0: formatChars(stats.upstreamChars) })),
               ),
               h('p', { style: styles.hint }, mode === 'governance'
-                ? '目录开销按已保存的目录文本计；保存策略后随新的按需集合更新。'
-                : '该模式不生成按需目录，目录开销为零。'),
+                ? t("目录开销按已保存的目录文本计；保存策略后随新的按需集合更新。")
+                : t("该模式不生成按需目录，目录开销为零。")),
             ),
             diagnostics,
             h('div', { className: 'dsh-tg-table-wrap' },
               h('table', { className: 'dsh-tg-table' },
                 h('thead', null, h('tr', null,
-                  h('th', { scope: 'col' }, '按工具簇分布'),
-                  h('th', { scope: 'col', className: 'num' }, '工具数'),
-                  h('th', { scope: 'col', className: 'num' }, '总字符'),
-                  h('th', { scope: 'col', className: 'num' }, '常驻字符'),
-                  h('th', { scope: 'col', className: 'num' }, '均使用率'),
+                  h('th', { scope: 'col' }, t("按工具簇分布")),
+                  h('th', { scope: 'col', className: 'num' }, t("工具数")),
+                  h('th', { scope: 'col', className: 'num' }, t("总字符")),
+                  h('th', { scope: 'col', className: 'num' }, t("常驻字符")),
+                  h('th', { scope: 'col', className: 'num' }, t("均使用率")),
                 )),
                 h('tbody', null, clusterRows.map(entry => h('tr', { key: entry.id },
                   h('td', null, entry.name),
@@ -3356,10 +3896,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             h('div', { className: 'dsh-tg-table-wrap' },
               h('table', { className: 'dsh-tg-table' },
                 h('thead', null, h('tr', null,
-                  h('th', { scope: 'col' }, 'Top 10 最占字符工具'),
-                  h('th', { scope: 'col', className: 'num' }, '字符数'),
-                  h('th', { scope: 'col', className: 'num' }, '使用率'),
-                  h('th', { scope: 'col', className: 'num' }, '当前态'),
+                  h('th', { scope: 'col' }, t("Top 10 最占字符工具")),
+                  h('th', { scope: 'col', className: 'num' }, t("字符数")),
+                  h('th', { scope: 'col', className: 'num' }, t("使用率")),
+                  h('th', { scope: 'col', className: 'num' }, t("当前态")),
                 )),
                 h('tbody', null, top.map(row => h('tr', { key: row.name },
                   h('td', null, h('span', { style: { fontFamily: 'monospace', fontSize: '12px' } }, row.name)),
@@ -3409,11 +3949,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         if (wizardStep === 1) {
           if (!scanned) {
             body = h('div', { className: 'dsh-tg-wiz-card' },
-              h('strong', null, '当前状态：未初始化（零干预）'),
+              h('strong', null, t("当前状态：未初始化（零干预）")),
               h('ul', { style: { margin: 0, paddingLeft: '18px', color: TOKEN.sub, fontSize: '12px', lineHeight: 1.7 } },
-                h('li', null, '尚未生成 tool-governance.json；启动未扫描历史会话，也未预热预设视图。'),
-                h('li', null, '所有预设当前保持「直通」：不裁剪工具、不注入 tg_load_tools、不输出目录段。'),
-                h('li', null, '先做一次环境盘点，看清各预设的工具占用，再决定启用范围。'),
+                h('li', null, t("尚未保存任何治理配置；启动时未扫描历史会话，也未预热预设视图。")),
+                h('li', null, t("所有预设当前保持「直通」：不裁剪工具、不注入按需加载器、不输出目录段。")),
+                h('li', null, t("先做一次环境盘点，看清各预设的工具占用，再决定启用范围。")),
               ),
               h('div', { style: styles.row },
                 h('button', {
@@ -3421,8 +3961,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                   className: btnClass('primary'),
                   disabled: initBusy,
                   onClick: () => void initScan(),
-                }, initBusy ? '正在扫描环境与会话日志…' : '开始环境扫描'),
-                h('span', { style: styles.dim }, '只读扫描，不改动任何配置或会话'),
+                }, initBusy ? t("正在扫描环境与会话日志…") : t("开始环境扫描")),
+                h('span', { style: styles.dim }, t("只读扫描，不改动任何配置或会话")),
               ),
             )
           } else {
@@ -3439,35 +3979,35 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 h('div', { style: { minWidth: 0 } },
                   h('div', { style: styles.row },
                     h('span', null, presetLabel(item)),
-                    upstream > 0 ? h('span', { style: styles.badge(TOKEN.warn) }, `上游 ${upstream}`) : null,
-                    exempt > 0 ? h('span', { style: styles.badge(TOKEN.ok) }, `豁免 ${exempt}`) : null,
+                    upstream > 0 ? h('span', { style: styles.badge(TOKEN.warn) }, t("上游 {p0}", { p0: upstream })) : null,
+                    exempt > 0 ? h('span', { style: styles.badge(TOKEN.ok) }, t("豁免 {p0}", { p0: exempt })) : null,
                   ),
                   h('div', { style: styles.dim }, item.id),
                 ),
-                h('span', { className: 'dsh-tg-num' }, `${rows.length} 项`),
+                h('span', { className: 'dsh-tg-num' }, t("{p0} 项", { p0: rows.length })),
                 h('span', { className: 'dsh-tg-num' }, formatChars(chars)),
-                h('span', { className: 'dsh-tg-num dsh-tg-hide-narrow', title: '采样会话中可见该预设工具的会话里，调用过任一工具的平均比例' }, coverage),
+                h('span', { className: 'dsh-tg-num dsh-tg-hide-narrow', title: t("采样会话中可见该预设工具的会话里，调用过任一工具的平均比例") }, coverage),
               )
             })
             body = h(React.Fragment, null,
               (data?.scan?.sessions ?? 0) === 0
-                ? h('div', { style: styles.alert(TOKEN.warn) }, '暂无历史会话日志（0 个采样会话）。向导将按工具定义字符体积给出保守推荐，不影响后续启用。')
+                ? h('div', { style: styles.alert(TOKEN.warn) }, t("暂无历史会话日志（0 个采样会话）。向导将按工具定义字符体积给出保守推荐，不影响后续启用。"))
                 : null,
               h('div', { className: 'dsh-tg-summary-strip' },
-                h('span', null, '已盘点 ', h('strong', null, String(presets.length)), ' 个预设 · 历史采样 ', h('strong', null, String(data?.scan?.sessions ?? 0)), ' 个会话'),
+                h('span', null, t("已盘点"), h('strong', null, String(presets.length)), t("个预设 · 历史采样"), h('strong', null, String(data?.scan?.sessions ?? 0)), t("个会话")),
                 h('button', {
                   type: 'button',
                   className: 'dsh-tg-linkbtn',
                   disabled: initBusy,
                   onClick: () => void initScan(),
-                }, initBusy ? '重扫中…' : '重新扫描'),
+                }, initBusy ? t("重扫中…") : t("重新扫描")),
               ),
               h('div', { className: 'dsh-tg-wiz-card', style: { padding: 0, gap: 0, overflow: 'hidden' } },
                 h('div', { className: 'dsh-tg-wiz-scan dsh-tg-wiz-scan-head' },
-                  h('span', null, 'Agent 预设'),
-                  h('span', { className: 'dsh-tg-num' }, '工具数'),
-                  h('span', { className: 'dsh-tg-num' }, '首轮字符'),
-                  h('span', { className: 'dsh-tg-num dsh-tg-hide-narrow' }, '命中覆盖'),
+                  h('span', null, t("Agent 预设")),
+                  h('span', { className: 'dsh-tg-num' }, t("工具数")),
+                  h('span', { className: 'dsh-tg-num' }, t("首轮字符")),
+                  h('span', { className: 'dsh-tg-num dsh-tg-hide-narrow' }, t("命中覆盖")),
                 ),
                 scanRows,
               ),
@@ -3483,7 +4023,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               .sort((left, right) => (right.chars ?? 0) - (left.chars ?? 0))
             const preview = itemDraft.mode === 'governance' && previewRows.length > 0
               ? h('details', { className: 'dsh-tg-details' },
-                  h('summary', null, `展开预览将按需折叠的工具（共 ${previewRows.length} 项）`),
+                  h('summary', null, t("展开预览将按需折叠的工具（共 {p0} 项）", { p0: previewRows.length })),
                   h('div', { className: 'dsh-tg-wiz-tools', style: { marginTop: '6px' } },
                     previewRows.slice(0, 8).map(row =>
                       h('span', { key: row.name, className: 'dsh-tg-wiz-tool' }, row.name, h('span', null, formatChars(row.chars ?? 0))))),
@@ -3492,19 +4032,19 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             const blockedCount = presetOnlyBlocked(item.rows ?? [], item.presetOwn, itemDraft).blocked.length
             // 「屏蔽其余全局工具」只在真有可屏蔽项时成立；否则那句话与净省 0% 会互相打架。
             const presetOnlyTail = blockedCount > 0
-              ? `屏蔽其余 ${blockedCount} 项全局工具 · 净省 ${savingPct}%`
-              : '其余全局工具均由内置自管，本层无需屏蔽'
+              ? t("屏蔽其余 {p0} 项全局工具 · 净省 {p1}%", { p0: blockedCount, p1: savingPct })
+              : t("其余全局工具均由内置自管，本层无需屏蔽")
             const detail = itemDraft.mode === 'governance'
-              ? `预计常驻 ${formatChars(stats.residentChars)} 字符 · 按需 ${previewRows.length} 项 · 净省 ${savingPct}%`
+              ? t("预计常驻 {p0} 字符 · 按需 {p1} 项 · 净省 {p2}%", { p0: formatChars(stats.residentChars), p1: previewRows.length, p2: savingPct })
               : itemDraft.mode === 'preset-only'
-                ? `仅保留预设自带 ${(item.presetOwn ?? []).join('、') || '（无）'} · ${presetOnlyTail}`
-                : '保持直通（零干预，不裁剪、不注入装载器）'
+                ? t("仅保留预设自带 {p0} · {p1}", { p0: (item.presetOwn ?? []).join('、') || t('（无）'), p1: presetOnlyTail })
+                : t("保持直通（零干预，不裁剪、不注入装载器）")
             const canIsolate = presetCanIsolate(item)
             const isGov = itemDraft.mode !== 'passthrough'
             const topMode = h('div', {
               className: 'dsh-tg-seg',
               role: 'group',
-              'aria-label': `${presetLabel(item)} 是否启用工具治理`,
+              'aria-label': t("{p0} 是否启用工具治理", { p0: presetLabel(item) }),
             },
               [false, true].map(enabled => h('button', {
                 key: enabled ? 'on' : 'off',
@@ -3519,11 +4059,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               ? null
               : canIsolate
                 ? h('div', { className: 'dsh-tg-wiz-strategy' },
-                    h('span', { style: styles.dim }, '治理方式'),
+                    h('span', { style: styles.dim }, t("治理方式")),
                     h('div', {
                       className: 'dsh-tg-seg',
                       role: 'group',
-                      'aria-label': `${presetLabel(item)} 治理方式`,
+                      'aria-label': t("{p0} 治理方式", { p0: presetLabel(item) }),
                     },
                       ['governance', 'preset-only'].map(mode => h('button', {
                         key: mode,
@@ -3533,14 +4073,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         disabled: initBusy,
                         className: 'dsh-tg-seg-btn',
                         onClick: () => setWizardStrategy(item, mode),
-                      }, mode === 'governance' ? '按需加载' : '仅自带工具'))))
-                : h('span', { className: 'dsh-tg-wiz-fixed' }, '治理方式：按需加载（PTC 预设不支持预设隔离）')
+                      }, mode === 'governance' ? t("按需披露") : t("仅自带工具")))))
+                : h('span', { className: 'dsh-tg-wiz-fixed' }, t("治理方式：按需披露（PTC 预设不支持预设隔离）"))
             return h('div', { key: item.id, className: 'dsh-tg-wiz-card' },
               h('div', { className: 'dsh-tg-wiz-head' },
                 h('div', { style: styles.row },
                   h('span', { style: { fontWeight: 600 } }, presetLabel(item)),
                   h('span', { style: styles.badge(itemDraft.mode === 'passthrough' ? TOKEN.muted : TOKEN.ok) },
-                    `推荐：${MODE_LABELS[RECOMMENDED_MODES[item.id] ?? 'passthrough']}`),
+                    t("推荐：{p0}", { p0: MODE_LABELS[RECOMMENDED_MODES[item.id] ?? 'passthrough'] })),
                 ),
                 h('div', { className: 'dsh-tg-wiz-modes' }, topMode, strategy),
               ),
@@ -3550,15 +4090,15 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           })
           body = h(React.Fragment, null,
             reentry
-              ? h('div', { style: styles.alert(TOKEN.brand) }, '已按当前保存策略预填；取消不会改动现有配置。需要恢复出厂保守建议时点「套用保守推荐」。')
+              ? h('div', { style: styles.alert(TOKEN.brand) }, t("已按当前保存策略预填；取消不会改动现有配置。需要恢复出厂保守建议时点「套用保守推荐」。"))
               : null,
             h('div', { className: 'dsh-tg-summary-strip' },
               h('span', null,
-                '已启用治理 ', h('strong', null, `${governed} / ${initTargets.length}`), ' 个预设 · 预计首轮节省 ',
-                h('strong', { className: 'dsh-tg-wiz-save' }, `${pct}%（-${formatChars(saved)} 字符）`)),
+                t("已启用治理"), h('strong', null, `${governed} / ${initTargets.length}`), t("个预设 · 预计首轮节省"),
+                h('strong', { className: 'dsh-tg-wiz-save' }, t("{p0}%（-{p1} 字符）", { p0: pct, p1: formatChars(saved) }))),
               h('div', { style: styles.row },
-                h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: applyRecommendations }, '套用保守推荐'),
-                h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: allPassthrough }, '全部直通'),
+                h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: applyRecommendations }, t("套用保守推荐")),
+                h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: allPassthrough }, t("全部设为直通")),
               ),
             ),
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } }, cards),
@@ -3568,8 +4108,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             const itemDraft = draftOfItem(item)
             const stats = statsOf(item)
             const effect = itemDraft.mode === 'passthrough'
-              ? '零干预（不写裁剪项）'
-              : `预计常驻 ${formatChars(stats.residentChars)} · 净省 ${Math.round(stats.netSaving * 100)}%`
+              ? t("零干预（不写裁剪项）")
+              : t("预计常驻 {p0} · 净省 {p1}%", { p0: formatChars(stats.residentChars), p1: Math.round(stats.netSaving * 100) })
             return h('tr', { key: item.id },
               h('td', null, h('strong', null, presetLabel(item)), h('span', { style: { ...styles.dim, marginLeft: '6px' } }, item.id)),
               h('td', null, h('span', { className: 'dsh-tg-pill' }, MODE_LABELS[itemDraft.mode])),
@@ -3579,35 +4119,35 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const summarySection = hasGovernance
             ? h('div', { className: 'dsh-tg-wiz-note' },
                 h('div', { style: styles.spread },
-                  h('strong', null, '目录摘要衔接（零等待生效）'),
-                  h('span', { style: styles.badge(TOKEN.ok) }, '内置出厂表 + 规则截断')),
+                  h('strong', null, t("按需目录衔接（零等待生效）")),
+                  h('span', { style: styles.badge(TOKEN.ok) }, t("内置出厂表 + 规则截断"))),
                 h('div', { style: styles.hint },
-                  '已选「治理」的预设将立即使用内置出厂摘要与确定性边界截断生成静态目录，不在向导内调用模型，避免耗时或缺少模型凭据阻塞初始化。'),
+                  t("已选「治理」的预设将立即使用内置出厂摘要与确定性边界截断生成静态目录，不在向导内调用模型，避免耗时或缺少模型凭据阻塞初始化。")),
                 h('label', { style: { ...styles.row, gap: '6px', cursor: 'pointer' } },
                   h('input', {
                     type: 'checkbox',
                     checked: jumpSummary,
                     onChange: event => setJumpSummary(event.target.checked),
                   }),
-                  h('span', null, '启用后自动跳转至「目录摘要」页，便于顺手用模型润色摘要'),
+                  h('span', null, t("启用后自动跳转至「按需目录」页，便于顺手用模型润色摘要")),
                 ),
               )
             : h('div', { style: styles.alert(TOKEN.brand) },
-                '当前所有预设均保持直通；确认后将写入空策略，标记已完成初始化并保持零干预。')
+                t("当前所有预设均保持直通；确认后将写入空策略，标记已完成初始化并保持零干预。"))
           body = h(React.Fragment, null,
             h('div', { className: 'dsh-tg-table-wrap' },
               h('table', { className: 'dsh-tg-table' },
                 h('thead', null, h('tr', null,
-                  h('th', { scope: 'col' }, 'Agent 预设'),
-                  h('th', { scope: 'col' }, '目标模式'),
-                  h('th', { scope: 'col' }, '预计效果'),
+                  h('th', { scope: 'col' }, t("Agent 预设")),
+                  h('th', { scope: 'col' }, t("目标模式")),
+                  h('th', { scope: 'col' }, t("预计效果")),
                 )),
                 h('tbody', null, confirmRows),
               ),
             ),
             summarySection,
             h('details', { className: 'dsh-tg-details' },
-              h('summary', null, `查看将通过 POST /initialize 原子写入的策略预览${reentry ? '（写前自动备份 .bak）' : ''}`),
+              h('summary', null, t("查看将要原子写入的配置预览{p0}", { p0: reentry ? t('（写前自动备份旧配置）') : '' })),
               h('pre', { className: 'dsh-tg-pre' }, JSON.stringify(initializePayload(initTargets, initDraftOf), null, 2)),
             ),
           )
@@ -3619,13 +4159,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               className: 'dsh-tg-linkbtn',
               disabled: initBusy,
               onClick: () => { setWizardOpen(false); setInitDrafts({}); setInitLastGov({}); },
-            }, '取消并返回')
+            }, t("取消并返回"))
           : h('button', {
               type: 'button',
               className: 'dsh-tg-linkbtn',
               disabled: initBusy,
               onClick: () => void skipWizard(),
-            }, '跳过，直接进入高级配置')
+            }, t("跳过，直接进入高级配置"))
 
         const stepPill = (number, label, done) => h('button', {
           type: 'button',
@@ -3649,41 +4189,41 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
           h('div', { className: 'dsh-tg-wiz-head' },
             h('div', null,
-              h('h3', { className: 'dsh-tg-wiz-title', id: 'dsh-tg-wiz-title' }, reentry ? '工具治理 · 重新运行初始化向导' : '工具治理 · 初始化向导'),
+              h('h3', { className: 'dsh-tg-wiz-title', id: 'dsh-tg-wiz-title' }, reentry ? t("工具治理 · 重新运行初始化向导") : t("工具治理 · 初始化向导")),
               h('p', { className: 'dsh-tg-wiz-sub' }, reentry
-                ? '已按当前保存策略预填；取消不会改动现有配置。'
-                : '安装后默认零干预，完成以下 3 步盘点与选择后才会写入配置并生效。'),
+                ? t("已按当前保存策略预填；取消不会改动现有配置。")
+                : t("安装后默认零干预，完成以下 3 步盘点与选择后才会写入配置并生效。")),
             ),
             exitButton,
           ),
-          h('div', { className: 'dsh-tg-wiz-steps', role: 'navigation', 'aria-label': '初始化步骤' },
-            stepPill(1, '环境盘点', scanned && wizardStep > 1),
-            stepPill(2, '初始策略', wizardStep > 2),
-            stepPill(3, '确认生效', false),
+          h('div', { className: 'dsh-tg-wiz-steps', role: 'navigation', 'aria-label': t("初始化步骤") },
+            stepPill(1, t("环境盘点"), scanned && wizardStep > 1),
+            stepPill(2, t("初始策略"), wizardStep > 2),
+            stepPill(3, t("确认生效"), false),
           ),
           body,
           h('div', { className: 'dsh-tg-wiz-footer' },
             wizardStep === 1
-              ? h('span', { style: styles.dim }, '第 1 / 3 步 · 环境盘点')
+              ? h('span', { style: styles.dim }, t("第 1 / 3 步 · 环境盘点"))
               : h('button', {
                   type: 'button',
                   className: btnClass(),
                   disabled: initBusy,
                   onClick: () => setWizardStep(wizardStep - 1),
-                }, '← 上一步'),
+                }, t("← 上一步")),
             wizardStep === 3
               ? h('button', {
                   type: 'button',
                   className: btnClass('primary'),
                   disabled: initBusy,
                   onClick: () => commitInit(),
-                }, initBusy ? '保存中…' : (reentry ? '保存并更新配置' : '初始化并启用'))
+                }, initBusy ? t("保存中…") : (reentry ? t("保存并更新配置") : t("初始化并启用")))
               : h('button', {
                   type: 'button',
                   className: btnClass('primary'),
                   disabled: initBusy || (wizardStep === 1 && !scanned),
                   onClick: () => setWizardStep(wizardStep + 1),
-                }, wizardStep === 1 ? '下一步：选择初始策略 →' : '下一步：确认生效 →'),
+                }, wizardStep === 1 ? t("下一步：选择初始策略 →") : t("下一步：确认生效 →")),
           ),
         )
       }
@@ -3697,24 +4237,24 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         h('div',
           { style: styles.spread },
           h('div', { style: styles.row },
-            h('h3', { style: styles.title }, '工具治理'),
+            h('h3', { style: styles.title }, t("工具治理")),
             h('span', {
               style: styles.dim,
-              title: `采样自最近 ${data?.scan?.sessions ?? 0} 个会话`,
-            }, `${data?.scan?.toolCount ?? 0} 工具 · ${formatChars(data?.scan?.totalChars ?? 0)}字`),
+              title: t("采样自最近 {p0} 个会话", { p0: data?.scan?.sessions ?? 0 }),
+            }, t("{p0} 工具 · {p1}字", { p0: data?.scan?.toolCount ?? 0, p1: formatChars(data?.scan?.totalChars ?? 0) })),
             // A refresh that only disables a menu item is invisible; the header
             // states what is happening without stealing focus.
             state.status === 'refreshing'
-              ? h('span', { className: 'dsh-tg-badge', role: 'status', 'aria-live': 'polite' }, '刷新中…')
+              ? h('span', { className: 'dsh-tg-badge', role: 'status', 'aria-live': 'polite' }, t("刷新中…"))
               : null,
           ),
           h('div', { style: styles.row },
-            h('button', { type: 'button', className: btnClass(), disabled: busy, onClick: () => void rescan() }, '扫描工具'),
+            h('button', { type: 'button', className: btnClass(), disabled: busy, onClick: () => void rescan() }, t("扫描工具")),
             h('div', { className: 'dsh-tg-more-wrap', ref: moreRef },
               h('button', {
                 type: 'button',
                 className: btnClass(),
-                'aria-label': '更多操作',
+                'aria-label': t("更多操作"),
                 id: 'dsh-tg-more-btn',
                 'aria-haspopup': 'menu',
                 'aria-controls': 'dsh-tg-more-menu',
@@ -3729,7 +4269,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                       className: 'dsh-tg-more-item',
                       disabled: busy || state.status === 'refreshing',
                       onClick: () => { setMoreOpen(false); void load() },
-                    }, '刷新状态'),
+                    }, t("刷新状态")),
                     h('button', {
                       type: 'button',
                       role: 'menuitem',
@@ -3742,14 +4282,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         setInitLastGov({})
                         setJumpSummary(false)
                       },
-                    }, '重新运行初始化向导'),
+                    }, t("重新运行初始化向导")),
                     close
                       ? h('button', {
                           type: 'button',
                           role: 'menuitem',
                           className: 'dsh-tg-more-item',
                           onClick: () => { setMoreOpen(false); close() },
-                        }, '关闭面板')
+                        }, t("关闭面板"))
                       : null,
                   )
                 : null,
@@ -3762,19 +4302,19 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           : null,
         !configExists
           ? h('div', { style: { ...styles.alert(TOKEN.warn), display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-              h('span', { style: { flex: '1 1 auto' } }, '已跳过初始化且尚未保存配置（tool-governance.json 不存在），所有预设仍保持直通零干预。'),
+              h('span', { style: { flex: '1 1 auto' } }, t("已跳过初始化且尚未保存配置，所有预设仍保持直通零干预。")),
               h('button', {
                 type: 'button',
                 className: 'dsh-tg-linkbtn',
                 onClick: () => { setWizardOpen(true); setWizardStep(scanned ? 2 : 1); setInitDrafts({}); setInitLastGov({}); },
-              }, '启动向导'))
+              }, t("启动向导")))
           : null,
         message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
 
         h('div', {
           className: 'dsh-tg-top-tabs',
           role: 'tablist',
-          'aria-label': '主视图',
+          'aria-label': t("主视图"),
           onKeyDown: tablistKeyHandler(TOP_TAB_IDS, topTab, setTopTab),
         },
           h('button', {
@@ -3788,8 +4328,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             className: 'dsh-tg-top-tab',
             onClick: () => setTopTab('config'),
           },
-            '策略',
-            anyDirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '存在未保存改动' }) : null,
+            t("策略"),
+            anyDirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("存在未保存改动") }) : null,
           ),
           h('button', {
             type: 'button',
@@ -3801,7 +4341,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             tabIndex: topTab === 'stats' ? 0 : -1,
             className: 'dsh-tg-top-tab',
             onClick: () => setTopTab('stats'),
-          }, '统计'),
+          }, t("统计")),
         ),
 
         topTab === 'stats'
@@ -3810,17 +4350,17 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               h(React.Fragment, null,
         scopeBar,
         preset === undefined
-          ? h('div', { style: styles.alert(TOKEN.warn) }, '没有可用的预设。')
+          ? h('div', { style: styles.alert(TOKEN.warn) }, t("没有可用的预设。"))
           : preset.stalePreset
             ? h('div', { style: styles.alert(TOKEN.warn) },
-                h('div', null, `预设「${presetLabel(preset)}」已不在当前注册表中，其配置不参与任何裁剪。`),
+                h('div', null, t("预设「{p0}」已不在当前注册表中，其配置不参与任何裁剪。", { p0: presetLabel(preset) })),
                 h('div', { style: styles.row },
                   h('button', {
                     type: 'button',
                     className: btnClass(),
                     disabled: busy,
                     onClick: () => void cleanStale(),
-                  }, '清理该预设的残留配置'),
+                  }, t("清理该预设的残留配置")),
                 ),
               )
             : h(React.Fragment, null,
@@ -3829,8 +4369,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             // not load it and that the statistics are a projection.
             preset.broken === true
               ? h('div', { style: styles.alert(TOKEN.warn), role: 'status' },
-                  h('div', null, `预设「${presetLabel(preset)}」的注册记录已损坏，宿主不会加载它。`),
-                  h('div', { style: styles.dim }, '下方策略仍可编辑与保存，但只有在预设恢复后才会生效；统计页该行的数字为推算值，不代表实际生效。'),
+                  h('div', null, t("预设「{p0}」的注册记录已损坏，宿主不会加载它。", { p0: presetLabel(preset) })),
+                  h('div', { style: styles.dim }, t("下方策略仍可编辑与保存，但只有在预设恢复后才会生效；统计页该行的数字为推算值，不代表实际生效。")),
                 )
               : null,
             draft.mode === 'governance'
@@ -3840,7 +4380,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                       h('div', {
                         className: 'dsh-tg-subtabs',
                         role: 'tablist',
-                        'aria-label': '治理子视图',
+                        'aria-label': t("治理子视图"),
                         onKeyDown: tablistKeyHandler(SUB_TAB_IDS, subTab, id => {
                           setSubTab(id)
                           if (id === 'slim' && pendingSlimRows.length > 0) setSlimFilter('pending')
@@ -3856,8 +4396,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                           className: 'dsh-tg-subtab',
                           onClick: () => setSubTab('policy'),
                         },
-                          '工具列表',
-                          dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '策略未保存' }) : null,
+                          t("工具列表"),
+                          dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("策略未保存") }) : null,
                         ),
                         h('button', {
                           type: 'button',
@@ -3872,9 +4412,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                             if (pendingSlimRows.length > 0) setSlimFilter('pending')
                           },
                         },
-                          `精简描述（${slimEligibleRows.length}）`,
+                          t("精简描述（{p0}）", { p0: slimEligibleRows.length }),
                           pendingSlimRows.length > 0
-                            ? h('span', { style: { ...styles.badge(TOKEN.warn), marginLeft: '4px' } }, `待补 ${pendingSlimRows.length}`)
+                            ? h('span', { style: { ...styles.badge(TOKEN.warn), marginLeft: '4px' } }, t("待补 {p0}", { p0: pendingSlimRows.length }))
                             : null,
                         ),
                         h('button', {
@@ -3887,11 +4427,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                           className: 'dsh-tg-subtab',
                           onClick: () => setSubTab('summaries'),
                         },
-                          `按需目录（${deferredSaved.length}）`,
-                          activeSummaryDirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '摘要未保存' }) : null,
+                          t("按需目录（{p0}）", { p0: deferredSaved.length }),
+                          activeSummaryDirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("摘要未保存") }) : null,
                         ),
                       ),
-                      h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, '查看统计 →'),
+                      h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, t("查看统计 →")),
                     ),
                     compactSummary,
                   ),
@@ -3900,7 +4440,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         style: styles.alert(TOKEN.warn),
                         role: 'status',
                         'data-resident-soft-cap': 'true',
-                      }, `提示：当前常驻暴露工具数为 ${liveMetrics.residentCount} 项（超过 ${SPARSE_MODEL_RESIDENT_SOFT_CAP} 项建议值），可能影响稀疏/轻量模型的选工具精度；该提示不阻断保存，可直接保存或将低频工具设为「按需」。`)
+                      }, t("提示：当前常驻暴露工具数为 {p0} 项（超过 {p1} 项建议值），可能影响稀疏/轻量模型的选工具精度；该提示不阻断保存，可直接保存或将低频工具设为「按需」。", { p0: liveMetrics.residentCount, p1: SPARSE_MODEL_RESIDENT_SOFT_CAP }))
                     : null,
                   policyView,
                   slimView,
@@ -3911,25 +4451,25 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             draft.mode === 'preset-only'
               ? h('div', { style: styles.card },
                   preset.presetUnsupported
-                    ? h('div', { style: styles.alert(TOKEN.warn) }, '该预设使用 PTC 根：无法枚举预设自带绑定，已降级为不裁剪。')
+                    ? h('div', { style: styles.alert(TOKEN.warn) }, t("该预设使用 PTC 根：无法枚举预设自带绑定，已降级为不裁剪。"))
                     : null,
                   modeStats !== undefined
                     ? h('div', { className: 'dsh-tg-summary-strip' },
                         h('span', null,
-                          '保留定义 ', h('strong', null, formatChars(modeStats.residentChars)),
-                          ' · 将屏蔽 ', h('strong', null, String(residue.blocked.length)), ' 个全局工具（去重后）',
-                          ' · 净节省 ', h('strong', null, `${Math.round(modeStats.netSaving * 100)}%`),
+                          t("保留定义"), h('strong', null, formatChars(modeStats.residentChars)),
+                          t("· 将屏蔽"), h('strong', null, String(residue.blocked.length)), t("个全局工具（去重后）"),
+                          t("· 净节省"), h('strong', null, `${Math.round(modeStats.netSaving * 100)}%`),
                         ),
-                        h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, '详细统计 →'),
+                        h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, t("详细统计 →")),
                       )
                     : null,
                   h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, '预设自带工具（只读）'),
-                    h('span', { style: styles.dim }, `${preset.presetOwn.length} 个，始终保留`),
+                    h('span', { style: { fontWeight: 600 } }, t("预设自带工具（只读）")),
+                    h('span', { style: styles.dim }, t("{p0} 个，始终保留", { p0: preset.presetOwn.length })),
                   ),
                   h(Chips, { items: preset.presetOwn }),
                   h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, '额外保留（keep）'),
+                    h('span', { style: { fontWeight: 600 } }, t("额外保留")),
                   ),
                   h(Chips, {
                     items: draft.keep,
@@ -3939,19 +4479,19 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     h('input', {
                       className: 'dsh-tg-input',
                       style: { flex: '1 1 160px' },
-                      placeholder: '输入工具名',
-                      'aria-label': '添加额外保留工具名',
+                      placeholder: t("输入工具名"),
+                      'aria-label': t("添加额外保留工具名"),
                       value: keepInput,
                       onChange: event => setKeepInput(event.target.value),
                       onKeyDown: event => {
                         if (event.key === 'Enter') addKeep(event.currentTarget.value)
                       },
                     }),
-                    h('button', { type: 'button', className: btnClass(), onClick: () => addKeep(keepInput) }, '添加'),
-                    h('span', { style: styles.dim }, '支持逐个工具名'),
+                    h('button', { type: 'button', className: btnClass(), onClick: () => addKeep(keepInput) }, t("添加")),
+                    h('span', { style: styles.dim }, t("支持逐个工具名")),
                   ),
                   h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, '前缀保留（keepPrefixes）'),
+                    h('span', { style: { fontWeight: 600 } }, t("前缀保留")),
                   ),
                   h(Chips, {
                     items: draft.keepPrefixes,
@@ -3961,68 +4501,68 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     h('input', {
                       className: 'dsh-tg-input',
                       style: { flex: '1 1 160px' },
-                      placeholder: '例如 maid_ 或 mcp__github__',
-                      'aria-label': '添加前缀保留',
+                      placeholder: t("例如 maid_ 或 mcp__github__"),
+                      'aria-label': t("添加前缀保留"),
                       value: prefixInput,
                       onChange: event => setPrefixInput(event.target.value),
                       onKeyDown: event => {
                         if (event.key === 'Enter') addPrefix(event.currentTarget.value)
                       },
                     }),
-                    h('button', { type: 'button', className: btnClass(), onClick: () => addPrefix(prefixInput) }, '添加'),
-                    h('span', { style: styles.dim }, '按前缀保留一组工具'),
+                    h('button', { type: 'button', className: btnClass(), onClick: () => addPrefix(prefixInput) }, t("添加")),
+                    h('span', { style: styles.dim }, t("按前缀保留一组工具")),
                   ),
                   h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, '将被屏蔽'),
-                    h('span', { style: styles.dim }, `${residue.blocked.length} / ${residue.total} 个可裁剪全局工具`),
+                    h('span', { style: { fontWeight: 600 } }, t("将被屏蔽")),
+                    h('span', { style: styles.dim }, t("{p0} / {p1} 个可裁剪全局工具", { p0: residue.blocked.length, p1: residue.total })),
                   ),
-                  h('p', { style: styles.hint }, `屏蔽列表：${residue.blocked.map(row => row.name).join(', ') || '无'}。已纳入 keepPrefixes 前缀并去重；改动对主会话与同预设子代理同时生效。`),
+                  h('p', { style: styles.hint }, t("屏蔽列表：{p0}。已纳入前缀保留规则并去重；改动对主会话与同预设子代理同时生效。", { p0: residue.blocked.map(row => row.name).join(', ') || t('无') })),
                 )
               : null,
 
             draft.mode === 'passthrough'
               ? h('div', { style: styles.card },
-                  h('p', { style: styles.hint }, '直通模式不注册装载器、不改写提示、不裁剪工具；该预设不写入任何工具状态。'),
+                  h('p', { style: styles.hint }, t("直通模式不注册装载器、不改写提示、不裁剪工具；该预设不写入任何工具状态。")),
                   h('p', { style: styles.hint },
-                    `当前预计首轮工具定义约 ${formatChars(modeStats?.residentChars ?? 0)} 字符`,
-                    `（另含内置自管 ${modeStats?.upstreamCount ?? 0} 项）。`),
+                    t("当前预计首轮工具定义约 {p0} 字符", { p0: formatChars(modeStats?.residentChars ?? 0) }),
+                    t("（另含内置自管 {p0} 项）。", { p0: modeStats?.upstreamCount ?? 0 })),
                   h('div', { style: styles.row },
                     h('button', {
                       type: 'button',
                       className: 'dsh-tg-linkbtn',
                       onClick: () => jumpToStats(preset.id),
-                    }, '在「统计」中查看该预设占用分布 →')),
+                    }, t("在「统计」中查看该预设占用分布 →"))),
                 )
               : null,
 
             h('details', { className: 'dsh-tg-details' },
               h('summary', null,
-                h('span', { className: 'dsh-tg-details-title', title: policyPath }, `查看配置文件 · ${policyPath}`),
+                h('span', { className: 'dsh-tg-details-title', title: policyPath }, t("查看配置文件 · {p0}", { p0: policyPath })),
                 h('span', {
                   style: { ...styles.dim, flexShrink: 0 },
-                  title: data?.config?.updatedAt ? `UTC 完整时间：${data.config.updatedAt}` : undefined,
+                  title: data?.config?.updatedAt ? t("UTC 完整时间：{p0}", { p0: data.config.updatedAt }) : undefined,
                 }, configExists
-                  ? (data?.config?.updatedAt ? `已保存 ${formatSavedAt(data.config.updatedAt)}` : '已保存')
-                  : '尚未保存配置'),
+                  ? (data?.config?.updatedAt ? t("已保存 {p0}", { p0: formatSavedAt(data.config.updatedAt) }) : t("已保存"))
+                  : t("尚未保存配置")),
               ),
               h('div', { style: { ...styles.dim, wordBreak: 'break-all' } }, policyPath),
               h('pre', { className: 'dsh-tg-pre' }, JSON.stringify({ [preset.id]: draft }, null, 2)),
             ),
 
             activeDirty
-              ? h('div', { className: 'dsh-tg-float-bar', role: 'region', 'aria-label': '未保存改动操作条' },
+              ? h('div', { className: 'dsh-tg-float-bar', role: 'region', 'aria-label': t("未保存改动操作条") },
                   h('div', { style: styles.row },
                     h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true }),
                     h('span', { style: { fontSize: '12px', fontWeight: 500 } },
                       inSummaryView
-                        ? '目录未保存'
+                        ? t("目录未保存")
                         : pendingSlimRows.length > 0
-                          ? `策略未保存 · 还有 ${pendingSlimRows.length} 项精简待补文案`
+                          ? t("策略未保存 · 还有 {p0} 项精简待补文案", { p0: pendingSlimRows.length })
                           : slimDraftDirty && !dirty
-                            ? '精简草稿未保存'
+                            ? t("精简草稿未保存")
                             : dirty && slimDraftDirty
-                              ? '策略与精简草稿未保存'
-                              : '策略未保存'),
+                              ? t("策略与精简草稿未保存")
+                              : t("策略未保存")),
                   ),
                   h('div', { style: styles.row },
                     firstOtherDirty !== undefined
@@ -4030,9 +4570,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                           type: 'button',
                           className: 'dsh-tg-linkbtn',
                           disabled: summaryBusy || slimBusy || busy,
-                          title: `切换到「${presetLabel(firstOtherDirty)}」处理它的未保存草稿`,
+                          title: t("切换到「{p0}」处理它的未保存草稿", { p0: presetLabel(firstOtherDirty) }),
                           onClick: () => switchPreset(firstOtherDirty.id),
-                        }, `另有 ${otherDirty} 个预设未保存 →`)
+                        }, t("另有 {p0} 个预设未保存 →", { p0: otherDirty }))
                       : null,
                     h('button', {
                       type: 'button',
@@ -4042,38 +4582,38 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         if (inSummaryView) summaryActions.current?.discard?.()
                         else discardPolicy()
                       },
-                    }, '撤销'),
+                    }, t("撤销")),
                     !inSummaryView && pendingSlimRows.length > 0
                       ? (subTab === 'slim'
                           ? h('button', {
                               type: 'button',
                               className: btnClass('primary'),
                               disabled: busy || slimBusy || !pendingSlimAllValid,
-                              title: pendingSlimAllValid ? '一次性保存所有待补精简文案并提交当前策略' : '请先为全部待补齐工具填写或起草合法长度的精简文案',
+                              title: pendingSlimAllValid ? t("一次性保存所有待补精简文案并提交当前策略") : t("请先为全部待补齐工具填写或起草合法长度的精简文案"),
                               onClick: () => void saveSlimEntries(pendingSlimRows, { alsoCommitPolicy: true }),
-                            }, slimBusy ? '保存中…' : '保存文案并生效策略')
+                            }, slimBusy ? t("保存中…") : t("保存文案并生效策略"))
                           : h('button', {
                               type: 'button',
                               className: btnClass('primary'),
                               disabled: busy || slimBusy,
                               // The block has an alternative the user may not
                               // know about: undoing those rows needs no copy.
-                              title: '补齐这些工具的精简文案后即可保存策略；也可以把对应工具改回「常驻」或「按需」，同样能解除阻塞',
+                              title: t("补齐这些工具的精简文案后即可保存策略；也可以把对应工具改回「常驻」或「按需」，同样能解除阻塞"),
                               onClick: () => openPendingSlim(),
-                            }, `去补齐 ${pendingSlimRows.length} 条精简文案 →`))
+                            }, t("去补齐 {p0} 条精简文案 →", { p0: pendingSlimRows.length })))
                       : null,
                     h('button', {
                       type: 'button',
                       className: btnClass(!inSummaryView && pendingSlimRows.length > 0 ? undefined : 'primary'),
                       disabled: inSummaryView ? summaryBusy : (busy || slimBusy || pendingSlimRows.length > 0),
                       title: !inSummaryView && pendingSlimRows.length > 0
-                        ? `需先补齐 ${pendingSlimRows.length} 条精简文案后再保存策略`
+                        ? t("需先补齐 {p0} 条精简文案后再保存策略", { p0: pendingSlimRows.length })
                         : undefined,
                       onClick: () => {
                         if (inSummaryView) summaryActions.current?.save?.()
                         else void save()
                       },
-                    }, (inSummaryView ? summaryBusy : busy) ? '保存中…' : (inSummaryView ? '保存目录' : '保存')),
+                    }, (inSummaryView ? summaryBusy : busy) ? t("保存中…") : (inSummaryView ? t("保存目录") : t("保存"))),
                   ),
                 )
               : null,
@@ -4141,7 +4681,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         }
         const leftovers = deferred.filter(item => !seen.has(item.name))
         if (leftovers.length > 0) {
-          out.push({ id: 'other', name: '其他工具', builtin: false, defaultHint: '', items: leftovers })
+          out.push({ id: 'other', name: t("其他工具"), builtin: false, defaultHint: '', items: leftovers })
         }
         return out
       }, [deferred, preset?.tools, preset?.clusters])
@@ -4252,7 +4792,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           setPlan(nextPlan)
           if (typeof onPlanChange === 'function') onPlanChange(nextPlan)
           const warnings = []
-          if (data?.corrupt === true) warnings.push('摘要覆盖表损坏或版本不兼容，当前未加载任何覆盖。')
+          if (data?.corrupt === true) warnings.push(t("摘要覆盖表损坏或版本不兼容，当前未加载任何覆盖。"))
           for (const warning of Array.isArray(data?.warnings) ? data.warnings : []) {
             if (typeof warning === 'string' && warning.length > 0) warnings.push(warning)
           }
@@ -4261,7 +4801,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         } catch (error) {
           if (alive.current) {
             setStatus('error')
-            setMessage({ tone: 'error', text: `摘要覆盖表读取失败：${String(error?.message ?? error)}` })
+            setMessage({ tone: 'error', text: t("摘要覆盖表读取失败：{p0}", { p0: String(error?.message ?? error) }) })
           }
         }
       }, [onPlanChange])
@@ -4303,11 +4843,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           setMessage({
             tone: 'ok',
             text: data?.reset === true
-              ? `起草模型已重置为「${fallback}」。`
-              : `起草模型已改为 ${data?.route?.provider ?? effectivePlan.provider} / ${data?.route?.model ?? effectivePlan.model}。`,
+              ? t("起草模型已重置为「{p0}」。", { p0: fallback })
+              : t("起草模型已改为 {p0} / {p1}。", { p0: data?.route?.provider ?? effectivePlan.provider, p1: data?.route?.model ?? effectivePlan.model }),
           })
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `保存起草模型失败：${String(error?.message ?? error)}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("保存起草模型失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setRouting(false)
         }
@@ -4329,11 +4869,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const spec = data?.spec ?? {}
           setMessage({
             tone: 'ok',
-            text: `摘要挡位已改为「${spec.label ?? tier}」：${spec.max ?? '?'} 字以内，${spec.batch ?? '?'} 条/批，maxTokens ${spec.maxTokens ?? '?'}。`
-              + '下一次起草按新挡位执行，已保存的摘要与当前会话目录不变。',
+            text: t("摘要挡位已改为「{p0}」：{p1} 字以内，{p2} 条/批，maxTokens {p3}。", { p0: spec.label ?? tier, p1: spec.max ?? '?', p2: spec.batch ?? '?', p3: spec.maxTokens ?? '?' })
+              + t("下一次起草按新挡位执行，已保存的摘要与当前会话目录不变。"),
           })
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `保存挡位失败：${String(error?.message ?? error)}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("保存挡位失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setRouting(false)
         }
@@ -4357,7 +4897,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         const pending = deferred.filter(item => !drafts[item.name] && !overrides[item.name]).map(item => item.name)
         const targetSet = new Set(pending.length > 0 ? pending : deferred.map(item => item.name))
         if (targetSet.size === 0) {
-          setMessage({ tone: 'warn', text: '当前预设没有可起草的工具。' })
+          setMessage({ tone: 'warn', text: t("当前预设没有可起草的工具。") })
           return
         }
         // Pack batches along cluster boundaries so tools of the same cluster
@@ -4438,11 +4978,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           setMessage(filled > 0 || filledClusters > 0
             ? {
                 tone: 'ok',
-                text: `已起草 ${filled} 条工具摘要${filledClusters > 0 ? `与 ${filledClusters} 条簇导语` : ''}${pending.length > 0 ? '' : '（含已覆盖项，已重新生成）'}，逐条确认后保存。`,
+                text: t("已起草 {p0} 条工具摘要{p1}{p2}，逐条确认后保存。", { p0: filled, p1: filledClusters > 0 ? t('与 {p0} 条簇导语', { p0: filledClusters }) : '', p2: pending.length > 0 ? '' : t('（含已覆盖项，已重新生成）') }),
               }
-            : { tone: 'warn', text: '没有可起草的条目，或模型未返回文本。' })
+            : { tone: 'warn', text: t("没有可起草的条目，或模型未返回文本。") })
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `起草失败：${String(error?.message ?? error)}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("起草失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) {
             setDrafting(false)
@@ -4469,12 +5009,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const text = data?.drafts?.[name]
           if (typeof text === 'string' && text.length > 0) {
             updateDrafts(previous => ({ ...previous, [name]: text }))
-            setMessage({ tone: 'ok', text: `已重起草「${name}」，确认后保存。` })
+            setMessage({ tone: 'ok', text: t("已重起草「{p0}」，确认后保存。", { p0: name }) })
           } else {
-            setMessage({ tone: 'warn', text: `模型没有返回「${name}」的文本，该行保持不变。` })
+            setMessage({ tone: 'warn', text: t("模型没有返回「{p0}」的文本，该行保持不变。", { p0: name }) })
           }
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `重起草失败：${String(error?.message ?? error)}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("重起草失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) {
             setDrafting(false)
@@ -4511,12 +5051,12 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               return next
             })
             updateClusterDrafts(previous => ({ ...previous, [group.id]: truncateCodePoints(text, 80) }))
-            setMessage({ tone: 'ok', text: `已重起草「${group.name}」簇导语，确认后保存。` })
+            setMessage({ tone: 'ok', text: t("已重起草「{p0}」簇导语，确认后保存。", { p0: group.name }) })
           } else {
-            setMessage({ tone: 'warn', text: `模型没有返回「${group.name}」的簇导语，当前内容保持不变。` })
+            setMessage({ tone: 'warn', text: t("模型没有返回「{p0}」的簇导语，当前内容保持不变。", { p0: group.name }) })
           }
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `重起草簇导语失败：${String(error?.message ?? error)}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("重起草簇导语失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) {
             setDrafting(false)
@@ -4557,13 +5097,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           setMessage({
             tone: 'ok',
             text: changedCount === 0 && removedCount === 0
-              ? '没有需要保存的改动。'
-              : `已保存目录覆盖（修改 ${changedCount} 项，删除 ${removedCount} 项）；当前会话目录保持冻结，新会话生效。`,
+              ? t("没有需要保存的改动。")
+              : t("已保存目录覆盖（修改 {p0} 项，删除 {p1} 项）；当前会话目录保持冻结，新会话生效。", { p0: changedCount, p1: removedCount }),
           })
           // Re-read /state so the catalog preview reflects the saved text.
           if (typeof onSaved === 'function') onSaved()
         } catch (error) {
-          if (alive.current) setMessage({ tone: 'error', text: `保存失败：${String(error?.message ?? error)}` })
+          if (alive.current) setMessage({ tone: 'error', text: t("保存失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setBusy(false)
         }
@@ -4590,7 +5130,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         updateResets({})
         updateClusterDrafts({})
         updateClusterResets({})
-        setMessage({ tone: 'warn', text: '已放弃目录摘要的未保存改动。' })
+        setMessage({ tone: 'warn', text: t("已放弃按需目录的未保存改动。") })
       }, [updateDrafts, updateResets, updateClusterDrafts, updateClusterResets])
 
       useEffect(() => {
@@ -4607,7 +5147,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         if (actionsRef !== null && typeof actionsRef === 'object') actionsRef.current = { save, discard, dirty }
       }, [actionsRef, save, discard, dirty])
 
-      if (status === 'loading') return h('p', { style: styles.hint }, '正在读取摘要覆盖表…')
+      if (status === 'loading') return h('p', { style: styles.hint }, t("正在读取摘要覆盖表…"))
       const warningBanner = loadWarnings.length === 0
         ? null
         : h('div', { style: styles.alert(TOKEN.warn) }, loadWarnings.join(' '))
@@ -4617,11 +5157,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         return h('div', { style: styles.card },
           message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
           h('div', { style: styles.row },
-            h('button', { type: 'button', className: btnClass(), onClick: () => { setStatus('loading'); void load() } }, '重试'),
+            h('button', { type: 'button', className: btnClass(), onClick: () => { setStatus('loading'); void load() } }, t("重试")),
           ),
         )
       }
-      if (deferred.length === 0) return h('div', null, warningBanner, h('p', { style: styles.hint }, '当前预设没有已保存的按需披露工具，目录为空。'))
+      if (deferred.length === 0) return h('div', null, warningBanner, h('p', { style: styles.hint }, t("当前预设没有已保存的按需披露工具，按需目录为空。")))
 
       const queryTerm = query.trim().toLowerCase()
       const overriddenCount = deferred.filter(item => valueOf(item.name).trim() !== factoryText(item.name)).length
@@ -4677,32 +5217,32 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           renderSearchBox({
             value: query,
             onChange: setQuery,
-            placeholder: '搜索工具、簇名或摘要…',
-            ariaLabel: '搜索按需目录工具',
+            placeholder: t("搜索工具、簇名或摘要…"),
+            ariaLabel: t("搜索按需目录工具"),
           }),
           h('select', {
             className: 'dsh-tg-select',
-            'aria-label': '按目录状态筛选',
+            'aria-label': t("按目录状态筛选"),
             value: filter,
             onChange: event => {
               setFilter(event.target.value)
               setExpandedRows({})
             },
           },
-            h('option', { value: 'all' }, `全部按需（${deferred.length}）`),
-            h('option', { value: 'overridden' }, `已覆盖（${overriddenCount}）`),
-            h('option', { value: 'factory' }, `出厂默认（${deferred.length - overriddenCount}）`),
-            h('option', { value: 'dirty' }, `未保存改动（${dirtyItemCount}）`),
+            h('option', { value: 'all' }, t("全部按需（{p0}）", { p0: deferred.length })),
+            h('option', { value: 'overridden' }, t("已覆盖（{p0}）", { p0: overriddenCount })),
+            h('option', { value: 'factory' }, t("出厂默认（{p0}）", { p0: deferred.length - overriddenCount })),
+            h('option', { value: 'dirty' }, t("未保存改动（{p0}）", { p0: dirtyItemCount })),
           ),
           h('button', {
             type: 'button',
             className: btnClass(),
             disabled: busy || drafting || routing || effectivePlan.enabled !== true,
-            title: effectivePlan.enabled === true ? `用 ${effectivePlan.provider} / ${effectivePlan.model} 批量起草（含簇导语）` : (effectivePlan.reason ?? '起草不可用'),
+            title: effectivePlan.enabled === true ? t("用 {p0} / {p1} 批量起草（含簇导语）", { p0: effectivePlan.provider, p1: effectivePlan.model }) : (effectivePlan.reason ?? t("起草不可用")),
             onClick: () => void draftAll(),
           }, drafting
-            ? `起草中（${progress?.current ?? 1}/${progress?.total ?? 1} 批）…`
-            : effectivePlan.enabled === true ? `批量 AI 起草（${batchDraftCount}）` : '起草不可用'),
+            ? t("起草中（{p0}/{p1} 批）…", { p0: progress?.current ?? 1, p1: progress?.total ?? 1 })
+            : effectivePlan.enabled === true ? t("批量 AI 起草（{p0}）", { p0: batchDraftCount }) : t("起草不可用")),
           h('button', {
             type: 'button',
             className: btnClass(),
@@ -4712,30 +5252,30 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               updateResets(Object.fromEntries(deferred.map(item => [item.name, true])))
               updateClusterDrafts({})
               updateClusterResets(Object.fromEntries(deferredClusterIds.map(id => [id, true])))
-              setMessage({ tone: 'warn', text: '已在草稿中恢复出厂摘要与默认簇导语，点击「保存目录」后落盘。' })
+              setMessage({ tone: 'warn', text: t("已在草稿中恢复出厂摘要与默认簇导语，点击「保存目录」后落盘。") })
             },
-          }, '恢复出厂'),
+          }, t("恢复出厂")),
         ),
         h('div', { className: 'dsh-tg-config-strip' },
           h('div', { className: 'dsh-tg-field-atom' },
-            h('span', null, '摘要挡位'),
-            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '摘要挡位' },
+            h('span', null, t("摘要挡位")),
+            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("摘要挡位") },
               tierPlan.tiers.map(spec => h('button', {
                 key: spec.id,
                 type: 'button',
                 className: 'dsh-tg-seg-btn',
                 'aria-pressed': tierPlan.active === spec.id,
                 disabled: busy || drafting || routing,
-                title: `${spec.max} 字以内 · ${spec.batch} 条/批 · maxTokens ${spec.maxTokens}`,
+                title: t("{p0} 字以内 · {p1} 条/批 · maxTokens {p2}", { p0: spec.max, p1: spec.batch, p2: spec.maxTokens }),
                 onClick: () => void chooseTier(spec.id),
               }, spec.label))),
-            h('span', { style: styles.dim }, `${tierPlan.spec.max} 字以内 · ${tierPlan.spec.batch} 条/批`),
+            h('span', { style: styles.dim }, t("{p0} 字以内 · {p1} 条/批", { p0: tierPlan.spec.max, p1: tierPlan.spec.batch })),
           ),
           renderDraftModelSelect({
             plan: effectivePlan,
             routing,
             disabled: busy || drafting,
-            ariaLabel: '起草摘要使用的模型',
+            ariaLabel: t("起草摘要使用的模型"),
             onChange: event => void chooseRoute(event),
           }),
           h('div', { className: 'dsh-tg-field-atom' },
@@ -4744,7 +5284,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               className: 'dsh-tg-linkbtn',
               'aria-expanded': previewOpen,
               onClick: () => setPreviewOpen(previous => !previous),
-            }, previewOpen ? '收起预览' : `目录预览（${catalog?.chars ?? 0} 字）`),
+            }, previewOpen ? t("收起预览") : t("目录预览（{p0} 字）", { p0: catalog?.chars ?? 0 })),
             visibleDeferredItems.length > 0
               ? h(React.Fragment, null,
                   h('span', { className: 'dsh-tg-vsep', 'aria-hidden': true }),
@@ -4752,31 +5292,31 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     type: 'button',
                     className: 'dsh-tg-linkbtn',
                     onClick: toggleExpandAllSummaries,
-                  }, anySummaryExpanded ? '全部收起' : '全部展开'),
+                  }, anySummaryExpanded ? t("全部收起") : t("全部展开")),
                 )
               : null,
           ),
         ),
         effectivePlan.enabled !== true
-          ? h('p', { style: styles.hint }, `模型起草当前不可用：${effectivePlan.reason ?? '未知原因'}。手写摘要不受影响。`)
+          ? h('p', { style: styles.hint }, t("模型起草当前不可用：{p0}。手写摘要不受影响。", { p0: effectivePlan.reason ?? t('未知原因') }))
           : null,
         routeGroups.length === 0
           ? h('p', { style: styles.hint }, effectivePlan.enabled === true
-            ? '未发现可选的模型目录，当前沿用已配置的路线；模型选择不可用。'
-            : '未发现可选的模型目录。')
+            ? t("未发现可选的模型目录，当前沿用已配置的路线；模型选择不可用。")
+            : t("未发现可选的模型目录。"))
           : null,
         message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
         previewOpen
           ? h('div', { style: styles.card },
               h('div', { style: { ...styles.row, justifyContent: 'space-between' } },
-                h('span', { style: { fontWeight: 600, fontSize: '12px' } }, `目录预览（新会话中模型收到的文本，${catalog?.chars ?? 0} 字符）`),
-                h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '目录预览显示方式' },
+                h('span', { style: { fontWeight: 600, fontSize: '12px' } }, t("目录预览（新会话中模型收到的文本，{p0} 字符）", { p0: catalog?.chars ?? 0 })),
+                h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("目录预览显示方式") },
                   h('button', {
                     type: 'button',
                     className: 'dsh-tg-seg-btn',
                     'aria-pressed': previewMode === 'raw',
                     onClick: () => setPreviewMode('raw'),
-                  }, '原文'),
+                  }, t("原文")),
                   h('button', {
                     type: 'button',
                     className: 'dsh-tg-seg-btn',
@@ -4789,16 +5329,16 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             )
           : null,
         h('div', { className: 'dsh-tg-sum-row dsh-tg-tool-head' },
-          h('span', { className: 'dsh-tg-col-head' }, '工具'),
-          h('span', { className: 'dsh-tg-col-head' }, '目录摘要（点击行展开编辑）'),
-          h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, '字数 / 来源'),
-          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, '操作'),
+          h('span', { className: 'dsh-tg-col-head' }, t("工具")),
+          h('span', { className: 'dsh-tg-col-head' }, t("按需目录摘要（点击行展开编辑）")),
+          h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, t("字数 / 来源")),
+          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("操作")),
         ),
         h('div', { className: 'dsh-tg-cluster-list' },
           visibleGroups.length === 0
             ? h('p', { style: styles.hint }, queryTerm.length > 0
-                ? '没有匹配当前搜索词的按需目录条目。'
-                : '当前筛选下没有按需目录条目。')
+                ? t("没有匹配当前搜索词的按需目录条目。")
+                : t("当前筛选下没有按需目录条目。"))
             : visibleGroups.map(group => {
                 // Same rule as the other two views: while searching every match
                 // starts expanded and a click persists into the idle state.
@@ -4828,11 +5368,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                       group.id !== 'other'
                         ? h('span', { style: { fontFamily: 'monospace', fontSize: '11px', opacity: 0.7 } }, group.id)
                         : null,
-                      h('span', { style: styles.dim }, `${group.items.length} 项`),
+                      h('span', { style: styles.dim }, t("{p0} 项", { p0: group.items.length })),
                     ),
                     group.id !== 'other'
                       ? h('span', { style: styles.badge(hintChanged ? TOKEN.warn : TOKEN.muted) },
-                          hintValue.trim().length > 0 ? (hintChanged ? '导语已改' : '内置导语') : '无导语')
+                          hintValue.trim().length > 0 ? (hintChanged ? t("导语已改") : t("内置导语")) : t("无导语"))
                       : null,
                   ),
                   isCollapsed
@@ -4840,13 +5380,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     : h(React.Fragment, null,
                         group.id !== 'other'
                           ? h('div', { className: 'dsh-tg-cluster-hint-inline' },
-                              h('span', { style: styles.dim }, '簇导语'),
+                              h('span', { style: styles.dim }, t("簇导语")),
                               h('input', {
                                 type: 'text',
                                 className: 'dsh-tg-input',
                                 value: hintValue,
-                                placeholder: group.defaultHint || '填写适用场景，如：需要调用该 MCP 扩展能力时加载',
-                                'aria-label': `${group.name} 的簇级导语`,
+                                placeholder: group.defaultHint || t("填写适用场景，如：需要调用该 MCP 扩展能力时加载"),
+                                'aria-label': t("{p0} 的簇级导语", { p0: group.name }),
                                 onChange: event => {
                                   const nextValue = truncateCodePoints(event.target.value, 80)
                                   updateClusterResets(previous => {
@@ -4859,18 +5399,18 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                 },
                               }),
                               h('span', { className: 'dsh-tg-num' },
-                                `${codePointLength(hintValue)}/80 · ${hintChanged ? '已改' : (group.builtin ? '内置' : '未填')}`),
+                                t("{p0}/80 · {p1}", { p0: codePointLength(hintValue), p1: hintChanged ? t('已改') : (group.builtin ? t('内置') : t('未填')) })),
                               h('button', {
                                 type: 'button',
                                 className: btnClass(),
                                 style: { padding: '2px 7px', fontSize: '11px' },
-                                'aria-label': `重起草 ${group.name} 的簇级导语`,
+                                'aria-label': t("重起草 {p0} 的簇级导语", { p0: group.name }),
                                 disabled: busy || drafting || routing || effectivePlan.enabled !== true,
                                 title: effectivePlan.enabled === true
-                                  ? `用 ${effectivePlan.provider} / ${effectivePlan.model} 重起草该簇导语（不改动工具摘要）`
-                                  : (effectivePlan.reason ?? '起草不可用'),
+                                  ? t("用 {p0} / {p1} 重起草该簇导语（不改动工具摘要）", { p0: effectivePlan.provider, p1: effectivePlan.model })
+                                  : (effectivePlan.reason ?? t("起草不可用")),
                                 onClick: () => void redraftClusterHint(group),
-                              }, '重起草'),
+                              }, t("重起草")),
                               h('button', {
                                 type: 'button',
                                 className: btnClass(),
@@ -4884,7 +5424,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                   })
                                   updateClusterResets(previous => ({ ...previous, [group.id]: true }))
                                 },
-                              }, '恢复默认'),
+                              }, t("恢复默认")),
                             )
                           : null,
                         group.items.map(item => {
@@ -4911,9 +5451,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                               h('span', {
                                 className: `dsh-tg-preview-line${val.trim().length === 0 ? ' is-empty' : ''}`,
                                 title: val,
-                              }, val.trim().length > 0 ? val : '暂无摘要，点击展开编辑…'),
+                              }, val.trim().length > 0 ? val : t("暂无摘要，点击展开编辑…")),
                               h('span', { className: 'dsh-tg-num' },
-                                `${codePointLength(val)}/120 · ${isMod ? '已改' : '出厂'}`),
+                                t("{p0}/120 · {p1}", { p0: codePointLength(val), p1: isMod ? t('已改') : t('出厂') })),
                               h('div', {
                                 className: 'dsh-tg-row-actions',
                                 onClick: event => event.stopPropagation(),
@@ -4924,21 +5464,21 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                   style: { padding: '2px 7px', fontSize: '11px' },
                                   disabled: busy || drafting || routing || effectivePlan.enabled !== true,
                                   title: effectivePlan.enabled === true
-                                    ? `用 ${effectivePlan.provider} / ${effectivePlan.model} 重起草这一条`
-                                    : (effectivePlan.reason ?? '起草不可用'),
+                                    ? t("用 {p0} / {p1} 重起草这一条", { p0: effectivePlan.provider, p1: effectivePlan.model })
+                                    : (effectivePlan.reason ?? t("起草不可用")),
                                   onClick: () => {
                                     setExpandedRows(previous => ({ ...previous, [item.name]: true }))
                                     void redraftOne(item.name)
                                   },
-                                }, '重起草'),
+                                }, t("重起草")),
                                 h('button', {
                                   type: 'button',
                                   className: btnClass(),
                                   style: { padding: '2px 7px', fontSize: '11px' },
-                                  'aria-label': `${expanded ? '收起' : '编辑'} ${item.name} 目录摘要`,
+                                  'aria-label': t("{p0} {p1} 的按需目录摘要", { p0: expanded ? t('收起') : t('编辑'), p1: item.name }),
                                   'aria-expanded': expanded,
                                   onClick: () => setExpandedRows(previous => ({ ...previous, [item.name]: !expanded })),
-                                }, expanded ? '收起' : '编辑'),
+                                }, expanded ? t("收起") : t("编辑")),
                               ),
                             ),
                             expanded
@@ -4947,7 +5487,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                     className: 'dsh-tg-textarea',
                                     rows: 2,
                                     value: val,
-                                    'aria-label': `${item.name} 的目录摘要`,
+                                    'aria-label': t("{p0} 的按需目录摘要", { p0: item.name }),
                                     onChange: event => updateDrafts(previous => ({
                                       ...previous,
                                       // `maxLength` counts UTF-16 units; the documented cap is code points.
@@ -4955,8 +5495,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                                     })),
                                   }),
                                   h('div', { style: styles.spread },
-                                    h('span', { style: styles.dim }, `出厂摘要：${factoryText(item.name) || '（无）'}`),
-                                    h('span', { className: 'dsh-tg-num' }, `${codePointLength(val)} / 120 码点`),
+                                    h('span', { style: styles.dim }, t("出厂摘要：{p0}", { p0: factoryText(item.name) || t('（无）') })),
+                                    h('span', { className: 'dsh-tg-num' }, t("{p0} / 120 字符", { p0: codePointLength(val) })),
                                   ),
                                 )
                               : null,
@@ -4972,12 +5512,22 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
     return {
       inject: ['slots'],
       apply(ctx) {
+        // Locale is optional: probing the service instead of injecting it keeps
+        // the panel mountable on a host build without it, where the Chinese
+        // source text renders as-is.
+        const locale = typeof ctx.get === 'function' ? ctx.get('locale') : undefined
+        if (locale !== undefined
+          && typeof locale.register === 'function'
+          && typeof locale.bind === 'function') {
+          ctx.effect(() => locale.register(LOCALE_NS, { zh: DICTIONARY_ZH, en: DICTIONARY_EN }), 'tool-governance: dictionaries')
+          t = locale.bind(LOCALE_NS)
+        }
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register({
             name: 'settings.section',
             id: SECTION_ID,
             order: 60,
-            label: () => '工具治理',
+            label: () => t("工具治理"),
           }, Panel),
         )
       },
@@ -4992,6 +5542,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         draftRouteLabel,
         summaryTierPlan,
         SummaryStudio,
+        DICTIONARY_EN,
+        DICTIONARY_ZH,
+        LOCALE_NS,
         draftMetrics,
         presetStats,
         presetOnlyBlocked,
