@@ -1018,12 +1018,15 @@ window.__ModuleLoader__.load({
       const live = (preset?.rows ?? []).filter(row => !row.stale)
       const blockedNames = new Set(presetOnlyBlocked(live, preset?.presetOwn, effectiveDraft).blocked.map(row => row.name))
       const rows = live.map(row => ({ ...row, blocked: blockedNames.has(row.name) }))
+      // `total` counts every row this layer may crop; reserved and own-layer
+      // rows stay outside it because disabling them cannot succeed.
+      const total = rows.filter(row => !row.reserved && !row.exempt).length
       return {
         rows,
-        // `total` counts every row this layer may crop; reserved and own-layer
-        // rows stay outside it because disabling them cannot succeed.
-        total: rows.filter(row => !row.reserved && !row.exempt).length,
-        keptCount: rows.filter(row => !row.blocked).length,
+        // Same meaning as `presetOnlyBlocked()`: kept and blocked both divide
+        // the croppable set, so `keptCount + blockedCount === total`.
+        total,
+        keptCount: total - blockedNames.size,
         blockedCount: blockedNames.size,
       }
     }

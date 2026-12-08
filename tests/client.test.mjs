@@ -868,6 +868,8 @@ test('preset-only keeps characters, item counts and row badges on one population
 
   assert.equal(projection.blockedCount, 2, 'read_pdf and workflow are cropped');
   assert.equal(projection.keptCount, 2, 'bash and the kept upstream row stay visible');
+  // Kept and blocked divide the same croppable set, like `presetOnlyBlocked()`.
+  assert.equal(projection.keptCount + projection.blockedCount, projection.total);
   // The projection is the single source of truth for the badge.
   assert.deepEqual(
     projection.rows.filter(row => row.blocked).map(row => row.name).sort(),
