@@ -4380,3 +4380,31 @@ test('D1: every t() call site has a dictionary entry', () => {
   const untranslated = literals.filter(item => !item.translated && cjk.test(item.text) && !item.text.includes('{p'));
   assert.deepEqual(untranslated.map(item => item.text), [], 'no Chinese literal escapes the translator');
 });
+
+test('F4: the default grid gives the preview column at least as much room as the narrow tier', () => {
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  // The regression this guards: the base grid reserved 168+90+78+112px of fixed
+  // columns while the 560px tier reserved 120+64+56+88, so the preview column
+  // was WIDER on a narrow panel than on the default one and collapsed to about
+  // two characters per line at 564px.
+  const columns = selector => {
+    const match = new RegExp(`\\${selector}\\{[^}]*grid-template-columns:([^;}]+)`).exec(source);
+    assert.ok(match !== null, `grid definition for ${selector} exists`);
+    return match[1].trim().split(/\s+/);
+  };
+  const fixedWidths = tokens => tokens
+    .filter(token => /^\d+px$/.test(token))
+    .map(token => Number.parseInt(token, 10))
+    .reduce((sum, value) => sum + value, 0);
+
+  // The last four columns of each row are fixed; the rest is the flexible preview.
+  assert.ok(fixedWidths(columns('.dsh-tg-slim-row')) <= fixedWidths(['120px', '64px', '56px', '88px']),
+    'the default slim grid reserves no more fixed width than the narrow tier');
+  assert.ok(fixedWidths(columns('.dsh-tg-sum-row')) <= fixedWidths(['120px', '72px', '92px']),
+    'the default summary grid reserves no more fixed width than the narrow tier');
+
+  // Below 440px the header becomes one wrapping line instead of a 2-column grid,
+  // otherwise its labels alternate across lines.
+  assert.match(source, /\.dsh-tg-tool-head\{display:flex;flex-wrap:wrap/,
+    'the stacked header collapses into a single wrapping line');
+});

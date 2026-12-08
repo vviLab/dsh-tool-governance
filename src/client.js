@@ -1254,10 +1254,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-search-clear:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:0}
 .dsh-tg-config-strip{display:flex;align-items:center;justify-content:space-between;gap:7px 12px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:11px;color:var(--dsw-alias-label-secondary,#57606a)}
 .dsh-tg-field-atom{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;white-space:nowrap;min-width:0;max-width:100%}
-.dsh-tg-slim-row{display:grid;grid-template-columns:minmax(110px,168px) minmax(0,1fr) 90px 78px 112px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
+.dsh-tg-slim-row{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) 76px 70px 96px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
 .dsh-tg-slim-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-slim-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
-.dsh-tg-sum-row{display:grid;grid-template-columns:minmax(110px,168px) minmax(0,1fr) 94px 108px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
+.dsh-tg-sum-row{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) 88px 100px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
 .dsh-tg-sum-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-sum-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-slim-row.dsh-tg-tool-head,.dsh-tg-sum-row.dsh-tg-tool-head{cursor:default;border-top:1px solid var(--dsw-alias-border-l1,#d0d7de)}
@@ -1422,6 +1422,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
   .dsh-tg-tool > .dsh-tg-num,.dsh-tg-slim-row > .dsh-tg-num,.dsh-tg-sum-row > .dsh-tg-num{justify-self:start;text-align:left}
   .dsh-tg-tool > .dsh-tg-tool-badges{justify-content:flex-start;flex-wrap:wrap}
   .dsh-tg-tool > *:last-child,.dsh-tg-slim-row > *:last-child,.dsh-tg-sum-row > *:last-child{grid-column:1 / -1;justify-self:start}
+  /* A grid header cannot line up with stacked rows — it would scatter the
+     labels onto alternating lines or one label per line. Collapse it into a
+     single wrapping line of labels instead. */
+  .dsh-tg-tool-head{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
+  .dsh-tg-tool-head > .dsh-tg-col-head,.dsh-tg-tool-head > .dsh-tg-num{justify-self:auto !important;text-align:left !important}
   .dsh-tg-stats-kpis{grid-template-columns:minmax(0,1fr)}
 }
 `
