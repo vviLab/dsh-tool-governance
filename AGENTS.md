@@ -70,22 +70,9 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
 | 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-ui-review-fixes.md` |
+| 更早的交接记录（v1.0.1–v2.4.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |
-| 设置页 UI 审核修复计划交接（已由最新交接接棒） | `docs/handoffs/2026-12-08-ui-review-and-fix-plan.md` |
-| 三视图 UI 统一与原型定稿交接（已由最新交接接棒） | `docs/handoffs/2026-12-08-ui-unification-and-search.md` |
-| 第三方自管预设兼容修复交接（已由上一行接棒） | `docs/handoffs/2026-12-08-agent-preset-compatibility.md` |
-| v2.2.0 UI 冲突范围与术语统一修复交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md` |
-| v2.2.0 PTC 治理静默失效修复与端到端实测交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ptc-governance-fix.md` |
-| PTC 静默失效调查与修复方案交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ptc-governance-investigation.md` |
-| v2.1.1 子代理自管判定修复与发布交接（已由上一行接棒） | `docs/handoffs/2026-12-07-upstream-subagent-pollution-fix.md` |
-| v2.1.0 精简常驻工具定义交付与发布交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.1.0-slim-resident-tools.md` |
-| v2.1.0 需求对齐与清单定稿交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.1.0-spec-and-plan.md` |
-| v2.0.0 交付与发布交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.0.0-sparse-model-performance.md` |
-| v2.0.0 需求对齐与清单定稿交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v2.0.0-spec-and-plan.md` |
-| v1.0.2 验收与归档交接（已由上一行接棒） | `docs/handoffs/2026-12-07-v1.0.2-acceptance.md` |
-| v1.0.2 实现与独立 Review 交接（已由上一行接棒） | `docs/handoffs/2026-12-07-session-event-api-migration.md` |
-| v1.0.1 验收与归档交接（已由上一行接棒） | `docs/handoffs/2026-12-06-v1.0.1-acceptance.md` |
 | v1.0.1 实现与补验细节交接 | `docs/handoffs/2026-12-06-panel-loaded-semantics.md` |
 | 上一轮自动 Release 与安装文档交接 | `docs/handoffs/2026-12-06-release-automation.md` |
 | 更早一轮独立审核修复交接 | `docs/handoffs/2026-12-06-independent-review-fixes.md` |

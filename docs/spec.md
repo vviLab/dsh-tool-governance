@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），该专题不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 341 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 341 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -11,7 +11,7 @@
 - **核心范围**：
   - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（三态按需披露）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L17]。
   - 通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native（工具数组）与 PTC（程序绑定及 `tools:sdk` 段）两种模式 [src/core/policy.js#L77-L137]。
-  - 提供零构建 Web 设置页（3 步初始化向导、单行紧凑配置栏、三态工具表、按簇目录摘要编辑与数据统计视图）[src/client.js]。
+  - 提供零构建 Web 设置页（3 步初始化向导、单行紧凑配置栏、四态工具表、精简描述与按需目录编辑、数据统计视图；中英双语、按面板宽度适配窄屏、键盘可达）[src/client.js]。
   - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L163] [src/core/sessions.js#L167-L321]。
 - **非目标**：
   - 不修改 DSH 上游包源码。
@@ -51,9 +51,13 @@
 
 ### 2.5 Web UI 设置面板与初始化向导
 
-- **冷启动与初始化向导**：`tool-governance.json` 不存在时跳过启动期扫描与预热，设置页默认展示可跳过的 3 步向导（环境盘点 → 按 Preset 保守推荐 → 确认生效），经 `POST /initialize` 单次原子写盘 [src/index.js#L1535-L1574] [src/index.js#L2340-L2401]。
-- **常规面板布局**：顶层为「策略配置 / 数据统计」互斥 Tab；策略配置顶部采用单行紧凑配置栏（Preset 下拉 + 治理开关 + 治理方式 + 子代理范围）；二级导航行左侧为「工具策略 / 目录摘要」，右侧内联两行草稿实时统计简报；存在未保存改动时底部浮现悬浮保存条，支持一键放弃改动 [src/client.js]。
-- **状态列语义**：状态列只渲染两枚配置事实徽标 ——「豁免」（注册在 agent 自有层，不受本插件治理）与「自管」（上游自管，由宿主按技能/状态放行，不受按需折叠治理）[src/client.js#L1715-L1722]。面板是 Preset 级配置面，不提供会话维度信息，因此不显示任何运行态徽标；判断单个会话是否已解锁须以该会话的请求头 / 上下文为准。失效配置（注册表中已不存在的名字）由顶部「清理失效（N）」按钮与计数体现，行级不再标注。
+- **冷启动与初始化向导**：`tool-governance.json` 不存在时跳过启动期扫描与预热，设置页默认展示可跳过的 3 步向导（环境盘点 → 按 Preset 保守推荐 → 确认生效），经原子写盘接口单次落盘。向导是带 `role="dialog"` / `aria-modal` / `aria-labelledby` 的模态面，Escape 与「取消并返回」同路径退出（初始化进行中不响应）。
+- **常规面板布局**：顶层为「策略配置 / 数据统计」互斥 Tab；策略配置顶部采用单行紧凑配置栏（Preset 下拉 + 治理开关 + 治理方式 + 子代理范围）；二级导航行左侧为「工具列表 / 精简描述 / 按需目录」，右侧内联两行草稿实时统计简报；存在未保存改动时底部浮现悬浮保存条，支持一键放弃改动。
+- **状态列语义**：状态列只渲染配置事实徽标 ——「豁免」（注册在 agent 自有层，不受本插件治理）、「自管」（上游自管，由宿主按技能/状态放行，不受按需折叠治理）与「保护」（同类加载器由插件保护常驻，避免折叠后自锁死）。面板是 Preset 级配置面，不提供会话维度信息，因此不显示任何运行态徽标；判断单个会话是否已解锁须以该会话的请求头 / 上下文为准。失效配置（注册表中已不存在的名字）由顶部「清理失效（N）」按钮与计数体现，行级不再标注。
+- **界面语言（v2.4.0）**：以中文源码为键、经宿主 `locale` 服务注册中英双语字典；`apply()` 用能力探测读取 `ctx.get('locale')` 而非写入 `inject`，宿主无该服务时面板照常挂载并显示中文。所有标签表必须在渲染时求值——在模块加载期求值会冻结成中文（v2.4.0 曾因此让英文界面的下拉、徽标与预设名停在中文）。
+- **窄屏适配（v2.4.0）**：面板根建立 `container-type: inline-size`，按**面板宽度**而非视口宽度分 560px / 440px 两档；窄屏不隐藏关键数字，440px 档整行堆叠且表头收成单行可换行标签带。
+- **键盘与无障碍（v2.4.0）**：页签支持 ←/→/Home/End 的 roving tabindex，两层 tablist 均带 `id` / `aria-controls` / `tabIndex` 与对应 `role="tabpanel"`；消息条按语气输出 `role="alert"` / `role="status"`；「更多」菜单打开即聚焦首项、Escape 关闭并归还焦点。
+- **统计口径（v2.4.0）**：配置页与统计页对同一份草稿必须给出同一个节省率——被屏蔽的上游自管工具计为本层取得的节省，两处聚合函数共用同一分母规则；字符预算构成条各分段之和恒等于其分母，目录开销不计入比例条而计入「真实净节省」。
 
 **规格结论**：所有 UI 交互均在草稿态实时计算指标，仅在用户显式点击保存或完成向导后通过鉴权 API 原子落盘。
 

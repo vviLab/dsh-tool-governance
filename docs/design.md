@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 核心策略层 | `src/core/config.js`、`src/core/policy.js`、`src/core/clusters.js`、`src/core/summaries.js`、`src/core/slim.js`、`src/core/preset-capabilities.js`、`src/core/draft.js`、`src/core/loader-tool.js`、`src/core/sessions.js`、`src/core/scan.js` | 纯函数实现策略归一化、三态集合运算、分簇目录生成、摘要/精简/挡位管理、预设能力匹配、`tg_load_tools` 请求展开、会话日志重放与历史频次扫描 |
 | Host 运行时层 | `src/index.js` | Cordis 插件入口（`inject = ['tools', 'agentPresets', 'agents']` [src/index.js#L55]）；管理 Preset 作用域预热、Agent 附着与掩码事务、静态段撤回、恢复状态落盘与 `/api/plugins/tool-governance/*` 鉴权路由 [src/index.js#L2449-L2460] |
-| Web 客户端层 | `src/client.js` | 遵循 DSH `__ModuleLoader__` 约定，使用宿主注入的 `react`（`React.createElement`）渲染设置页「工具治理」面板，包含 3 步初始化向导、单行紧凑配置栏、策略配置/按簇目录摘要/数据统计视图 |
+| Web 客户端层 | `src/client.js` | 遵循 DSH `__ModuleLoader__` 约定，使用宿主注入的 `react`（`React.createElement`）渲染设置页「工具治理」面板，包含 3 步初始化向导、单行紧凑配置栏、工具列表/精简描述/按需目录三个子视图与数据统计视图，并按宿主 locale 服务输出中英双语 |
 
 **设计要点**：将策略计算与宿主生命周期隔离在 `src/core/`，使全部裁剪、重放与摘要规则可在无 DSH 运行时的 Node.js 环境中完成全量单元验证；Host 层在调用 `ctx.tools.*`、`ctx.agentPresets` 与 `ctx.webServer` 前执行能力探测，避免上游 alpha 期 API 变动引发未捕获异常。
 
@@ -153,3 +153,4 @@
 - `PTC 根下 governance 静默未生效待后续修复 → 已接入 tools.visible()/registered()/names() 拆分 cached.isPtc 与 cached.reliable，补齐 PTC 提示语与 native/PTC 切换同步，293/293 单测与真实 DSH PTC 端到端 8/8 不变量验证通过 → 依据：src/index.js、src/core/loader-tool.js、src/core/policy.js 及 docs/handoffs/2026-12-07-ptc-governance-fix.md`
 - `第三方预设重注册同名工具时治理可完整接管 → 平台仅允许裁剪继承层，自管工具只能豁免并在面板标注；slim 同步抢注会中断预设注册循环，需改为后置让权 → 依据：dsh-tools/lib/index.js#L388、dsh-tools/lib/index.js#L562-L585、dsh-claude-preset/index.js#L179-L195、src/index.js#L1630-L1668 及 docs/product-specs/agent-preset-compatibility.md`
 - `第三方预设兼容方案停留在设计稿且 slim 同步抢注、ownLayer 无法识别同名覆写 → 已落地能力表预置、scheduleSlimShadows 后置、scopeDefs 与描述/执行引用动态检测、CONFLICT_LOADERS 防死锁、catalogReachable 回读及面板内联提示，309/309 自动化测试与独立只读 Review 闭环通过 → 依据：src/data/preset-capabilities.json、src/core/preset-capabilities.js、src/index.js#L1323-L1403、src/index.js#L1759-L1855 及 docs/product-specs/agent-preset-compatibility.md`
+- `v2.4.0 设置页 UI 审核 31 项 → 已按 A–G 七批落地：跨预设草稿分桶与未保存跳转、搜索态折叠语义、默认筛选与页签计数口径、按主题声明的文字色调、次级表面 token、焦点环与 hover 守卫、经宿主 locale 服务的中英双语、术语统一、键盘与无障碍、按面板宽度的容器查询窄屏、统计口径统一；随后经实机走查与两轮只读 Review 共补修 6 处（React #310 hooks 顺序、表头重叠、窄屏栅格倒挂、标签表加载期冻结、暗色 error 对比度、两聚合器口径不一致）。341/341 自动化测试与 `npm run check:counts` 通过 → 依据：src/client.js、src/index.js、tests/client.test.mjs 及 docs/handoffs/2026-12-08-ui-review-fixes.md`
