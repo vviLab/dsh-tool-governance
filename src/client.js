@@ -3785,8 +3785,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const clusterRows = [...clusterMap.values()].sort((a, b) => b.total - a.total)
 
           // Two denominators are on purpose, and both are labelled: the stacked
-          // bar shows the whole sampled budget (governed + upstream-managed),
-          // while 真实净节省 is computed against the governed part only.
+          // bar shows the whole sampled budget (governed + upstream-managed,
+          // and its slices sum to exactly that), while 真实净节省 divides by the
+          // governed part only and charges the catalog cost on top.
           const totalRaw = stats.budgetChars
           const totalAll = Math.max(1, totalRaw)
           const seg = (value, color, title) => h('div', {
