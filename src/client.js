@@ -1477,6 +1477,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 
     function formatChars(value) {
       if (!Number.isFinite(value)) return '—'
+      // 万 is a Chinese magnitude unit; the English entry turns "{p0} 万" into
+      // "{p0}0k", so 1.8e4 renders as "1.8 万" in zh and "18.0k" in en.
       if (Math.abs(value) >= 10000) return t("{p0} 万", { p0: (value / 10000).toFixed(1) })
       return String(value)
     }
