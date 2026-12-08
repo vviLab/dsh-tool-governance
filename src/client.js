@@ -232,6 +232,7 @@ window.__ModuleLoader__.load({
       "请先为全部待补齐工具填写或起草合法长度的精简文案": "Write or draft a valid-length slim description for every pending tool first",
       "保存文案并生效策略": "Save copy and apply the policy",
       "精简描述预览（点击行展开编辑）": "Slim description preview (click a row to edit)",
+      "精简描述预览": "Slim description",
       "字数 / 节省": "Chars / saved",
       "操作": "Actions",
       "没有匹配「{p0}」的精简工具。": "No slimmable tool matches \"{p0}\".",
@@ -2425,8 +2426,16 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const firstOtherDirty = presets.find(item => item.id !== preset?.id
         && (policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item)))
 
-      /** Switch the editor to another preset without carrying view filters over. */
-      const switchPreset = useCallback(presetId => {
+      /**
+       * Switch the editor to another preset without carrying view filters over.
+       *
+       * Deliberately a plain function: this sits below Panel's early returns for
+       * the loading and error states, so wrapping it in useCallback would add a
+       * hook on the first ready render and trip React's "rendered more hooks than
+       * during the previous render" error (which only shows up in the real app,
+       * where the panel starts loading and then becomes ready).
+       */
+      const switchPreset = presetId => {
         setActiveId(presetId)
         setQuery('')
         setSlimQuery('')
@@ -2434,7 +2443,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         setFocusedSlimTool(undefined)
         setFilter('all')
         setMessage(undefined)
-      }, [])
+      }
 
       const patchDraft = (presetId, patch) => {
         const target = presets.find(item => item.id === presetId)
@@ -3265,7 +3274,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           : null,
         h('div', { className: 'dsh-tg-slim-row dsh-tg-tool-head' },
           h('span', { className: 'dsh-tg-col-head' }, t("工具")),
-          h('span', { className: 'dsh-tg-col-head' }, t("精简描述预览（点击行展开编辑）")),
+          h('span', { className: 'dsh-tg-col-head', title: t("精简描述预览（点击行展开编辑）") }, t("精简描述预览")),
           h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, t("字数 / 节省")),
           h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("状态")),
           h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("操作")),
