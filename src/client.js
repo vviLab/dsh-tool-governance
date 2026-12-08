@@ -1007,7 +1007,7 @@ window.__ModuleLoader__.load({
      * one definition.
      * @param {object} preset - one `/state` preset entry.
      * @param {{mode: string, keep: string[], keepPrefixes: string[]}} [draft] - edited draft.
-     * @returns {{rows: Array<object>, total: number, keptCount: number, blockedCount: number}} projection.
+     * @returns {{rows: Array<object>, total: number, keptCount: number, blockedCount: number, blocked: Array<object>}} projection.
      */
     function presetOnlyProjection(preset, draft) {
       // A draft that omits `keep` means "unchanged", not "keep nothing".
@@ -1028,6 +1028,8 @@ window.__ModuleLoader__.load({
         total,
         keptCount: total - blockedNames.size,
         blockedCount: blockedNames.size,
+        // The blocked rows themselves, for callers that list the names.
+        blocked: rows.filter(row => row.blocked),
       }
     }
 
@@ -2437,9 +2439,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const staleCount = rows.filter(row => row.stale).length
       const activeSummaryDirty = preset !== undefined && summaryDirtyByPreset[preset.id] === true
       const inSummaryView = draft?.mode === 'governance' && subTab === 'summaries'
+      // Go through the projection, not `presetOnlyBlocked()` directly: the two
+      // used to disagree when a draft omitted `keep` (the raw helper reads that
+      // as "keep nothing", while a server draft means "unchanged"), and the
+      // stats page already counts from the projection.
       const residue = preset !== undefined && draft !== undefined
-        ? presetOnlyBlocked(rows, preset.presetOwn, draft)
-        : { total: 0, keptCount: 0, blocked: [] }
+        ? presetOnlyProjection(preset, draft)
+        : { total: 0, keptCount: 0, blockedCount: 0, blocked: [] }
       // Budget of the currently selected mode, used by the compact strips for
       // `preset-only` / `passthrough` before the user opens the analytics tab.
       const modeStats = preset !== undefined && draft !== undefined ? presetStats(preset, draft) : undefined
@@ -3828,11 +3834,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const stateOf = row => {
             if (mode === 'passthrough') return row.upstream ? 'upstream' : 'resident'
             if (mode === 'preset-only') {
-              if (row.reserved || row.exempt) return 'resident'
               if (row.blocked) return 'disabled'
-              // A kept upstream row is not resident text: the counters book it
-              // to the upstream band, so the badge has to say the same thing
-              // or the row's own state would contradict the KPI again.
+              // `blocked` already excludes reserved/own-layer rows, so this
+              // order is what keeps a protected *upstream* row on the band the
+              // counters gave it: `presetStats` books every unblocked upstream
+              // row to `upstreamChars`, whether or not it is also exempt.
               return row.upstream ? 'upstream' : 'resident'
             }
             if (row.upstream) {
@@ -4126,7 +4132,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                       h('span', { key: row.name, className: 'dsh-tg-wiz-tool' }, row.name, h('span', null, formatChars(row.chars ?? 0))))),
                 )
               : null
-            const blockedCount = presetOnlyBlocked(item.rows ?? [], item.presetOwn, itemDraft).blocked.length
+            const blockedCount = presetOnlyProjection(item, itemDraft).blockedCount
             // 「屏蔽其余全局工具」只在真有可屏蔽项时成立；否则那句话与净省 0% 会互相打架。
             const presetOnlyTail = blockedCount > 0
               ? t("屏蔽其余 {p0} 项全局工具 · 净省 {p1}%", { p0: blockedCount, p1: savingPct })

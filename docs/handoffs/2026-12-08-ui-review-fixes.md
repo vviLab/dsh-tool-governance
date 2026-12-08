@@ -1,6 +1,6 @@
 # Handoff · 2026-12-08 · 设置页 UI 审核 31 项修复与 v2.4.0 升版
 
-> 当前状态：A–G 全部批次已实现，随后经「实机走查」与「零历史只读 Review」两轮补充修复，共 **33 个本地 commit**；自动化测试 **342/342 通过**，`npm run check:counts` 无差异；实机三视图 / 统计 / 向导走查完成，累计修复 6 处只在真机或只在渲染期暴露的缺陷；**未推送、未打 tag**。
+> 当前状态：A–G 全部批次已实现，随后经「实机走查」与「零历史只读 Review」两轮补充修复，共 **33 个本地 commit**；自动化测试 **343/343 通过**，`npm run check:counts` 无差异；实机三视图 / 统计 / 向导走查完成，累计修复 6 处只在真机或只在渲染期暴露的缺陷；**未推送、未打 tag**。
 
 ## 1. 本轮实际完成
 
@@ -91,8 +91,8 @@
 
 ## 4. 实测验证结果
 
-- **自动化**：`npm test` → `tests 342 / pass 342 / fail 0`（基线 313 条，新增 29 条）。新增覆盖：跨预设草稿隔离与撤销、批量跳过受保护项、切预设重置筛选、pill 跳转、页签计数口径、主题 token 断言、tablist roving focus、无障碍树属性、`MessageBar` / 向导语义、菜单焦点归还、容器查询断点与预览列实算、`budgetChars` 与堆叠条分段求和、字典完整性与占位符一致性、「`t()` 之外不得残留中文字面量」扫描、标签表在 `apply` 后重新求值、「万」单位两语种量级一致、六个「色调 × 两层表面」对比度实算、两聚合器全字段一致、hooks 顺序守门、全角括号不得拼在译器外、英文 locale 下真渲染的界面文案。
-- **机械校验**：`npm run check:counts` → `tests=342 dict=501+13=514 mismatches=0`，比对五份文档里的测试条数与字典规模；不符即退出码 1。
+- **自动化**：`npm test` → `tests 343 / pass 343 / fail 0`（基线 313 条，新增 30 条）。新增覆盖：跨预设草稿隔离与撤销、批量跳过受保护项、切预设重置筛选、pill 跳转、页签计数口径、主题 token 断言、tablist roving focus、无障碍树属性、`MessageBar` / 向导语义、菜单焦点归还、容器查询断点与预览列实算、`budgetChars` 与堆叠条分段求和、字典完整性与占位符一致性、「`t()` 之外不得残留中文字面量」扫描、标签表在 `apply` 后重新求值、「万」单位两语种量级一致、六个「色调 × 两层表面」对比度实算、两聚合器全字段一致、hooks 顺序守门、全角括号不得拼在译器外、英文 locale 下真渲染的界面文案。
+- **机械校验**：`npm run check:counts` → `tests=343 dict=501+13=514 mismatches=0`，比对五份文档里的测试条数与字典规模；不符即退出码 1。
 - **隔离试装**：`npm pack` 产出 `dsh-tool-governance-2.4.0.tgz`；在全新 `DSH_HOME` 内 `dsh plugin --profile <p> add <tgz>` 退出码 0、`--dump-config` 命中 3 处 `tool-governance`、安装后 `node --check src/index.js` 与 `src/client.js` 通过、`remove` 退出码 0 且再次 dump 命中 0。第二轮修复后用同样的隔离流程复测一次，结果相同。
 - **实机**：profile `web` 以 `link:` 挂载（`~/.dsh/profiles/web/package.json:28`），`dsh --profile web --dump-config` 第 2325–2327 行可见插件；1280×800 深色主题下四页走查完成。
 
@@ -146,4 +146,16 @@
 - **第二处不一致**：统计页 `stateOf()` 自己抄了一份 keep 规则，`preset-only` 下把所有 upstream 行一律标「内置自管」，而同一个工具在聚合里被算成「彻底屏蔽」——徽标与 KPI 相互矛盾。
 - **修复**：新增 `presetOnlyProjection(preset, draft)`，复用 `presetOnlyBlocked()` 的屏蔽集合，逐行返回 `blocked`；`presetStats` 与统计页 `stateOf()` 都只读这一份投影。保留的 upstream 行统一进 `upstreamChars`／`upstreamCount` 条带，保证 `residentChars + slimSavedChars + deferredChars + disabledChars + upstreamChars === budgetChars`。
 - **回归用例**：`preset-only keeps characters, item counts and row badges on one population`（`tests/client.test.mjs`），断言投影屏蔽名单、四类条带求和等于分母、以及「草稿省略 `keep` 时沿用已保存名单」。已反向验证：删掉 upstream 分支即失败。
-- **实测**：`npm test` → `tests 342 / pass 342 / fail 0`；`npm run check:counts` → `tests=342 dict=501+13=514 mismatches=0`。
+- **实测**：`npm test` → `tests 343 / pass 343 / fail 0`；`npm run check:counts` → `tests=343 dict=501+13=514 mismatches=0`。
+
+### 7.1 独立审核（零历史只读子代理）的复核意见与闭环
+
+审核覆盖 `436959e`、`69cb672`、`b11d06c`、`cd3ff6f` 四个 commit，结论「需修后发布」，发现如下（本轮已全部闭环）：
+
+| 严重度 | 发现 | 处理 |
+| --- | --- | --- |
+| 中 | `stateOf()` 的 `reserved || exempt` 短路排在 `blocked` 之前，`upstream ∧ exempt` 的行徽标显示「常驻」，而聚合把它记进 `upstreamChars`、簇表「常驻字符」也把它算进常驻 | 调换判定顺序为 `blocked → disabled`、`upstream → upstream`、其余 `resident`；`presetStats` 本就把未屏蔽的 upstream 行归入 upstream 条带，两者对齐 |
+| 中 | 新增用例只覆盖聚合，此前把 `stateOf()` 回滚成基线版本时全套用例仍然全绿（该缺陷无覆盖） | 补 `the analytics badges follow the same preset-only population as the KPI`：真渲染统计页、按工具名读 Top10 徽标列、断言 `kept_up`/`protected_up` 为「内置自管」、`read_pdf` 为「禁用」、`bash` 为「常驻」，并断言 upstream 条带合计 1100。已反向验证：把判定顺序改回旧版即失败 |
+| 低 | `presetOnlyBlocked()` 对「草稿省略 keep」的语义（省略即不保留）与 `presetOnlyProjection()`（省略即不变）相反，配置页 `residue` 与向导 `blockedCount` 仍走前者 | 两处调用点改走 `presetOnlyProjection()`；projection 增加 `blocked` 数组供「屏蔽列表」渲染 |
+| 低 | `keptCount` 无消费者、新断言对现有 fixture 恒真 | 保留该字段（`keptCount + blockedCount === total` 已是可证不变式），并在新渲染用例里用含 `reserved`/`exempt` 的行覆盖 |
+| 低 | 文档用「彻底屏蔽」，行徽标实际渲染「禁用」 | 规格与交接描述改为与实际徽标一致的措辞 |

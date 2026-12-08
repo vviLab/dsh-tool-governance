@@ -4983,3 +4983,67 @@ test('B1/B2: the tier table and the 万 formatter translate at call time, not at
   assert.equal(api.formatChars(123456), '123.5k');
   assert.equal(api.formatChars(999), '999', 'below the 万 threshold both locales print the plain number');
 });
+
+test('the analytics badges follow the same preset-only population as the KPI', async () => {
+  // Review (中 2): the aggregation half had a regression test, the badge half
+  // did not — reverting `stateOf()` to its old body left the whole suite green.
+  // This renders the single-preset analytics view and reads the Top 10 badges.
+  const state = v3State();
+  const rows = [
+    v3Row({ name: 'bash', chars: 1000 }),
+    // Kept upstream: the counters book it to the upstream band.
+    v3Row({ name: 'kept_up', chars: 400, upstream: true }),
+    // Protected *and* upstream: `presetOnlyBlocked` excludes it from the
+    // croppable set, and the aggregation still books it to the upstream band.
+    v3Row({ name: 'protected_up', chars: 700, upstream: true, exempt: true }),
+    v3Row({ name: 'read_pdf', chars: 300 }),
+  ];
+  state.presets[0] = {
+    ...state.presets[0],
+    mode: 'preset-only',
+    presetOwn: ['bash'],
+    keep: ['kept_up'],
+    keepPrefixes: [],
+    rows,
+    tools: [{ id: 'core', name: '核心工具', builtin: true, tools: rows.map(row => ({ ...row })) }],
+  };
+  const element = await renderPanel(state, [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.props?.['aria-label'] === '分析 标准模式')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+
+  const badgeOf = name => {
+    const row = collect(element, node => node.type === 'tr')[0];
+    return row === undefined ? undefined : row;
+  };
+  assert.ok(badgeOf('bash') !== undefined, 'the analytics tables did not render');
+
+  // Read the badge column of every rendered table row by tool name.
+  const badges = new Map();
+  for (const tr of collect(element, node => node.type === 'tr')) {
+    const cells = collect(tr, node => node.type === 'td');
+    if (cells.length < 4) continue;
+    const name = textOf(cells[0]).trim();
+    const badge = textOf(cells[cells.length - 1]).trim();
+    if (name !== '') badges.set(name, badge);
+  }
+  assert.equal(badges.get('kept_up'), '内置自管', 'a kept upstream row keeps its upstream badge');
+  assert.equal(badges.get('protected_up'), '内置自管', 'protected upstream rows belong to the upstream band too');
+  assert.equal(badges.get('read_pdf'), '禁用', 'a cropped row is badged as disabled');
+  assert.equal(badges.get('bash'), '常驻', 'a preset-owned row stays resident');
+
+  // The KPI must describe the same split: two upstream rows, one cropped row.
+  const text = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(text.includes('常驻定义字符'), 'the KPI label is missing');
+  assert.ok(text.includes('内置自管 · 1100'), 'the upstream band must hold both upstream rows (400 + 700)');
+});
