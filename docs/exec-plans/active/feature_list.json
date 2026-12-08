@@ -1,0 +1,410 @@
+{
+  "project": "dsh-tool-governance",
+  "milestone": "v2.4.0-ui-review-fixes",
+  "status": "in-progress",
+  "baselineCommit": "6fc47d8",
+  "note": "来源：docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md §4/§5（29 个问题 ID，合 31 条描述项），决策 Q1–Q8 已确认。passes 仅在 steps 全部真实运行验收后才为 true；evidence 写实测命令/操作与关键结果。",
+  "measurements": {
+    "panelWidth": "宿主设置面板 .VOzbGW_panel 为定宽 824px、max-width:calc(100vw - 48px)（dsh-client-ui-settings-general/lib/client.js）；非 darwin 平台该面板改为满宽。",
+    "contentColumn": "1280x800 视口下设置页内容列实测约 564px（.dsh-tg-tool 行宽 562px，x=465..1027），即窄屏判断须以面板/容器宽度而非视口宽度为准。",
+    "localePath": "i18n 落地路径已确认：客户端可 import 宿主 locale 服务（ctx.locale.register(ns,{zh,en}) + ctx.locale.bind(ns)），slots.register 声明 locale: ns 后组件获得 t；无需新增 HTTP 路由，不引入外部依赖。"
+  },
+  "features": [
+    {
+      "id": "F01",
+      "category": "baseline",
+      "description": "开工基线与前置实测：实跑测试套件记录基线，实测宿主设置面板宽度与 i18n 落地通道，确认 Q5 容器查询方案与 Q3 服务端下发路径",
+      "steps": [
+        "实跑 npm test 记录通过数与失败数",
+        "在运行中的设置页测量面板与内容列实际像素宽度，确认是否随视口变化",
+        "核对宿主 locale 客户端服务 API（register / bind / slots locale 声明），确认无需新增 HTTP 路由"
+      ],
+      "passes": true,
+      "evidence": "npm test：tests 313 / pass 313 / fail 0（duration ≈2.9s，连跑两次结果一致）。面板实测：dsh-client-ui-settings-general 的 .VOzbGW_panel 为 width:824px;max-width:calc(100vw - 48px)，非 darwin 平台改为满宽；1280x800 视口下内容列约 564px（.dsh-tg-tool 宽 562px），故窄屏须按容器宽度判断。i18n：读 dsh-client-locale/lib/types/client/index.d.ts 确认 LocaleRuntime.register(ns,dicts)/bind(ns) 与 slots 声明的 t 通道，另读 dsh-client-ui-settings-web-search/src/client/index.ts 得到官方插件用例（ctx.locale.bind(NS) + ctx.effect(() => ctx.locale.register(NS,{zh,en,...})) + slots.register({ locale: NS })）。",
+      "blocker": ""
+    },
+    {
+      "id": "F02",
+      "category": "batch-a-state",
+      "description": "A1 精简描述草稿按预设分桶：slimDrafts 改为 slimDraftsByPreset（与 summaryDraftsByPreset 同构），覆盖读取、保存、未保存标记与撤销四处，跨预设互不可见",
+      "steps": [
+        "把 slimDrafts 改为按预设 id 分桶，读取/写入/保存提交均取当前预设桶",
+        "把该草稿纳入 dirty / anyDirty / summaryDirtyByPreset 同级的未保存判定与「撤销」清空范围",
+        "界面实测：预设 A 写文案不保存 → 切到 B，B 不出现 A 的文本且无残留；切回 A 文案仍在；撤销后草稿清空",
+        "补客户端单测覆盖跨预设隔离与撤销清除"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F03",
+      "category": "batch-a-state",
+      "description": "A2 簇级批量控件跳过同类加载器保护：setClusterState 与「套用推荐」对齐跳过 conflictLoader，不再写入必然让权的无效配置并虚增节省",
+      "steps": [
+        "在 setClusterState 中与「套用推荐」一致地跳过 conflictLoader 工具",
+        "界面实测：含受保护工具的簇执行批量后，草稿与顶栏指标均不含该工具，行内显示与草稿一致",
+        "补单测断言批量后 conflictLoader 工具状态未变"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F04",
+      "category": "batch-a-state",
+      "description": "A3 搜索态簇折叠：搜索非空时点击簇头必须有可见结果或明确禁用提示，不得写入不可见状态导致清空搜索后突然折叠",
+      "steps": [
+        "修正三视图簇折叠开关在搜索态下的行为（真正生效或显式禁用并给出原因）",
+        "界面实测：搜索态点击簇头有可见变化；清空搜索后不出现意外折叠",
+        "三视图各补一条单测"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F05",
+      "category": "batch-a-state",
+      "description": "A4 状态筛选随预设切换重置：预设下拉与统计页跳转统一重置筛选到「全部」，空态显示当前筛选条件并提供一键清除",
+      "steps": [
+        "预设切换与统计页跳转时统一重置 filter 为 all",
+        "空态文案显示当前筛选条件并提供一键清除按钮",
+        "补单测断言切预设后 filter === 'all'"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F06",
+      "category": "batch-a-state",
+      "description": "A5 非当前预设草稿可达保存入口：「另有 N 个预设未保存」pill 可点击跳转，或统计页写草稿后直接给出该预设的保存入口",
+      "steps": [
+        "使 pill 可点击并跳到对应预设，或在统计页草稿写入后提供保存按钮",
+        "界面实测：任意预设的未保存草稿都能在两跳内找到保存入口",
+        "补单测覆盖 pill 可点击与跳转目标"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F07",
+      "category": "batch-b-default",
+      "description": "B1 「精简描述」页签计数与默认筛选口径统一（默认「全部」），空态引导只引用真实存在的选项名",
+      "steps": [
+        "三视图默认筛选改为 all，页签数字与列表口径一致",
+        "空态引导文案改为引用下拉中真实选项名（含数量）",
+        "界面实测：打开页签即非空且计数一致；空态选项名可在下拉中找到",
+        "补单测断言空态文案与选项文案一致、默认筛选与计数口径一致"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F08",
+      "category": "batch-c-theme",
+      "description": "C1 深色主题成功徽标对比度：TOKEN.ok 改用宿主真实存在的 success token，深浅两套主题下徽标文字 ≥ 4.5:1，且不新增硬编码颜色",
+      "steps": [
+        "改用宿主已定义的 success 文本级 token（无 label 变体时按主题拆分，避免单值在深色下 3.13:1）",
+        "用 WCAG 公式复算深色 rgb(35,35,36)/rgb(44,44,46) 与浅色白底两套对比度",
+        "界面实测深浅两套主题下所有徽标文字可读",
+        "补单测断言 TOKEN.ok 不再引用宿主未定义变量"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F09",
+      "category": "batch-c-theme",
+      "description": "C2 浅色主题 warn 文字对比度：浅色下警告类文字 ≥ 4.5:1（现 amber-600 白底 2.79:1），并更正源码中失效的注释数值",
+      "steps": [
+        "为浅色/深色分别选定达标的 warn 文本色（浅色需显著深于 amber-600）",
+        "复算 alert/badge 等 20+ 处用色的对比度",
+        "更正 TOKEN 注释中「amber-600 3.9:1」等失效数值"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F10",
+      "category": "batch-c-theme",
+      "description": "C3 浅色主题分层失效：bg-layer-1 与 bg-layer-2 同值时，约 31 处次级表面（表头/悬停/卡片）改用其它层级 token 或补边框，保证可辨识",
+      "steps": [
+        "为浅色下的次级表面补齐可辨识的边框或改用 border-l2/l3 组合",
+        "界面实测：浅色主题下表头、悬停态与卡片边界可分辨"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F11",
+      "category": "batch-c-theme",
+      "description": "C4 输入类控件边框：border-l1 近不可见，输入框/搜索框/下拉/分段控件对齐宿主官方插件用 border-l4 的做法",
+      "steps": [
+        "将输入类与分段控件边框提升到 border-l2/border-l4 档",
+        "界面实测深浅两套主题下控件边界清晰"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F12",
+      "category": "batch-c-theme",
+      "description": "C5 阴影 token 化：4 处硬编码 rgba(0,0,0,…) 阴影改用宿主 --dsw-shadow-lv* / --dsw-elevation-* ",
+      "steps": [
+        "替换 PANEL_CSS 中 4 处硬编码阴影为宿主阴影 token",
+        "界面实测深浅两套主题下弹层与悬浮条阴影自然"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F13",
+      "category": "batch-c-theme",
+      "description": "C6 焦点环与主按钮悬停：改用 --dsw-focus-ring-color 并尊重宿主指针模态抑制；主按钮 hover 改用 --dsw-alias-button-primary-hover，hover 规则加 @media (hover:hover)",
+      "steps": [
+        "焦点环改用宿主 focus-ring token 且与宿主抑制策略一致",
+        "主按钮 hover 改用 button-primary-hover，移除 brightness 滤镜",
+        "补 @media (hover:hover) 包裹，触屏不触发悬停样式"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F14",
+      "category": "batch-d-i18n",
+      "description": "D1 建立 i18n 机制并全量抽取 534 条用户可见文案为中英双语字典，英文环境不再全中文（走宿主 locale 服务，不新增路由、不引入依赖）",
+      "steps": [
+        "以能力探测方式接入 ctx.locale（缺失时回退中文常量，不阻塞挂载）",
+        "建立 locale 字典文件与键命名，登记 slots.register 的 locale 命名空间",
+        "分批抽取 client.js 用户可见文案为 t() 调用并补齐中英",
+        "界面实测：语言切到英文后各视图文案为英文，中文环境不回归"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F15",
+      "category": "batch-d-i18n",
+      "description": "D2 术语统一：按 Q4/Q8 以「完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」为全称、按钮用「常驻 / 精简 / 按需 / 屏蔽」，消除「直通/关闭」「按需披露/按需加载/按需」「目录摘要/按需目录」混用",
+      "steps": [
+        "梳理界面全部术语出现点并按四态全称/短词两套键改写",
+        "检查 README 与 docs 中旧用词一并修订",
+        "界面实测：三视图、向导、统计页与提示语用词一致"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F16",
+      "category": "batch-d-i18n",
+      "description": "D3 内部实现术语去泄漏：POST /initialize、tool-governance.json(.bak)、keepPrefixes、tg_load_tools、码点、动态 description getter 等改为面向用户的表述",
+      "steps": [
+        "逐处改写为可读的用户表述并保留技术准确性（必要处放入悬停提示）",
+        "界面实测：常规路径不再出现内部实现细节"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F17",
+      "category": "batch-e-a11y",
+      "description": "E1 可点击 div 行键盘可达：dsh-tg-slim-row 与 dsh-tg-sum-row 补 role/tabIndex/onKeyDown，或移除行级点击只保留行内按钮",
+      "steps": [
+        "为两处行补语义与键盘通道（Enter/Space），或收敛为行内按钮触发",
+        "键盘实测：Tab 可达、Enter/Space 可展开与收起"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F18",
+      "category": "batch-e-a11y",
+      "description": "E2 tablist 完整语义：两处 role=tablist 补 aria-controls、对应 role=tabpanel 与方向键 roving tabindex",
+      "steps": [
+        "为每个 tab 建立 aria-controls 与 tabpanel 容器及 id 关联",
+        "实现左右方向键切换与 roving tabindex",
+        "补单测断言 tabpanel/aria-controls 存在"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F19",
+      "category": "batch-e-a11y",
+      "description": "E3 脏点可被辅助技术感知：4 处 dsh-tg-dirty-dot 的 aria-label 并入可访问名或改为 aria-hidden + 可见文字",
+      "steps": [
+        "改写脏点标记使未保存状态进入可访问名",
+        "读屏/可访问树核对：未保存状态可播报"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F20",
+      "category": "batch-e-a11y",
+      "description": "E4 menu 交互完整：role=menu 补方向键导航与 aria-controls，打开时移焦",
+      "steps": [
+        "打开菜单时焦点移入首项，上下键移动，Esc 关闭并归还焦点",
+        "键盘实测菜单可完全操作"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F21",
+      "category": "batch-e-a11y",
+      "description": "E5 语义补齐：错误态 role=alert、表格 th 补 scope=col、向导补对话框语义（或改用宿主 Modal）",
+      "steps": [
+        "为错误提示补 role=alert，表头补 scope=col",
+        "向导补 role=dialog/aria-modal/aria-labelledby",
+        "补单测断言 role=alert 与 scope 属性存在"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F22",
+      "category": "batch-f-narrow",
+      "description": "F1 窄屏按容器宽度判断：视口 @media 改容器查询（以面板内容列宽度为准），工具栏允许换行或横向滚动，杜绝按钮裁切",
+      "steps": [
+        "在面板根容器建立 container 并迁移现有 @media 规则到 @container",
+        "按实测断点设置工具栏换行/滚动兜底",
+        "调整浏览器窗口宽度实测 564px 与更窄区间的工具栏完整性"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F23",
+      "category": "batch-f-narrow",
+      "description": "F2 精简/目录行窄屏兜底：网格改为可换行或两行布局，隐藏次要列时保留表头说明，字符/使用率不再随 .dsh-tg-num 整体消失",
+      "steps": [
+        "为 .dsh-tg-slim-row / .dsh-tg-sum-row 定义窄屏网格（数字列移入第二行而非删除）",
+        "表头在窄屏下保留可读标签",
+        "窄窗口实测两视图行内容不裁切、数字仍可见"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F24",
+      "category": "batch-f-narrow",
+      "description": "F3 精简描述预览列过窄：当前 564px 内容列下预览仅约 122px，重排列宽或改两行使预览可读",
+      "steps": [
+        "压缩固定列宽并把预览移到独立行（或加宽）",
+        "实测默认 564px 内容列下预览可用字数显著增加"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F25",
+      "category": "batch-g-flow",
+      "description": "G1 「按需目录」视图下策略草稿有保存入口：悬浮保存条跨视图常驻，或提示条明确指引回「工具列表」保存",
+      "steps": [
+        "在目录视图检测策略草稿并给出保存条或明确指引",
+        "界面实测：目录视图改策略后可直接保存"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F26",
+      "category": "batch-g-flow",
+      "description": "G2 损坏预设可辨识：常规面板与统计页补可见标记与原因说明，统计页排除或单列",
+      "steps": [
+        "为 broken 预设补标记与原因说明",
+        "统计页对 broken 预设按口径处理并在文档注明"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F27",
+      "category": "batch-g-flow",
+      "description": "G3 「全设为常驻」保留受保护项：跳过上游自管禁用与失效配置，执行后提示「已保留 N 项受保护设置」（Q6）",
+      "steps": [
+        "改写清空逻辑，保留上游自管 disabled 与 stale 特殊设置",
+        "执行后给出保留项数量提示",
+        "补单测断言受保护设置不被丢弃"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F28",
+      "category": "batch-g-flow",
+      "description": "G4 统计页分母口径统一：真实净节省与堆叠条分母一致，并在界面注明口径",
+      "steps": [
+        "统一 trueSaving 与堆叠条的分母（是否含 upstreamChars）",
+        "界面补口径说明文字",
+        "补单测断言两者分母一致"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F29",
+      "category": "batch-g-flow",
+      "description": "G5 状态徽标列可容纳内容：72px 固定宽 + overflow:hidden 会裁掉可点击的「待补文案 →」，放宽列宽或允许换行",
+      "steps": [
+        "放宽徽标列宽或允许换行，保证可点击标记完整可见且可命中",
+        "界面实测：多徽标叠加时「待补文案 →」完整显示可点击"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F30",
+      "category": "batch-g-flow",
+      "description": "G6 起草/刷新态反馈：禁用按钮给出原因说明、两按钮口径一致；refreshing 有可见指示；待补文案阻塞保存时提示可改回常驻/按需的替代路径",
+      "steps": [
+        "为禁用态补 title 原因并在排内保持口径一致",
+        "为 refreshing 增加可见指示",
+        "待补文案阻塞保存时给出替代路径提示"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    },
+    {
+      "id": "F31",
+      "category": "finalize",
+      "description": "全流程复测、文档同步与升版收尾：从头走查三视图/统计/向导，同步 README、install-and-rollback、AGENTS 版本号至 v2.4.0",
+      "steps": [
+        "深色与浅色两套主题、搜索+切预设+撤销组合路径、三视图与统计页、窄宽度全部复测",
+        "同步 README.md、docs/install-and-rollback.md、AGENTS.md 中的版本号与实测命令",
+        "按批次拆分本地 commit（不推送）"
+      ],
+      "passes": false,
+      "evidence": "",
+      "blocker": ""
+    }
+  ]
+}

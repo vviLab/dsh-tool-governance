@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.3.0`（2026-12-08）已包含（1）同类加载器冲突隔离与中文术语统一（`0412080`）、（2）第三方自管预设（Claude Code / 梁神）兼容修复（见 `docs/handoffs/2026-12-08-agent-preset-compatibility.md`）与（3）三视图（「工具列表」「精简描述」「按需目录」）UI 统一、搜索与筛选补齐、共享起草模型、簇导语独立重起草及窄屏排版优化（313/313 自动化测试与多轮独立只读 Review 闭环通过，最终版交互原型见 `docs/ui-demo/unified-three-views-final-demo.html`，详见 `docs/handoffs/2026-12-08-ui-unification-and-search.md`）。此前 v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.3.0`（2026-12-08）已包含（1）同类加载器冲突隔离与中文术语统一（`0412080`）、（2）第三方自管预设（Claude Code / 梁神）兼容修复（见 `docs/handoffs/2026-12-08-agent-preset-compatibility.md`）与（3）三视图（「工具列表」「精简描述」「按需目录」）UI 统一、搜索与筛选补齐、共享起草模型、簇导语独立重起草及窄屏排版优化（313/313 自动化测试与多轮独立只读 Review 闭环通过，最终版交互原型见 `docs/ui-demo/unified-three-views-final-demo.html`，详见 `docs/handoffs/2026-12-08-ui-unification-and-search.md`）。本轮（2026-12-08）另完成设置页独立只读 UI 审核并定稿修复计划（31 项问题、批次 A–G、决策 Q1–Q8 已确认，尚未开工、未升版），见 `docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md` 与 `docs/handoffs/2026-12-08-ui-review-and-fix-plan.md`。此前 v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -69,7 +69,9 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.3.0
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-ui-unification-and-search.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-ui-review-and-fix-plan.md` |
+| 核对本轮设置页 UI 审核问题、批次与已确认决策（Q1–Q8） | `docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md` |
+| 三视图 UI 统一与原型定稿交接（已由最新交接接棒） | `docs/handoffs/2026-12-08-ui-unification-and-search.md` |
 | 第三方自管预设兼容修复交接（已由上一行接棒） | `docs/handoffs/2026-12-08-agent-preset-compatibility.md` |
 | v2.2.0 UI 冲突范围与术语统一修复交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md` |
 | v2.2.0 PTC 治理静默失效修复与端到端实测交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ptc-governance-fix.md` |

@@ -128,11 +128,32 @@ window.__ModuleLoader__.load({
       return { clusters, removeClusters }
     }
 
-    /** Whether any cluster hint differs from the saved host table. */
-    function clusterHintDirty(clusterIds, drafts, overrides, saved, defaultHintOf) {
-      const plan = clusterHintSavePlan(clusterIds, drafts, overrides, saved, defaultHintOf)
-      return Object.keys(plan.clusters).length > 0 || plan.removeClusters.length > 0
-    }
+      /** Whether any cluster hint differs from the saved host table. */
+      function clusterHintDirty(clusterIds, drafts, overrides, saved, defaultHintOf) {
+        const plan = clusterHintSavePlan(clusterIds, drafts, overrides, saved, defaultHintOf)
+        return Object.keys(plan.clusters).length > 0 || plan.removeClusters.length > 0
+      }
+
+      /**
+       * Slim-draft rows of one preset that carry an unsaved edit.
+       *
+       * Draft text only becomes a change once it differs from the saved table;
+       * the caller passes already-normalized (trimmed) values on both sides so
+       * a trailing-space edit is not reported as dirty.
+       * @param {Record<string, string>} drafts - local edits of one preset.
+       * @param {(name: string) => string} savedTextOf - saved description lookup.
+       * @param {string[]} [names] - candidate tool names; defaults to every draft key.
+       * @returns {string[]} names whose draft differs from the saved text.
+       */
+      function slimDirtyNames(drafts, savedTextOf, names) {
+        const candidates = Array.isArray(names) ? names : Object.keys(drafts ?? {})
+        return candidates.filter(name => {
+          if (!Object.hasOwn(drafts ?? {}, name)) return false
+          const draft = String(drafts[name] ?? '').trim()
+          const saved = String(savedTextOf(name) ?? '').trim()
+          return draft !== saved
+        })
+      }
 
     /** The state a row would have if the draft were saved. */
     function effectiveState(row, tools) {
@@ -542,6 +563,29 @@ window.__ModuleLoader__.load({
       deferred: '按需',
       disabled: '禁用',
     }
+    /**
+     * Status-filter option labels, shared by the dropdown and the empty state
+     * so the guidance can only name options that actually exist.
+     */
+    const FILTER_LABELS = {
+      all: '全部',
+      resident: '常驻',
+      slim: '精简',
+      deferred: '按需',
+      disabled: '禁用',
+      configured: '已配置',
+    }
+    /**
+     * Slim-view filter options. The empty state quotes these exact labels, so a
+     * user is never sent looking for an option the dropdown does not offer.
+     */
+    const SLIM_FILTER_LABELS = {
+      all: '全部',
+      pending: '待补齐',
+      recommend: '可精简',
+      ready: '已有文案',
+      stale: '已陈旧',
+    }
     const TOKEN = {
       text: 'var(--dsw-alias-label-primary, #1f2328)',
       sub: 'var(--dsw-alias-label-secondary, #57606a)',
@@ -552,14 +596,18 @@ window.__ModuleLoader__.load({
       border2: 'var(--dsw-alias-border-l2, #eaeef2)',
       brand: 'var(--dsw-alias-brand-primary, #0969da)',
       hover: 'var(--dsw-alias-interactive-bg-hover, rgba(9,105,218,0.08))',
-      // Text-grade tones: `*-primary` state tokens are fill colours (amber-500
-      // 2.15:1, green-500 2.28:1 on white) and fail WCAG AA as text. `warn-label`
-      // is the host's own text token (amber-600 3.9:1); success has no label
-      // variant, so text uses the darker green-700 with the fill token as a
-      // fallback for hosts that do not define it.
-      warn: 'var(--dsw-alias-state-warn-label, #b45309)',
-      error: 'var(--dsw-alias-state-error-primary, #cf222e)',
-      ok: 'var(--dsw-alias-state-success-label, var(--dsw-static-green-700, #15803d))',
+      // Text-grade tones. One value cannot serve both themes: the host publishes
+      // `state-warn-label` as amber-600 (2.79:1 on white, 5.62:1 on the dark
+      // panel) and publishes no success text token at all. Each tone is a
+      // theme-scoped custom property declared in PANEL_CSS, and both theme
+      // values clear WCAG AA 4.5:1:
+      //   ok    light #15803d 5.02:1 on white / dark green-400 8.03:1
+      //   warn  light #b45309 5.02:1 on white / dark amber-400 8.21:1
+      //   error light #cf222e 5.36:1 on white / dark red-400   5.40:1
+      // Host `*-primary` fills stay reserved for dots, bars and swatches.
+      warn: 'var(--dsh-tg-tone-warn, #b45309)',
+      error: 'var(--dsh-tg-tone-error, #cf222e)',
+      ok: 'var(--dsh-tg-tone-ok, #15803d)',
       /** Fill-grade tones for dots, bars and swatches. */
       warnFill: 'var(--dsw-alias-state-warn-primary, #f59e0b)',
       okFill: 'var(--dsw-alias-state-success-primary, #22c55e)',
@@ -569,15 +617,26 @@ window.__ModuleLoader__.load({
     // inline styles. One scoped stylesheet carries them; every selector stays
     // under the `dsh-tg-` prefix so nothing leaks into the host settings page.
     const PANEL_CSS = `
-.dsh-tg-btn{border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);border-radius:6px;padding:4px 10px;font-size:12px;line-height:1.4;cursor:pointer;transition:background .12s ease,border-color .12s ease}
-.dsh-tg-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08));border-color:var(--dsw-alias-brand-primary,#0969da)}
-.dsh-tg-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:1px}
+/* Theme-scoped text tones (see TOKEN.*). The host has no success text token and
+   its warn text token fails AA on the light surface, so both themes get an
+   explicit value here; scoped to the panel root so nothing leaks outward. */
+[data-tg-scope]{--dsh-tg-tone-ok:#15803d;--dsh-tg-tone-warn:#b45309;--dsh-tg-tone-error:#cf222e}
+body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-tone-ok:var(--dsw-static-green-400,#4ed17e);--dsh-tg-tone-warn:var(--dsw-static-amber-400,#f7ad31);--dsh-tg-tone-error:var(--dsw-static-red-400,#ff6363)}
+/* Secondary surface: the host sets bg-layer-1 and bg-layer-2 to the same white in
+   the light theme, so headers, strips and hover states had no visible layer. The
+   light value takes the first tinted neutral; the dark value takes layer-3, which
+   is lighter than the panel and therefore still reads as raised. */
+[data-tg-scope]{--dsh-tg-surface-2:var(--dsw-static-neutral-bluish-60,#f5f6f7)}
+body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-layer-3,#38383c)}
+.dsh-tg-btn{border:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);border-radius:6px;padding:4px 10px;font-size:12px;line-height:1.4;cursor:pointer;transition:background .12s ease,border-color .12s ease}
+@media (hover:hover){.dsh-tg-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08));border-color:var(--dsw-alias-brand-primary,#0969da)}}
+.dsh-tg-btn:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:1px}
 .dsh-tg-btn:disabled{opacity:.5;cursor:not-allowed}
 .dsh-tg-btn-primary{border-color:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#0969da));background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#0969da));color:var(--dsw-alias-label-primary-foreground,#fff)}
-.dsh-tg-btn-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#0969da));filter:brightness(1.08)}
+@media (hover:hover){.dsh-tg-btn-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-button-primary-fill,#0969da))}}
 /* Level 2: a compact segmented control inside a tinted track, so it reads as
    a child view of the active top tab instead of repeating the top tab shape. */
-.dsh-tg-subtabs{display:inline-flex;align-self:flex-start;gap:2px;padding:2px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-subtabs{display:inline-flex;align-self:flex-start;gap:2px;padding:2px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-subtab{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);padding:3px 10px;font-size:12px;line-height:1.5;font-weight:500;cursor:pointer;white-space:nowrap}
 .dsh-tg-subtab:hover{color:var(--dsw-alias-label-primary,#1f2328);background:var(--dsw-alias-bg-layer-1,#fff)}
 .dsh-tg-subtab[aria-selected="true"]{border-color:var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-brand-primary,#0969da);font-weight:600}
@@ -587,8 +646,8 @@ window.__ModuleLoader__.load({
 .dsh-tg-dirty-dot{width:7px;height:7px;border-radius:999px;background:var(--dsw-alias-state-warn-primary,#9a6700);display:inline-block;flex-shrink:0}
 .dsh-tg-pane{flex-direction:column;gap:14px;min-width:0}
 .dsh-tg-kpi-delta{font-size:10px;color:var(--dsw-alias-state-warn-label,#b45309);font-variant-numeric:tabular-nums}
-.dsh-tg-input,.dsh-tg-select,.dsh-tg-textarea{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:6px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;padding:4px 8px;min-width:0}
-.dsh-tg-input:focus-visible,.dsh-tg-select:focus-visible,.dsh-tg-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:0}
+.dsh-tg-input,.dsh-tg-select,.dsh-tg-textarea{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;padding:4px 8px;min-width:0}
+.dsh-tg-input:focus-visible,.dsh-tg-select:focus-visible,.dsh-tg-textarea:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:0}
 .dsh-tg-textarea{width:100%;resize:vertical;line-height:1.45;min-height:46px;font-family:inherit}
 .dsh-tg-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0}
 .dsh-tg-toolbar .dsh-tg-btn{padding:4px 8px;flex-shrink:0;white-space:nowrap}
@@ -598,65 +657,65 @@ window.__ModuleLoader__.load({
 .dsh-tg-search-input{width:100%;padding-right:24px}
 .dsh-tg-search-clear{position:absolute;right:4px;border:none;background:transparent;color:var(--dsw-alias-label-tertiary,#6e7781);cursor:pointer;font-size:14px;line-height:1;padding:2px 5px;border-radius:4px}
 .dsh-tg-search-clear:hover{color:var(--dsw-alias-label-primary,#1f2328);background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}
-.dsh-tg-search-clear:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:0}
-.dsh-tg-config-strip{display:flex;align-items:center;justify-content:space-between;gap:7px 12px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);font-size:11px;color:var(--dsw-alias-label-secondary,#57606a)}
+.dsh-tg-search-clear:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:0}
+.dsh-tg-config-strip{display:flex;align-items:center;justify-content:space-between;gap:7px 12px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:11px;color:var(--dsw-alias-label-secondary,#57606a)}
 .dsh-tg-field-atom{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;white-space:nowrap;min-width:0;max-width:100%}
 .dsh-tg-slim-row{display:grid;grid-template-columns:minmax(110px,168px) minmax(0,1fr) 90px 78px 112px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
-.dsh-tg-slim-row:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
-.dsh-tg-slim-row.is-expanded{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-slim-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
+.dsh-tg-slim-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-sum-row{display:grid;grid-template-columns:minmax(110px,168px) minmax(0,1fr) 94px 108px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
-.dsh-tg-sum-row:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
-.dsh-tg-sum-row.is-expanded{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-sum-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
+.dsh-tg-sum-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-slim-row.dsh-tg-tool-head,.dsh-tg-sum-row.dsh-tg-tool-head{cursor:default;border-top:1px solid var(--dsw-alias-border-l1,#d0d7de)}
 .dsh-tg-preview-line{font-size:12px;color:var(--dsw-alias-label-secondary,#57606a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .dsh-tg-preview-line.is-empty{color:var(--dsw-alias-label-tertiary,#6e7781);font-style:italic}
-.dsh-tg-inline-editor{padding:8px 12px 10px 18px;border-top:1px dashed var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-2,#f6f8fa);display:flex;flex-direction:column;gap:6px}
+.dsh-tg-inline-editor{padding:8px 12px 10px 18px;border-top:1px dashed var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;flex-direction:column;gap:6px}
 .dsh-tg-row-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;white-space:nowrap}
-.dsh-tg-cluster-hint-inline{padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-2,#f6f8fa);display:flex;align-items:center;gap:8px;font-size:11px;flex-wrap:wrap}
+.dsh-tg-cluster-hint-inline{padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;align-items:center;gap:8px;font-size:11px;flex-wrap:wrap}
 .dsh-tg-cluster-hint-inline .dsh-tg-input{flex:1 1 180px;height:26px;padding:2px 8px}
 .dsh-tg-cluster-list{display:flex;flex-direction:column;gap:8px}
 .dsh-tg-cluster{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;overflow:hidden}
-.dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);flex-wrap:wrap}
+.dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));flex-wrap:wrap}
 .dsh-tg-cluster-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:2px 4px;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
 .dsh-tg-cluster-toggle:hover{color:var(--dsw-alias-brand-primary,#0969da)}
 .dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 56px 72px 164px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
-.dsh-tg-tool:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
-.dsh-tg-tool-head{position:sticky;top:6px;z-index:16;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding-top:6px;padding-bottom:6px;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
-.dsh-tg-tool-head:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-tool:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
+.dsh-tg-tool-head{position:sticky;top:6px;z-index:16;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding-top:6px;padding-bottom:6px;border-radius:8px;box-shadow:var(--dsw-elevation-panel,0 6px 18px rgba(0,0,0,.18))}
+.dsh-tg-tool-head:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-col-head{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);white-space:nowrap;cursor:help}
 .dsh-tg-tool-name-cell{display:flex;align-items:center;gap:6px;min-width:0}
 .dsh-tg-tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0}
 .dsh-tg-tool-badges{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-end;gap:4px;min-width:0;overflow:hidden}
 .dsh-tg-num{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.dsh-tg-seg{display:inline-flex;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:6px;overflow:hidden;justify-self:end}
+.dsh-tg-seg{display:inline-flex;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;overflow:hidden;justify-self:end}
 .dsh-tg-seg-btn{border:none;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;padding:3px 7px;cursor:pointer;white-space:nowrap}
-.dsh-tg-seg-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,#f6f8fa);color:var(--dsw-alias-label-primary,#1f2328)}
+@media (hover:hover){.dsh-tg-seg-btn:hover:not(:disabled){background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));color:var(--dsw-alias-label-primary,#1f2328)}}
 .dsh-tg-seg-btn[aria-pressed="true"]{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#0969da));color:var(--dsw-alias-label-primary-foreground,#fff);font-weight:600}
 .dsh-tg-seg-btn:disabled{opacity:.45;cursor:not-allowed}
 .dsh-tg-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.dsh-tg-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-chip-rm{border:none;background:transparent;color:var(--dsw-alias-label-tertiary,#6e7781);cursor:pointer;padding:0 2px;font-size:12px;line-height:1}
 .dsh-tg-chip-rm:hover{color:var(--dsw-alias-state-error-primary,#cf222e)}
 .dsh-tg-summary-item{border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);padding-top:8px;display:flex;flex-direction:column;gap:4px}
 .dsh-tg-cluster-summary{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);min-width:0}
-.dsh-tg-cluster-summary-head{width:100%;border:0;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;color:var(--dsw-alias-label-primary,#1f2328);font:inherit}
+.dsh-tg-cluster-summary-head{width:100%;border:0;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;color:var(--dsw-alias-label-primary,#1f2328);font:inherit}
 .dsh-tg-cluster-summary-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}
 .dsh-tg-cluster-summary-body{padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--dsw-alias-bg-layer-1,#fff);min-width:0}
-.dsh-tg-cluster-hint{padding:8px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-2,#f6f8fa);display:flex;flex-direction:column;gap:5px;min-width:0}
+.dsh-tg-cluster-hint{padding:8px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;flex-direction:column;gap:5px;min-width:0}
 .dsh-tg-details{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;padding:6px 10px;font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781)}
 .dsh-tg-details summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none}
 .dsh-tg-details summary::-webkit-details-marker{display:none}
 .dsh-tg-details-title{display:inline-flex;align-items:center;gap:5px;flex:1 1 180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-tg-details-title::before{content:'▸';display:inline-block;flex-shrink:0;transition:transform .12s ease}
 .dsh-tg-details[open] .dsh-tg-details-title::before{transform:rotate(90deg)}
-.dsh-tg-md{max-height:220px;overflow:auto;padding:8px 10px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary,#1f2328)}
+.dsh-tg-md{max-height:220px;overflow:auto;padding:8px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary,#1f2328)}
 .dsh-tg-md p{margin:0 0 6px}
 .dsh-tg-md p:last-child,.dsh-tg-md ul:last-child{margin-bottom:0}
 .dsh-tg-md ul{margin:0 0 6px;padding-left:18px}
 .dsh-tg-md li{margin:0 0 3px}
 .dsh-tg-md code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;background:var(--dsw-alias-bg-layer-1,#fff);border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:4px;padding:0 3px}
 .dsh-tg-md-tag{white-space:nowrap}
-.dsh-tg-pre{margin:6px 0 0;padding:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.dsh-tg-pre{margin:6px 0 0;padding:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 /* Level 1: full-width section tabs, larger type and an underline that touches
    the rule; deliberately heavier than the sub-view control below. */
 .dsh-tg-top-tabs{display:flex;gap:26px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);margin-bottom:2px}
@@ -668,49 +727,53 @@ window.__ModuleLoader__.load({
 .dsh-tg-scope-inline-left>span{flex-shrink:0;white-space:nowrap}
 .dsh-tg-scope-inline-right{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex-shrink:0;margin-left:auto}
 .dsh-tg-ghost-select{height:26px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:0 4px;font-size:12px;cursor:pointer;flex:0 0 auto;max-width:190px}
-.dsh-tg-ghost-select:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,#f6f8fa);border-color:var(--dsw-alias-border-l1,#d0d7de)}
-.dsh-tg-ghost-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:1px}
+@media (hover:hover){.dsh-tg-ghost-select:hover:not(:disabled){background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border-color:var(--dsw-alias-border-l1,#d0d7de)}}
+.dsh-tg-ghost-select:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:1px}
 .dsh-tg-ghost-select.is-preset{font-weight:600;flex:0 1 auto;min-width:80px;overflow:hidden;text-overflow:ellipsis}
-.dsh-tg-status-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-2,#f6f8fa);font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);cursor:pointer;white-space:nowrap;flex-shrink:0}
-.dsh-tg-status-chip:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary,#0969da);color:var(--dsw-alias-label-primary,#1f2328)}
-.dsh-tg-status-chip:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:1px}
+.dsh-tg-status-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);cursor:pointer;white-space:nowrap;flex-shrink:0}
+@media (hover:hover){.dsh-tg-status-chip:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary,#0969da);color:var(--dsw-alias-label-primary,#1f2328)}}
+.dsh-tg-status-chip:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:1px}
 .dsh-tg-status-chip.is-on{color:var(--dsw-alias-label-primary,#1f2328)}
 .dsh-tg-status-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary,#6e7781);opacity:.55;display:inline-block;flex-shrink:0}
 .dsh-tg-status-dot.is-on{background:var(--dsw-alias-state-success-primary,#1a7f37);opacity:1}
 .dsh-tg-vsep{width:1px;height:14px;background:var(--dsw-alias-border-l2,#eaeef2);flex-shrink:0}
 .dsh-tg-info-tip{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--dsw-alias-border-l1,#d0d7de);color:var(--dsw-alias-label-tertiary,#6e7781);font-size:11px;cursor:help;flex-shrink:0}
 .dsh-tg-info-tip:hover,.dsh-tg-info-tip:focus-visible{color:var(--dsw-alias-label-primary,#1f2328);border-color:var(--dsw-alias-brand-primary,#0969da)}
-.dsh-tg-info-pop{position:absolute;right:0;top:calc(100% + 6px);width:248px;padding:7px 10px;border-radius:7px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);border:1px solid var(--dsw-alias-border-l1,#d0d7de);color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;line-height:1.45;box-shadow:0 8px 24px rgba(0,0,0,.28);opacity:0;pointer-events:none;transition:opacity .14s ease;z-index:40}
+.dsh-tg-info-pop{position:absolute;right:0;top:calc(100% + 6px);width:248px;padding:7px 10px;border-radius:7px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l1,#d0d7de);color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;line-height:1.45;box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.28));opacity:0;pointer-events:none;transition:opacity .14s ease;z-index:40}
 .dsh-tg-info-tip:hover .dsh-tg-info-pop,.dsh-tg-info-tip:focus-visible .dsh-tg-info-pop{opacity:1}
 .dsh-tg-more-wrap{position:relative}
-.dsh-tg-more-menu{position:absolute;right:0;top:calc(100% + 6px);min-width:168px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.28);z-index:40;display:flex;flex-direction:column;gap:2px}
+.dsh-tg-more-menu{position:absolute;right:0;top:calc(100% + 6px);min-width:168px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:8px;padding:4px;box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.28));z-index:40;display:flex;flex-direction:column;gap:2px}
 .dsh-tg-more-item{border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;text-align:left;padding:6px 10px;border-radius:5px;cursor:pointer;white-space:nowrap}
-.dsh-tg-more-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}
+@media (hover:hover){.dsh-tg-more-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}}
 .dsh-tg-more-item:disabled{opacity:.45;cursor:not-allowed}
-.dsh-tg-float-bar{position:sticky;bottom:8px;z-index:25;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:10px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);border:1px solid var(--dsw-alias-border-l1,#d0d7de);box-shadow:0 10px 28px rgba(0,0,0,.35);flex-wrap:wrap}
+.dsh-tg-float-bar{position:sticky;bottom:8px;z-index:25;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l1,#d0d7de);box-shadow:var(--dsw-elevation-prominent,0 10px 28px rgba(0,0,0,.35));flex-wrap:wrap}
 .dsh-tg-scope-static{display:inline-flex;align-items:center;height:26px;padding:0 6px;border-radius:5px;color:var(--dsw-alias-label-secondary,#57606a);font-size:12px;white-space:nowrap}
 .dsh-tg-scope-value{display:inline-flex;align-items:center;gap:4px;min-width:0}
 .dsh-tg-scope-hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);padding:0 2px}
 .dsh-tg-subnav{display:flex;flex-direction:column;gap:8px;margin:2px 0 6px}
 .dsh-tg-subnav-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.dsh-tg-subnav-metrics{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:7px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:6px 10px;line-height:1.45;min-width:0}
+.dsh-tg-subnav-metrics{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:7px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:6px 10px;line-height:1.45;min-width:0}
 .dsh-tg-subnav-metrics-line{font-size:11.5px;color:var(--dsw-alias-label-secondary,#57606a);white-space:nowrap}
 .dsh-tg-subnav-metrics-line strong,.dsh-tg-subnav-metrics-sub strong{color:var(--dsw-alias-label-primary,#1f2328);font-variant-numeric:tabular-nums}
 .dsh-tg-subnav-metrics-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);font-variant-numeric:tabular-nums}
 .dsh-tg-pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsw-alias-bg-layer-1,#fff)}
-.dsh-tg-summary-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:6px 10px;font-size:12px}
+.dsh-tg-pill-action{font:inherit;font-size:11px;color:inherit;cursor:pointer}
+@media (hover:hover){.dsh-tg-pill-action:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary,#0969da)}}
+.dsh-tg-pill-action:disabled{cursor:not-allowed;opacity:.6}
+.dsh-tg-pill-action:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#0969da));outline-offset:1px}
+.dsh-tg-summary-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:6px 10px;font-size:12px}
 .dsh-tg-summary-strip strong{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328)}
 .dsh-tg-linkbtn{border:none;background:transparent;color:var(--dsw-alias-brand-primary,#0969da);font-size:12px;cursor:pointer;padding:2px 4px;white-space:nowrap}
 .dsh-tg-linkbtn:hover{text-decoration:underline}
 .dsh-tg-stats-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
-.dsh-tg-stat{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.dsh-tg-stat{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .dsh-tg-stat.accent{border-bottom:2px solid var(--dsw-alias-brand-primary,#0969da)}
 .dsh-tg-stat-val{font-size:17px;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328)}
 .dsh-tg-stat-val.brand{color:var(--dsw-alias-brand-primary,#0969da)}
 .dsh-tg-stat-label{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781)}
 .dsh-tg-table-wrap{overflow-x:auto;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px}
 .dsh-tg-table{width:100%;border-collapse:collapse;font-size:12px}
-.dsh-tg-table th{font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#6e7781);text-align:left;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-2,#f6f8fa);white-space:nowrap}
+.dsh-tg-table th{font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#6e7781);text-align:left;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));white-space:nowrap}
 .dsh-tg-table td{padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);vertical-align:middle}
 .dsh-tg-table tr:last-child td{border-bottom:none}
 .dsh-tg-table .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -732,16 +795,16 @@ window.__ModuleLoader__.load({
 .dsh-tg-wiz-step{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;padding:3px 10px;cursor:pointer;white-space:nowrap}
 .dsh-tg-wiz-step:disabled{opacity:.55;cursor:not-allowed}
 .dsh-tg-wiz-step[aria-current="step"]{border-color:var(--dsw-alias-brand-primary,#0969da);color:var(--dsw-alias-brand-primary,#0969da);font-weight:600}
-.dsh-tg-wiz-step[data-done="true"]{border-color:var(--dsw-alias-state-success-primary,#22c55e);color:var(--dsw-alias-state-success-label,var(--dsw-static-green-700,#15803d))}
+.dsh-tg-wiz-step[data-done="true"]{border-color:var(--dsw-alias-state-success-primary,#22c55e);color:var(--dsh-tg-tone-ok,#15803d)}
 .dsh-tg-wiz-card{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-1,#fff);padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
-.dsh-tg-wiz-note{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:0}
+.dsh-tg-wiz-note{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:0}
 .dsh-tg-wiz-scan{display:grid;grid-template-columns:minmax(0,1fr) 52px 60px 60px;gap:6px 8px;align-items:center;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);font-size:12px}
 .dsh-tg-wiz-scan:first-child{border-top:none}
-.dsh-tg-wiz-scan-head{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);background:var(--dsw-alias-bg-layer-2,#f6f8fa);border-radius:6px 6px 0 0}
+.dsh-tg-wiz-scan-head{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border-radius:6px 6px 0 0}
 .dsh-tg-wiz-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);padding-top:10px}
-.dsh-tg-wiz-save{color:var(--dsw-alias-state-success-label,var(--dsw-static-green-700,#15803d));font-weight:600}
+.dsh-tg-wiz-save{color:var(--dsh-tg-tone-ok,#15803d);font-weight:600}
 .dsh-tg-wiz-tools{display:flex;flex-wrap:wrap;gap:6px}
-.dsh-tg-wiz-tool{display:inline-flex;align-items:baseline;gap:4px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:999px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:1px 8px;font-size:11px}
+.dsh-tg-wiz-tool{display:inline-flex;align-items:baseline;gap:4px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:999px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:1px 8px;font-size:11px}
 .dsh-tg-wiz-tool span{color:var(--dsw-alias-label-tertiary,#6e7781);font-variant-numeric:tabular-nums}
 .dsh-tg-wiz-modes{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .dsh-tg-wiz-strategy{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -1100,17 +1163,28 @@ window.__ModuleLoader__.load({
       const [topTab, setTopTab] = useState('config')
       const [statsScope, setStatsScope] = useState('all')
       const [collapsed, setCollapsed] = useState({})
+      // Collapse overrides written while a search is active. A search starts by
+      // showing every match (auto-expanded); a click during the search writes
+      // the same intent into both maps so the toggle has a visible effect and
+      // clearing the search cannot undo what the user just did.
+      const [collapsedInSearch, setCollapsedInSearch] = useState({})
       const [summaryDirtyByPreset, setSummaryDirtyByPreset] = useState({})
       const [summaryDraftsByPreset, setSummaryDraftsByPreset] = useState({})
       const [summaryResetsByPreset, setSummaryResetsByPreset] = useState({})
       const [clusterHintDraftsByPreset, setClusterHintDraftsByPreset] = useState({})
       const [clusterHintResetsByPreset, setClusterHintResetsByPreset] = useState({})
       const [summaryBusy, setSummaryBusy] = useState(false)
-      const [slimFilter, setSlimFilter] = useState('recommend')
+      // The approved prototype opens every view on the full list; a narrower
+      // default made the tab count and the list disagree on first open.
+      const [slimFilter, setSlimFilter] = useState('all')
       const [slimQuery, setSlimQuery] = useState('')
       const [slimCollapsed, setSlimCollapsed] = useState({})
+      const [slimCollapsedInSearch, setSlimCollapsedInSearch] = useState({})
       const [slimExpanded, setSlimExpanded] = useState({})
-      const [slimDrafts, setSlimDrafts] = useState({})
+      // Slim description drafts live per preset: the same tool name can carry
+      // different wording under different presets, and an unsaved draft must
+      // never resurface after switching away and back.
+      const [slimDraftsByPreset, setSlimDraftsByPreset] = useState({})
       const [slimLimitInput, setSlimLimitInput] = useState('')
       const [slimBusy, setSlimBusy] = useState(false)
       const [slimProgress, setSlimProgress] = useState('')
@@ -1209,6 +1283,18 @@ window.__ModuleLoader__.load({
       const initTargets = presets.filter(item => item.stalePreset !== true && item.broken !== true)
       const preset = presets.find(item => item.id === activeId) ?? presets[0]
       const draft = preset === undefined ? undefined : drafts[preset.id] ?? draftFromPreset(preset)
+      // Slim drafts of the preset being edited; every writer targets that
+      // preset's bucket so a switch never mixes two presets' wording.
+      const slimDrafts = preset === undefined ? {} : (slimDraftsByPreset[preset.id] ?? {})
+      const setSlimDrafts = useCallback(updater => {
+        const id = preset?.id
+        if (id === undefined) return
+        setSlimDraftsByPreset(previous => {
+          const bucket = previous[id] ?? {}
+          const next = typeof updater === 'function' ? updater(bucket) : { ...bucket, ...updater }
+          return { ...previous, [id]: next ?? {} }
+        })
+      }, [preset])
 
       // A profile with no policy file is uninitialized: the wizard is the
       // default view, not an option buried behind the regular panel.
@@ -1242,6 +1328,26 @@ window.__ModuleLoader__.load({
         const base = draftFromPreset(preset)
         return canonical(base) !== canonical(draft)
       }, [preset, draft])
+
+      /** Saved slim descriptions of the active preset's tool set. */
+      const slimSavedTextOf = useCallback(name => {
+        const entry = data?.slim?.entries?.[name]
+        return typeof entry?.description === 'string' ? entry.description : ''
+      }, [data])
+
+      // A slim draft is a real unsaved change: it must light the same tab dot
+      // and floating bar as a policy edit, and "撤销" must clear it.
+      const slimDraftDirty = useMemo(
+        () => slimDirtyNames(slimDrafts, slimSavedTextOf).length > 0,
+        [slimDrafts, slimSavedTextOf],
+      )
+      const slimDirtyOf = useCallback(item => {
+        const bucket = slimDraftsByPreset[item?.id] ?? {}
+        return slimDirtyNames(bucket, name => {
+          const entry = data?.slim?.entries?.[name]
+          return typeof entry?.description === 'string' ? entry.description : ''
+        }).length > 0
+      }, [data, slimDraftsByPreset])
 
       // Tab dots must survive a preset switch: every preset's policy draft
       // lives in one map, so compare each against its server snapshot.
@@ -1308,6 +1414,10 @@ window.__ModuleLoader__.load({
           // Upstream-managed tools gate themselves; deferring them would be a
           // no-op that the runtime immediately yields to.
           if (item.reserved || item.exempt || item.upstream) continue
+          // Same-class loader protection pins the tool resident at runtime:
+          // writing a deferral here would be silently overridden and would
+          // inflate the reported saving. "套用推荐" skips these too.
+          if (item.conflictLoader) continue
           if (next === 'slim') {
             const fullRow = presetRows.find(entry => entry.name === item.name) ?? item
             if (fullRow.stale === true || fullRow.slimEligible !== true) continue
@@ -1341,7 +1451,15 @@ window.__ModuleLoader__.load({
       const discardPolicy = useCallback(() => {
         if (preset === undefined) return
         setDrafts(previous => ({ ...previous, [preset.id]: draftFromPreset(preset) }))
-        setMessage({ tone: 'warn', text: '已放弃当前预设的未保存策略改动。' })
+        if (preset.id !== undefined) {
+          setSlimDraftsByPreset(previous => {
+            if (!Object.hasOwn(previous, preset.id)) return previous
+            const next = { ...previous }
+            delete next[preset.id]
+            return next
+          })
+        }
+        setMessage({ tone: 'warn', text: '已放弃当前预设的未保存策略改动与精简草稿。' })
       }, [preset])
 
       const rescan = useCallback(async () => {
@@ -1568,12 +1686,12 @@ window.__ModuleLoader__.load({
       }
 
       if (state.status === 'loading' && data === undefined) {
-        return h('div', { style: styles.root },
+        return h('div', { style: styles.root, 'data-tg-scope': '' },
           h('style', null, PANEL_CSS),
           h('p', { style: styles.hint }, '正在读取工具治理状态…'))
       }
       if (state.status === 'error' && data === undefined) {
-        return h('div', { style: styles.root },
+        return h('div', { style: styles.root, 'data-tg-scope': '' },
           h('style', null, PANEL_CSS),
           h('p', { style: styles.title }, '工具治理'),
           h('div', { style: styles.alert(TOKEN.error) }, `无法读取状态：${state.error}`),
@@ -1633,7 +1751,10 @@ window.__ModuleLoader__.load({
       })).filter(cluster => cluster.tools.length > 0)
 
       const warnings = [...(data?.warnings ?? []), ...(preset?.warnings ?? [])]
-      const activeDirty = inSummaryView ? activeSummaryDirty : dirty
+      // A slim draft is an unsaved change of a different layer (the description
+      // store, not the policy record), so it stays visible on every sub-view
+      // instead of disappearing with the policy editor.
+      const activeDirty = inSummaryView ? (activeSummaryDirty || slimDraftDirty) : (dirty || slimDraftDirty)
       const policyPath = data?.profile?.policyPath ?? '未知'
 
       const deltaResident = liveMetrics.residentChars - savedMetrics.residentChars
@@ -1641,9 +1762,27 @@ window.__ModuleLoader__.load({
 
       // Cross-preset dirty state drives the 策略配置 tab dot and the scope-bar
       // pill, so a draft left on another preset is never silently forgotten.
-      const anyDirty = presets.some(item => policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true)
+      const anyDirty = presets.some(item => policyDirtyOf(item)
+        || summaryDirtyByPreset[item.id] === true
+        || slimDirtyOf(item))
       const otherDirty = presets.filter(item => item.id !== preset?.id
-        && (policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true)).length
+        && (policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item))).length
+      // A draft left on another preset needs a one-click way back to it: the
+      // scope-bar pill and the save bar both jump to that preset instead of
+      // only counting it.
+      const firstOtherDirty = presets.find(item => item.id !== preset?.id
+        && (policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item)))
+
+      /** Switch the editor to another preset without carrying view filters over. */
+      const switchPreset = useCallback(presetId => {
+        setActiveId(presetId)
+        setQuery('')
+        setSlimQuery('')
+        setSlimExpanded({})
+        setFocusedSlimTool(undefined)
+        setFilter('all')
+        setMessage(undefined)
+      }, [])
 
       const patchDraft = (presetId, patch) => {
         const target = presets.find(item => item.id === presetId)
@@ -1781,12 +1920,7 @@ window.__ModuleLoader__.load({
                 value: filter,
                 onChange: event => setFilter(event.target.value),
               },
-                h('option', { value: 'all' }, '全部'),
-                h('option', { value: 'resident' }, '常驻'),
-                h('option', { value: 'slim' }, '精简'),
-                h('option', { value: 'deferred' }, '按需'),
-                h('option', { value: 'disabled' }, '禁用'),
-                h('option', { value: 'configured' }, '已配置'),
+                Object.entries(FILTER_LABELS).map(([value, label]) => h('option', { key: value, value }, label)),
               ),
               h('button', {
                 type: 'button',
@@ -1830,10 +1964,28 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'dsh-tg-cluster-list' },
               clusters.length === 0
-                ? h('p', { style: styles.hint }, '没有匹配的工具。')
+                ? h('div', { style: { ...styles.hint, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+                    h('span', null,
+                      policyQueryTerm.length > 0
+                        ? `没有匹配「${query.trim()}」的工具。`
+                        : `当前筛选「${FILTER_LABELS[filter] ?? filter}」下没有工具。`),
+                    policyQueryTerm.length > 0 || filter !== 'all'
+                      ? h('button', {
+                          type: 'button',
+                          className: 'dsh-tg-linkbtn',
+                          onClick: () => { setFilter('all'); setQuery('') },
+                        }, '清除筛选')
+                      : null,
+                  )
                 : clusters.map(cluster => {
                     const key = `${preset.id}:${cluster.id}`
-                    const isCollapsed = policyQueryTerm.length === 0 && collapsed[key] === true
+                    // While searching every match starts expanded; a click then
+                    // writes the same value into the persistent map, so it has
+                    // a visible effect and survives the search ending.
+                    const searching = policyQueryTerm.length > 0
+                    const isCollapsed = searching
+                      ? (collapsedInSearch[key] ?? false)
+                      : collapsed[key] === true
                     // Upstream-managed rows are excluded from the bulk control:
                     // they offer no meaningful tri-state.
                     const editable = cluster.tools.filter(item => !item.reserved && !item.exempt && !item.conflictLoader && !item.upstream)
@@ -1845,7 +1997,14 @@ window.__ModuleLoader__.load({
                           type: 'button',
                           className: 'dsh-tg-cluster-toggle',
                           'aria-expanded': !isCollapsed,
-                          onClick: () => setCollapsed(previous => ({ ...previous, [key]: !isCollapsed })),
+                          onClick: () => {
+                            if (searching) {
+                              setCollapsedInSearch(previous => ({ ...previous, [key]: !isCollapsed }))
+                              setCollapsed(previous => ({ ...previous, [key]: !isCollapsed }))
+                            } else {
+                              setCollapsed(previous => ({ ...previous, [key]: !isCollapsed }))
+                            }
+                          },
                         },
                           h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
                           h('span', null, cluster.name),
@@ -1993,7 +2152,10 @@ window.__ModuleLoader__.load({
       const slimMaxAllowed = data?.slim?.maxAllowedLength ?? 1200
       const slimRecommendMin = data?.slim?.recommendMinDesc ?? 600
       const slimEligibleRows = rows.filter(row => !row.stale && row.slimEligible === true)
+      // Tab numbers share one basis with the list they open on (全部 = every
+      // slim-eligible tool), so the count can never contradict the first paint.
       const slimReadyCount = slimEligibleRows.filter(row => row.slimStatus === 'ready').length
+      const slimStaleCount = slimEligibleRows.filter(row => row.slimStatus === 'stale').length
       const slimQueryTerm = slimQuery.trim().toLowerCase()
       const slimVisibleRows = slimEligibleRows.filter(row => {
         if (slimExpanded[row.name] === true) return true
@@ -2242,7 +2404,8 @@ window.__ModuleLoader__.load({
         const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
         const text = String(slimRowText(row) ?? '').trim()
         if (text.length === 0 || Array.from(text).length > slimMaxLength) return false
-        const hasUnsavedChange = Object.hasOwn(slimDrafts, row.name) && slimDrafts[row.name] !== savedText
+        const hasUnsavedChange = Object.hasOwn(slimDrafts, row.name)
+          && String(slimDrafts[row.name] ?? '').trim() !== String(savedText ?? '').trim()
         return hasUnsavedChange || row.slimStatus !== 'ready'
       })
       const pendingSlimAllValid = pendingSlimRows.length > 0 && pendingSlimRows.every(row => {
@@ -2314,9 +2477,9 @@ window.__ModuleLoader__.load({
             },
           },
             h('option', { value: 'pending' }, `待补齐（${pendingSlimRows.length}）`),
-            h('option', { value: 'recommend' }, `可精简 ≥${slimRecommendMin}字`),
-            h('option', { value: 'ready' }, '已有文案'),
-            h('option', { value: 'stale' }, '已陈旧'),
+            h('option', { value: 'recommend' }, `${SLIM_FILTER_LABELS.recommend}（≥${slimRecommendMin} 字）`),
+            h('option', { value: 'ready' }, `${SLIM_FILTER_LABELS.ready}（${slimReadyCount}）`),
+            h('option', { value: 'stale' }, `${SLIM_FILTER_LABELS.stale}（${slimStaleCount}）`),
             h('option', { value: 'all' }, `全部（${slimEligibleRows.length}）`),
           ),
           h('button', {
@@ -2420,21 +2583,42 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'dsh-tg-cluster-list' },
           slimClusters.length === 0
-            ? h('p', { style: styles.hint }, slimQueryTerm.length > 0
-                ? '没有匹配当前搜索词的精简工具。'
-                : slimFilter === 'pending'
-                  ? '当前策略草稿中没有待补文案的「精简」工具。'
-                  : '当前筛选下无工具，可切换至「全部可遮蔽」手动输入或 AI 起草精简文案。')
+            ? h('div', { style: { ...styles.hint, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+                h('span', null, slimQueryTerm.length > 0
+                  ? `没有匹配「${slimQuery.trim()}」的精简工具。`
+                  : slimFilter === 'pending'
+                    ? `当前策略草稿中没有待补文案的「精简」工具（筛选：${SLIM_FILTER_LABELS.pending}，${pendingSlimRows.length} 项）。`
+                    : `当前筛选「${SLIM_FILTER_LABELS[slimFilter] ?? slimFilter}」下没有工具。`),
+                slimQueryTerm.length > 0 || slimFilter !== 'all'
+                  ? h('button', {
+                      type: 'button',
+                      className: 'dsh-tg-linkbtn',
+                      onClick: () => { setSlimFilter('all'); setSlimQuery('') },
+                    }, `清除筛选`)
+                  : null,
+              )
             : slimClusters.map(cluster => {
                 const key = `${preset?.id ?? 'none'}:${cluster.id}`
-                const isCollapsed = slimQueryTerm.length === 0 && slimCollapsed[key] === true
+                // Same rule as the tool list: while searching every match starts
+                // expanded, a click is visible and persists past the search.
+                const searching = slimQueryTerm.length > 0
+                const isCollapsed = searching
+                  ? (slimCollapsedInSearch[key] ?? false)
+                  : slimCollapsed[key] === true
                 return h('div', { key: cluster.id, className: 'dsh-tg-cluster' },
                   h('div', { className: 'dsh-tg-cluster-head' },
                     h('button', {
                       type: 'button',
                       className: 'dsh-tg-cluster-toggle',
                       'aria-expanded': !isCollapsed,
-                      onClick: () => setSlimCollapsed(previous => ({ ...previous, [key]: !isCollapsed })),
+                      onClick: () => {
+                        if (searching) {
+                          setSlimCollapsedInSearch(previous => ({ ...previous, [key]: !isCollapsed }))
+                          setSlimCollapsed(previous => ({ ...previous, [key]: !isCollapsed }))
+                        } else {
+                          setSlimCollapsed(previous => ({ ...previous, [key]: !isCollapsed }))
+                        }
+                      },
                     },
                       h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
                       h('span', null, cluster.name),
@@ -2656,12 +2840,18 @@ window.__ModuleLoader__.load({
               setSlimQuery('')
               setSlimExpanded({})
               setFocusedSlimTool(undefined)
-              setSlimFilter(previous => (previous === 'pending' ? 'recommend' : previous))
+              // A preset switch starts each view on its full list, matching the
+              // default open state; a pending-only filter would land elsewhere
+              // on an unexplained empty list.
+              setSlimFilter('all')
+              // A status filter is preset-scoped: carrying it across a switch
+              // lands the new preset on an unexplained empty list.
+              setFilter('all')
               setMessage(undefined)
             },
           },
             presets.map(item => {
-              const itemDirty = policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true
+              const itemDirty = policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item)
               const itemDraft = drafts[item.id] ?? draftFromPreset(item)
               return h('option', { key: item.id, value: item.id },
                 `${presetLabel(item)}`
@@ -2675,9 +2865,21 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'dsh-tg-scope-inline-right' },
           otherDirty > 0
-            ? h('span', { className: 'dsh-tg-pill' },
-                h('span', { className: 'dsh-tg-dirty-dot' }),
-                `另有 ${otherDirty} 个预设未保存`)
+            ? h('button', {
+                type: 'button',
+                className: 'dsh-tg-pill dsh-tg-pill-action',
+                disabled: summaryBusy || slimBusy || busy,
+                title: firstOtherDirty === undefined
+                  ? '切换到留有未保存草稿的预设'
+                  : `切换到「${presetLabel(firstOtherDirty)}」处理未保存草稿`,
+                onClick: () => {
+                  if (firstOtherDirty !== undefined) switchPreset(firstOtherDirty.id)
+                },
+              },
+                h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true }),
+                `另有 ${otherDirty} 个预设未保存`,
+                firstOtherDirty === undefined ? null : h('span', { 'aria-hidden': true }, ' →'),
+              )
             : null,
           h('span', {
             className: 'dsh-tg-info-tip',
@@ -2732,7 +2934,11 @@ window.__ModuleLoader__.load({
                   setSlimQuery('')
                   setSlimExpanded({})
                   setFocusedSlimTool(undefined)
-                  setSlimFilter(previous => (previous === 'pending' ? 'recommend' : previous))
+                  // A preset switch starts each view on its full list, matching the
+              // default open state; a pending-only filter would land elsewhere
+              // on an unexplained empty list.
+              setSlimFilter('all')
+                  setFilter('all')
                   setMessage(undefined)
                   setSubTab('policy')
                   setTopTab('config')
@@ -3247,7 +3453,7 @@ window.__ModuleLoader__.load({
           onClick: () => setWizardStep(number),
         }, h('span', { 'aria-hidden': true }, done ? '✓' : String(number)), h('span', null, label))
 
-        return h('div', { style: styles.root },
+        return h('div', { style: styles.root, 'data-tg-scope': '' },
           h('style', null, PANEL_CSS),
           message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
           h('div', { className: 'dsh-tg-wiz-head' },
@@ -3295,7 +3501,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: styles.root },
+        { style: styles.root, 'data-tg-scope': '' },
         h('style', null, PANEL_CSS),
         h('div',
           { style: styles.spread },
@@ -3433,7 +3639,7 @@ window.__ModuleLoader__.load({
                             if (pendingSlimRows.length > 0) setSlimFilter('pending')
                           },
                         },
-                          `精简描述（${slimReadyCount}）`,
+                          `精简描述（${slimEligibleRows.length}）`,
                           pendingSlimRows.length > 0
                             ? h('span', { style: { ...styles.badge(TOKEN.warn), marginLeft: '4px' } }, `待补 ${pendingSlimRows.length}`)
                             : null,
@@ -3576,9 +3782,22 @@ window.__ModuleLoader__.load({
                         ? '目录未保存'
                         : pendingSlimRows.length > 0
                           ? `策略未保存 · 还有 ${pendingSlimRows.length} 项精简待补文案`
-                          : '策略未保存'),
+                          : slimDraftDirty && !dirty
+                            ? '精简草稿未保存'
+                            : dirty && slimDraftDirty
+                              ? '策略与精简草稿未保存'
+                              : '策略未保存'),
                   ),
                   h('div', { style: styles.row },
+                    firstOtherDirty !== undefined
+                      ? h('button', {
+                          type: 'button',
+                          className: 'dsh-tg-linkbtn',
+                          disabled: summaryBusy || slimBusy || busy,
+                          title: `切换到「${presetLabel(firstOtherDirty)}」处理它的未保存草稿`,
+                          onClick: () => switchPreset(firstOtherDirty.id),
+                        }, `另有 ${otherDirty} 个预设未保存 →`)
+                      : null,
                     h('button', {
                       type: 'button',
                       className: btnClass(),
@@ -3691,6 +3910,7 @@ window.__ModuleLoader__.load({
       const [saved, setSaved] = useState({})
       const [savedClusters, setSavedClusters] = useState({})
       const [collapsedClusters, setCollapsedClusters] = useState({})
+      const [collapsedClustersInSearch, setCollapsedClustersInSearch] = useState({})
       // Local fallback when mounted standalone; when hosted inside Panel, the
       // parent owns per-preset drafts and factory resets so unmounting on a
       // tab/mode switch never drops unsaved edits.
@@ -4340,7 +4560,12 @@ window.__ModuleLoader__.load({
                 ? '没有匹配当前搜索词的按需目录条目。'
                 : '当前筛选下没有按需目录条目。')
             : visibleGroups.map(group => {
-                const isCollapsed = queryTerm.length === 0 && collapsedClusters[group.id] === true
+                // Same rule as the other two views: while searching every match
+                // starts expanded and a click persists into the idle state.
+                const searching = queryTerm.length > 0
+                const isCollapsed = searching
+                  ? (collapsedClustersInSearch[group.id] ?? false)
+                  : collapsedClusters[group.id] === true
                 const hintValue = group.id === 'other' ? '' : hintValueOf(group.id)
                 const hintChanged = group.id !== 'other' && hintValue.trim() !== group.defaultHint.trim()
                 return h('div', { key: group.id, className: 'dsh-tg-cluster', 'data-summary-cluster': group.id },
@@ -4349,7 +4574,14 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       className: 'dsh-tg-cluster-toggle',
                       'aria-expanded': !isCollapsed,
-                      onClick: () => setCollapsedClusters(previous => ({ ...previous, [group.id]: !isCollapsed })),
+                      onClick: () => {
+                        if (searching) {
+                          setCollapsedClustersInSearch(previous => ({ ...previous, [group.id]: !isCollapsed }))
+                          setCollapsedClusters(previous => ({ ...previous, [group.id]: !isCollapsed }))
+                        } else {
+                          setCollapsedClusters(previous => ({ ...previous, [group.id]: !isCollapsed }))
+                        }
+                      },
                     },
                       h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
                       h('span', null, group.name),
@@ -4528,6 +4760,8 @@ window.__ModuleLoader__.load({
         RECOMMENDED_MIN_VISIBLE_SESSIONS,
         RECOMMENDED_RESIDENT_MIN_RATE,
         SPARSE_MODEL_RESIDENT_SOFT_CAP,
+        slimDirtyNames,
+        FILTER_LABELS,
         MODE_LABELS,
         TOP_MODE_LABELS,
         STRATEGY_LABELS,

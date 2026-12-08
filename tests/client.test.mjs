@@ -3657,3 +3657,423 @@ test('slim pane exposes shared draft model selector and persists route via PUT /
   assert.ok(routePut !== undefined, 'changing slim draft model selector must PUT /draft-route');
   assert.deepEqual(JSON.parse(routePut.body), { provider: 'deepseek', model: 'deepseek-chat' });
 });
+
+/**
+ * Two presets sharing one tool name, so cross-preset slim drafts can be probed.
+ * `write_file` is slim-eligible under both presets but saved only under the
+ * second one, which is what a switch must not leak.
+ */
+function twoPresetSlimState() {
+  const makeRows = () => [
+    { name: 'write_file', chars: 1200, descriptionChars: 900, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+  ];
+  const preset = (id, name) => {
+    const rows = makeRows();
+    return {
+      id,
+      name,
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      metrics: { toolCount: 1, totalChars: 1200, residentChars: 1200, slimCount: 0, slimSavedChars: 0, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+    };
+  };
+  return {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-08T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: {}, staleNames: [], warnings: [] },
+    scan: { scanned: true, toolCount: 1, totalChars: 1200, sessions: 5 },
+    presets: [preset('standard', 'Standard'), preset('cordis', 'Cordis')],
+  };
+}
+
+/**
+ * Visible slim-row text of one tool: the editor field when expanded, else the
+ * collapsed preview line. Reading both keeps a switch verifiable whether or not
+ * the row happens to be open.
+ */
+const slimRowText = (tree, name) => {
+  const row = collect(tree, node => node.props?.['data-slim-row'] === name)[0];
+  if (row === undefined) return undefined;
+  const field = collect(row, node => node.type === 'textarea').at(0);
+  if (field !== undefined) return String(field.props.value ?? '');
+  const preview = collect(row, node => node.props?.className?.includes?.('dsh-tg-preview-line'))[0];
+  return preview === undefined ? '' : textOf(preview);
+};
+
+test('slim drafts are bucketed per preset and never leak across a switch', async () => {
+  let seenUnderCordis;
+  let seenBackUnderStandard;
+  const element = await renderPanel(twoPresetSlimState(), [
+    // Type a draft under the first preset without saving it.
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const edit = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '编辑 write_file 精简描述')[0];
+      if (edit === undefined) return false;
+      edit.props.onClick();
+      return true;
+    },
+    tree => {
+      const field = collect(tree, node => node.type === 'textarea' && node.props?.['aria-label'] === 'write_file 精简描述')[0];
+      if (field === undefined) return false;
+      field.props.onChange({ target: { value: '标准预设的草稿文案' } });
+      return true;
+    },
+    // Switch to the second preset: the shared tool name must not carry it over.
+    tree => {
+      const select = collect(tree, node => node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'cordis' } });
+      return true;
+    },
+    tree => {
+      seenUnderCordis = slimRowText(tree, 'write_file');
+      return true;
+    },
+    // Switch back: the first preset keeps its own draft.
+    tree => {
+      const select = collect(tree, node => node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'standard' } });
+      return true;
+    },
+    tree => {
+      seenBackUnderStandard = slimRowText(tree, 'write_file');
+      return true;
+    },
+  ]);
+  assert.ok(
+    !String(seenUnderCordis ?? '').includes('标准预设的草稿文案'),
+    'the other preset must not show the first preset draft',
+  );
+  assert.equal(seenBackUnderStandard, '标准预设的草稿文案', 'returning to a preset restores its own draft');
+  const restoredRow = collect(element, node => node.props?.['data-slim-row'] === 'write_file')[0];
+  assert.ok(textOf(restoredRow).includes('标准预设的草稿文案'));
+});
+
+test('a slim draft alone raises the unsaved bar and 撤销 clears it', async () => {
+  const element = await renderPanel(twoPresetSlimState(), [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const edit = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '编辑 write_file 精简描述')[0];
+      if (edit === undefined) return false;
+      edit.props.onClick();
+      return true;
+    },
+    tree => {
+      const field = collect(tree, node => node.type === 'textarea' && node.props?.['aria-label'] === 'write_file 精简描述')[0];
+      field.props.onChange({ target: { value: '未保存的精简草稿' } });
+      return true;
+    },
+  ]);
+  const bar = collect(element, node => node.props?.className === 'dsh-tg-float-bar')[0];
+  assert.ok(bar !== undefined, 'a slim draft must surface the unsaved-changes bar');
+  assert.ok(textOf(bar).includes('精简草稿未保存'));
+
+  const discarded = await renderPanel(twoPresetSlimState(), [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const edit = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '编辑 write_file 精简描述')[0];
+      if (edit === undefined) return false;
+      edit.props.onClick();
+      return true;
+    },
+    tree => {
+      const field = collect(tree, node => node.type === 'textarea' && node.props?.['aria-label'] === 'write_file 精简描述')[0];
+      field.props.onChange({ target: { value: '未保存的精简草稿' } });
+      return true;
+    },
+    tree => {
+      const undo = collect(tree, node => node.type === 'button' && textOf(node) === '撤销')[0];
+      if (undo === undefined) return false;
+      undo.props.onClick();
+      return true;
+    },
+  ]);
+  assert.equal(
+    collect(discarded, node => node.props?.className === 'dsh-tg-float-bar').length,
+    0,
+    '撤销 must clear the slim draft and retire the bar',
+  );
+  const discardedRow = collect(discarded, node => node.props?.['data-slim-row'] === 'write_file')[0];
+  assert.ok(!textOf(discardedRow).includes('未保存的精简草稿'), 'the draft text must be gone after 撤销');
+});
+
+test('cluster bulk apply skips same-class-loader protected tools', async () => {
+  const rows = [
+    v3Row({ name: 'bash', chars: 900 }),
+    v3Row({ name: 'conflict_tool', chars: 800, conflictLoader: true }),
+  ];
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-08T00:00:00Z' },
+    scan: { scanned: true, toolCount: 2, totalChars: 1700, sessions: 4 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      metrics: { toolCount: 2, totalChars: 1700, residentChars: 1700, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+    }],
+  }, [
+    tree => {
+      const clusterSeg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === '核心 工具簇策略')[0];
+      if (clusterSeg === undefined) return false;
+      clusterSeg.props.onChange('deferred');
+      return true;
+    },
+  ]);
+  const bashSeg = collect(element, node => typeof node.type === 'function' && node.props?.ariaLabel === 'bash 策略')[0];
+  assert.equal(bashSeg.props.value, 'deferred', 'a plain tool follows the cluster bulk action');
+  // A protected same-class loader row offers no tri-state at all: it stays
+  // pinned resident and shows the 保护 badge instead of an editable control.
+  assert.equal(
+    collect(element, node => typeof node.type === 'function' && node.props?.ariaLabel === 'conflict_tool 策略').length,
+    0,
+    'a protected same-class loader tool exposes no editable state control',
+  );
+  assert.ok(textOf(element).includes('保护'), 'the protected row keeps its 保护 badge');
+});
+
+test('switching presets resets the status filter and the empty state names it', async () => {
+  const state = twoPresetSlimState();
+  state.presets[1].rows = [
+    v3Row({ name: 'other_tool', chars: 400 }),
+  ];
+  state.presets[1].tools = [{ id: 'core', name: '核心', builtin: true, tools: state.presets[1].rows }];
+  const element = await renderPanel(state, [
+    tree => {
+      const select = collect(tree, node => node.type === 'select' && node.props?.['aria-label'] === '按状态筛选')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'disabled' } });
+      return true;
+    },
+  ]);
+  // The empty state must name the active filter, not a nonexistent option.
+  const emptyText = textOf(element);
+  assert.ok(emptyText.includes('当前筛选「禁用」下没有工具'), 'empty state names the active filter');
+  assert.ok(collect(element, node => node.type === 'button' && textOf(node) === '清除筛选').length === 1);
+
+  const switched = await renderPanel(state, [
+    tree => {
+      const select = collect(tree, node => node.type === 'select' && node.props?.['aria-label'] === '按状态筛选')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'disabled' } });
+      return true;
+    },
+    tree => {
+      const select = collect(tree, node => node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'cordis' } });
+      return true;
+    },
+  ]);
+  const filterSelect = collect(switched, node => node.type === 'select' && node.props?.['aria-label'] === '按状态筛选')[0];
+  assert.equal(filterSelect.props.value, 'all', 'a preset switch resets the status filter');
+  assert.ok(textOf(switched).includes('other_tool'), 'the new preset lists its tools after the switch');
+});
+
+test('the other-preset pill jumps to the preset holding an unsaved draft', async () => {
+  const state = twoPresetSlimState();
+  const element = await renderPanel(state, [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const edit = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '编辑 write_file 精简描述')[0];
+      if (edit === undefined) return false;
+      edit.props.onClick();
+      return true;
+    },
+    tree => {
+      const field = collect(tree, node => node.type === 'textarea' && node.props?.['aria-label'] === 'write_file 精简描述')[0];
+      field.props.onChange({ target: { value: '标准预设的草稿' } });
+      return true;
+    },
+    tree => {
+      const select = collect(tree, node => node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'cordis' } });
+      return true;
+    },
+  ]);
+  const pill = collect(element, node => node.type === 'button' && node.props?.className?.includes?.('dsh-tg-pill-action'))[0];
+  assert.ok(pill !== undefined, 'the unsaved pill is an actionable control');
+  assert.ok(textOf(pill).includes('另有 1 个预设未保存'));
+  pill.props.onClick();
+  // Re-render through the returned element chain is not needed: the handler is
+  // the documented jump, and the preset selector is the observable target.
+  const afterJump = await renderPanel(state, [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const edit = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '编辑 write_file 精简描述')[0];
+      if (edit === undefined) return false;
+      edit.props.onClick();
+      return true;
+    },
+    tree => {
+      const field = collect(tree, node => node.type === 'textarea' && node.props?.['aria-label'] === 'write_file 精简描述')[0];
+      field.props.onChange({ target: { value: '标准预设的草稿' } });
+      return true;
+    },
+    tree => {
+      const select = collect(tree, node => node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'cordis' } });
+      return true;
+    },
+    tree => {
+      const pillNow = collect(tree, node => node.type === 'button' && node.props?.className?.includes?.('dsh-tg-pill-action'))[0];
+      if (pillNow === undefined) return false;
+      pillNow.props.onClick();
+      return true;
+    },
+  ]);
+  const presetSelect = collect(afterJump, node => node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+  assert.equal(presetSelect.props.value, 'standard', 'clicking the pill returns to the dirty preset');
+});
+
+test('the slim view opens on 全部 so its tab count matches the list, and empty states quote real options', async () => {
+  const rows = [
+    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'resident', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
+    { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+  ];
+  const statePayload = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-08T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: { read_file: { description: '按行读取本地文档', sourceHash: 'a'.repeat(64) } }, staleNames: [], warnings: [] },
+    scan: { scanned: true, toolCount: 2, totalChars: 4000, sessions: 5 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [
+        { id: 'core', name: '核心工具', builtin: true, tools: [rows[0]] },
+        { id: 'mcp-feishu', name: '飞书扩展', builtin: false, tools: [rows[1]] },
+      ],
+      metrics: { toolCount: 2, totalChars: 4000, residentChars: 3140, slimCount: 1, slimSavedChars: 860, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0.21 },
+    }],
+  };
+
+  let defaultFilter;
+  let listedOnOpen;
+  let tabCount;
+  let staleEmptyText = '';
+  const element = await renderPanel(statePayload, [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      const label = textOf(slimTab);
+      const paren = /（(\d+)）/.exec(label);
+      tabCount = paren === null ? undefined : Number(paren[1]);
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      defaultFilter = collect(slimPane, node => node.type === 'select' && node.props?.['aria-label'] === '按精简状态筛选')[0]?.props.value;
+      listedOnOpen = collect(slimPane, node => node.props?.['data-slim-row'] !== undefined).length;
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const select = collect(slimPane, node => node.type === 'select' && node.props?.['aria-label'] === '按精简状态筛选')[0];
+      select.props.onChange({ target: { value: 'stale' } });
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      staleEmptyText = textOf(slimPane);
+      return true;
+    },
+  ]);
+
+  assert.equal(defaultFilter, 'all', 'the slim view opens on 全部 like the approved prototype');
+  assert.equal(listedOnOpen, 2, 'every eligible tool is listed on open');
+  assert.equal(tabCount, listedOnOpen, 'the tab count and the list share one basis');
+  // The empty state must name the filter with the same words the dropdown uses.
+  assert.ok(staleEmptyText.includes('当前筛选「已陈旧」下没有工具'), 'the empty state quotes an option that exists');
+  assert.ok(textOf(element).includes('全部（2）') || listedOnOpen === 2);
+  assert.equal(collect(element, node => node.type === 'button' && textOf(node) === '清除筛选').length, 1);
+});
+
+test('theme tones and surfaces are declared per theme and no longer lean on host tokens that do not exist', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+
+  // The host publishes no success text token; both themes must therefore carry
+  // an explicit value that clears WCAG AA on their own surface.
+  assert.ok(!source.includes('--dsw-alias-state-success-label'), 'no reference to an undefined host success text token');
+  assert.ok(!source.includes('--dsw-static-green-700'), 'no reference to an undefined static green');
+  for (const tone of ['ok', 'warn', 'error']) {
+    assert.ok(source.includes(`--dsh-tg-tone-${tone}:`), `light tone ${tone} is declared`);
+  }
+  const darkBlock = /body\[data-ds-dark-theme\] \[data-tg-scope\]\{([^}]*)\}/.exec(source);
+  assert.ok(darkBlock !== null, 'the dark theme block exists');
+  for (const tone of ['ok', 'warn', 'error']) {
+    assert.ok(darkBlock[1].includes(`--dsh-tg-tone-${tone}:`), `dark tone ${tone} is overridden`);
+  }
+  // Layer-1 and layer-2 are the same white in the light theme, so the panel
+  // declares its own secondary surface instead of trusting the alias.
+  assert.ok(source.includes('--dsh-tg-surface-2:'), 'the panel declares a secondary surface');
+  assert.ok(!/box-shadow:\s*0 \d+px \d+px rgba\(0,0,0,\.\d+\)/.test(source), 'no hard-coded black shadows remain');
+  assert.ok(!source.includes('brightness(1.08)'), 'the primary hover no longer fakes a change with a filter');
+  assert.ok(source.includes('--dsw-focus-ring-color'), 'focus rings read the host ring colour');
+  // A hover-only affordance must not fire on touch screens.
+  const hoverRules = source.split('\n').filter(line => line.includes(':hover:not(:disabled)'));
+  assert.ok(hoverRules.length > 0);
+  for (const line of hoverRules) {
+    assert.ok(line.startsWith('@media (hover:hover){'), `hover rule is guarded: ${line.slice(0, 40)}`);
+  }
+  assert.equal(typeof exported.__test.slimDirtyNames, 'function');
+});
