@@ -5535,7 +5535,18 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         if (locale !== undefined
           && typeof locale.register === 'function'
           && typeof locale.bind === 'function') {
-          ctx.effect(() => locale.register(LOCALE_NS, { zh: DICTIONARY_ZH, en: DICTIONARY_EN }), 'tool-governance: dictionaries')
+          try {
+            ctx.effect(() => locale.register(LOCALE_NS, { zh: DICTIONARY_ZH, en: DICTIONARY_EN }), 'tool-governance: dictionaries')
+          } catch (error) {
+            // The host rejects a namespace/locale it already holds. That only
+            // happens for this plugin's own namespace (a remount raced the
+            // disposal), where the dictionary is byte-identical — so binding to
+            // it is all that is left to do. Letting this throw would take the
+            // whole section down instead of degrading to Chinese.
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn('[tool-governance] locale registration skipped:', error?.message ?? error)
+            }
+          }
           t = locale.bind(LOCALE_NS)
         }
         ctx.slots.inject('settings.section', () =>

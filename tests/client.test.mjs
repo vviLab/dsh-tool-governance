@@ -4444,3 +4444,36 @@ test('D2: no hook may be declared after Panel\'s early returns (React #310 guard
     ? ''
     : `hooks must all precede Panel's first early return (found one at line ${firstReturn + 1 + hookAfterReturn + 1})`);
 });
+
+test('D1: a locale service that rejects the namespace still leaves the section registered', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const registered = [];
+  const warnings = [];
+  const slots = {
+    inject: (_name, run) => run(),
+    register: (options, Component) => registered.push({ options, Component }),
+  };
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    exported.apply({
+      slots,
+      // The host throws when a namespace already holds a locale; a remount that
+      // raced the disposal must not take the whole section down with it.
+      effect: fn => fn(),
+      get: name => (name === 'locale'
+        ? {
+            register: () => { throw new Error('locale namespace "plugin.toolGovernance" already has locale "zh"') },
+            bind: () => key => `EN:${key}`,
+          }
+        : undefined),
+    });
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.equal(registered.length, 1, 'the section is still registered');
+  assert.equal(registered[0].options.label(), 'EN:工具治理', 'and it still translates through the host');
+  assert.equal(warnings.length, 1, 'the skipped registration is reported once');
+  assert.match(warnings[0], /locale registration skipped/);
+});
