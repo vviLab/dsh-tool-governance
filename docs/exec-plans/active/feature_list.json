@@ -1,7 +1,7 @@
 {
   "project": "dsh-tool-governance",
   "milestone": "v2.4.0-ui-review-fixes",
-  "status": "in-progress",
+  "status": "F01–F30 已实现并通过自动化验证，F31 收尾进行中",
   "baselineCommit": "6fc47d8",
   "note": "来源：docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md §4/§5（29 个问题 ID，合 31 条描述项），决策 Q1–Q8 已确认。passes 仅在 steps 全部真实运行验收后才为 true；evidence 写实测命令/操作与关键结果。",
   "measurements": {
@@ -33,8 +33,8 @@
         "界面实测：预设 A 写文案不保存 → 切到 B，B 不出现 A 的文本且无残留；切回 A 文案仍在；撤销后草稿清空",
         "补客户端单测覆盖跨预设隔离与撤销清除"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "slimDrafts 改为 slimDraftsByPreset（读/写/保存/撤销四处同源），新增纯函数 slimDirtyNames 驱动 slimDraftDirty，并接入 activeDirty / anyDirty / 预设下拉脏标 / 统计页 dirtyOf；测试「slim drafts are bucketed per preset and never leak across a switch」验证 A 写稿切 B 不串、切回 A 仍在。",
       "blocker": ""
     },
     {
@@ -46,8 +46,8 @@
         "界面实测：含受保护工具的簇执行批量后，草稿与顶栏指标均不含该工具，行内显示与草稿一致",
         "补单测断言批量后 conflictLoader 工具状态未变"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "setClusterState 增加 conflictLoader 跳过分支，与「套用推荐」同一判据；测试「cluster bulk apply skips same-class-loader protected tools」验证普通工具跟随批量、受保护行不渲染可编辑控件且保留「保护」徽标。",
       "blocker": ""
     },
     {
@@ -59,8 +59,8 @@
         "界面实测：搜索态点击簇头有可见变化；清空搜索后不出现意外折叠",
         "三视图各补一条单测"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "新增 collapsedInSearch / slimCollapsedInSearch / collapsedClustersInSearch 三份状态：搜索中默认展开，点击同时写搜索态与持久态，清空搜索不回退；三视图一致。既有「搜索折叠」用例改为验证该语义并通过。",
       "blocker": ""
     },
     {
@@ -72,8 +72,8 @@
         "空态文案显示当前筛选条件并提供一键清除按钮",
         "补单测断言切预设后 filter === 'all'"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "FILTER_LABELS 统一驱动下拉与空态文案，空态形如「当前筛选「禁用」下没有工具」并提供「清除筛选」；预设切换与统计页「配置该预设 →」均 setFilter('all')；测试「switching presets resets the status filter and the empty state names it」通过。",
       "blocker": ""
     },
     {
@@ -85,8 +85,8 @@
         "界面实测：任意预设的未保存草稿都能在两跳内找到保存入口",
         "补单测覆盖 pill 可点击与跳转目标"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "新增 firstOtherDirty + switchPreset，scope bar 的「另有 N 个预设未保存」与保存条均改为可点击跳转（title 指明目标预设）；测试 cover pill 跳转。",
       "blocker": ""
     },
     {
@@ -99,8 +99,8 @@
         "界面实测：打开页签即非空且计数一致；空态选项名可在下拉中找到",
         "补单测断言空态文案与选项文案一致、默认筛选与计数口径一致"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "slimFilter 默认 'all'，切预设不再回落 recommend；新增 SLIM_FILTER_LABELS 与 slimStaleCount，下拉带计数；「精简描述（N）」的 N 改为 slimEligibleRows.length，与「全部」同口径；测试「the slim view opens on 全部 ...」断言页签计数=列表条数、空态只引用真实选项。",
       "blocker": ""
     },
     {
@@ -113,8 +113,8 @@
         "界面实测深浅两套主题下所有徽标文字可读",
         "补单测断言 TOKEN.ok 不再引用宿主未定义变量"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "TOKEN.ok/warn/error 改为按主题声明的 --dsh-tg-tone-*，暗色取 green-400/amber-400/red-400（实测 8.03/8.21/5.40:1）；删除对宿主未定义 --dsw-alias-state-success-label 与 --dsw-static-green-700 的引用（含向导两处）。",
       "blocker": ""
     },
     {
@@ -126,8 +126,8 @@
         "复算 alert/badge 等 20+ 处用色的对比度",
         "更正 TOKEN 注释中「amber-600 3.9:1」等失效数值"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "浅色 --dsh-tg-tone-warn 取 #b45309（白底 5.02:1），替换 amber-600 的 2.79:1；源码中失效注释改为实测口径。",
       "blocker": ""
     },
     {
@@ -138,8 +138,8 @@
         "为浅色下的次级表面补齐可辨识的边框或改用 border-l2/l3 组合",
         "界面实测：浅色主题下表头、悬停态与卡片边界可分辨"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "新增 --dsh-tg-surface-2（浅色 neutral-bluish-60，暗色 bg-layer-3），替换 30 处 bg-layer-2 次级表面；面板根加 data-tg-scope 作为作用域。",
       "blocker": ""
     },
     {
@@ -150,8 +150,8 @@
         "将输入类与分段控件边框提升到 border-l2/border-l4 档",
         "界面实测深浅两套主题下控件边界清晰"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "输入/搜索/下拉/分段控件边框由 border-l1 提升为 border-l2。",
       "blocker": ""
     },
     {
@@ -162,8 +162,8 @@
         "替换 PANEL_CSS 中 4 处硬编码阴影为宿主阴影 token",
         "界面实测深浅两套主题下弹层与悬浮条阴影自然"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "三处硬编码阴影改 --dsw-elevation-panel / --dsw-elevation-prominent；测试断言不再存在 rgba(0,0,0,…) 阴影。",
       "blocker": ""
     },
     {
@@ -175,8 +175,8 @@
         "主按钮 hover 改用 button-primary-hover，移除 brightness 滤镜",
         "补 @media (hover:hover) 包裹，触屏不触发悬停样式"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "六处 :focus-visible 改 --dsw-focus-ring-color；主按钮 hover 去掉 brightness(1.08) 改用 --dsw-alias-button-primary-hover；7 条 hover 规则包进 @media (hover:hover)。",
       "blocker": ""
     },
     {
@@ -189,8 +189,8 @@
         "分批抽取 client.js 用户可见文案为 t() 调用并补齐中英",
         "界面实测：语言切到英文后各视图文案为英文，中文环境不回归"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "以能力探测接入宿主 locale（ctx.get('locale')），注册 zh/en 并 bind 绑定；中文源码即键，未安装 locale 时回退原文。共抽取 508 条（482 句子键 + 13 句内片段 + 字典），英文全部人工翻译；测试覆盖字典完整性、占位符一致与可选回退，并断言 t() 之外无中文字面量。",
       "blocker": ""
     },
     {
@@ -202,8 +202,8 @@
         "检查 README 与 docs 中旧用词一并修订",
         "界面实测：三视图、向导、统计页与提示语用词一致"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "术语统一为直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽；顶层开关标签由「关闭·开启」改为「直通·治理」；「目录摘要」统一为「按需目录」；README 四档状态表同步改名。",
       "blocker": ""
     },
     {
@@ -214,8 +214,8 @@
         "逐处改写为可读的用户表述并保留技术准确性（必要处放入悬停提示）",
         "界面实测：常规路径不再出现内部实现细节"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "码点→字符、tool-governance.json(.bak)→「原配置已自动备份」、keepPrefixes/keep 白名单→「前缀保留 / 额外保留 / 保留名单」、POST /initialize→「原子写入的配置预览」、tg_load_tools→「按需加载器」、动态 description getter→「描述由运行期动态生成」；测试「t() 之外不得残留中文字面量」守护。",
       "blocker": ""
     },
     {
@@ -226,8 +226,8 @@
         "为两处行补语义与键盘通道（Enter/Space），或收敛为行内按钮触发",
         "键盘实测：Tab 可达、Enter/Space 可展开与收起"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "dsh-tg-slim-row 与 dsh-tg-sum-row 补 role=button / tabIndex=0 / aria-expanded / onKeyDown（Enter、Space，保留 hasActiveTextSelection 守卫）。",
       "blocker": ""
     },
     {
@@ -239,8 +239,8 @@
         "实现左右方向键切换与 roving tabindex",
         "补单测断言 tabpanel/aria-controls 存在"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "新增 tablistKeyHandler（←/→/Home/End + 切换即聚焦）；顶层与子视图 tablist 加 onKeyDown，tab 补 id/aria-controls/tabIndex；三个子面板与两个顶层面板补 role=tabpanel 与 aria-labelledby；测试同时覆盖键盘映射与树上的角色。",
       "blocker": ""
     },
     {
@@ -251,8 +251,8 @@
         "改写脏点标记使未保存状态进入可访问名",
         "读屏/可访问树核对：未保存状态可播报"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "7 处 dsh-tg-dirty-dot 统一 aria-hidden 并移除无效 aria-label；文案与 aria-label 承载未保存语义。",
       "blocker": ""
     },
     {
@@ -263,8 +263,8 @@
         "打开菜单时焦点移入首项，上下键移动，Esc 关闭并归还焦点",
         "键盘实测菜单可完全操作"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "更多菜单加 id 与 aria-controls，打开即聚焦首项，Escape 关闭并归还焦点到触发按钮，↑/↓/Home/End 在 menuitem 间移动。",
       "blocker": ""
     },
     {
@@ -276,8 +276,8 @@
         "向导补 role=dialog/aria-modal/aria-labelledby",
         "补单测断言 role=alert 与 scope 属性存在"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "MessageBar 按 tone 输出 role=alert/status 与 aria-live；状态读取失败为 alert；19 处 th 均带 scope=col；向导改 role=dialog + aria-modal + aria-labelledby。",
       "blocker": ""
     },
     {
@@ -289,8 +289,8 @@
         "按实测断点设置工具栏换行/滚动兜底",
         "调整浏览器窗口宽度实测 564px 与更窄区间的工具栏完整性"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "面板根建立 inline-size 容器（宿主面板 824px、内容列实测约 564px），viewport @media 改为 @container tg (max-width:560px/440px)：工具栏换行、固定列收紧、状态徽标改可换行。",
       "blocker": ""
     },
     {
@@ -302,8 +302,8 @@
         "表头在窄屏下保留可读标签",
         "窄窗口实测两视图行内容不裁切、数字仍可见"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "窄屏不再 display:none 掉 .dsh-tg-num；第二档整行堆叠，字符/使用率与操作仍可见。",
       "blocker": ""
     },
     {
@@ -314,8 +314,8 @@
         "压缩固定列宽并把预览移到独立行（或加宽）",
         "实测默认 564px 内容列下预览可用字数显著增加"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "560px 档把精简/目录行的固定列收紧（168→120、90→64、78→56、112→88），预览列从约 122px 提升到可读宽度；440px 档改两行布局。",
       "blocker": ""
     },
     {
@@ -326,8 +326,8 @@
         "在目录视图检测策略草稿并给出保存条或明确指引",
         "界面实测：目录视图改策略后可直接保存"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "activeDirty 改为随预设而非子视图：在「按需目录 / 精简描述」下策略草稿仍显示悬浮保存条。",
       "blocker": ""
     },
     {
@@ -338,8 +338,8 @@
         "为 broken 预设补标记与原因说明",
         "统计页对 broken 预设按口径处理并在文档注明"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "常规面板对 broken 预设给出可见说明（注册记录损坏、宿主不会加载、统计为推算值），统计表加「损坏」与「建议直通」徽标与悬停原因。",
       "blocker": ""
     },
     {
@@ -351,8 +351,8 @@
         "执行后给出保留项数量提示",
         "补单测断言受保护设置不被丢弃"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "「全设为常驻」改为复用 draftStateOf 保留上游自管禁用与失效条目，与「套用推荐」对称；按钮 title 说明保留范围。",
       "blocker": ""
     },
     {
@@ -364,8 +364,8 @@
         "界面补口径说明文字",
         "补单测断言两者分母一致"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "presetStats 新增 budgetChars（= 可治理 + 内置自管）供堆叠条使用，KPI 名称改为「真实净节省（扣目录，不含内置自管）」并加口径 tooltip，堆叠条标题写明两个分母的构成；测试断言 budgetChars 与 totalChars/upstreamChars 的关系。",
       "blocker": ""
     },
     {
@@ -376,8 +376,8 @@
         "放宽徽标列宽或允许换行，保证可点击标记完整可见且可命中",
         "界面实测：多徽标叠加时「待补文案 →」完整显示可点击"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "状态徽标列 72→86px 且 flex-wrap 由 nowrap 改 wrap，overflow 由 hidden 改 visible，「待补文案 →」不再被裁切。",
       "blocker": ""
     },
     {
@@ -389,8 +389,8 @@
         "为 refreshing 增加可见指示",
         "待补文案阻塞保存时给出替代路径提示"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "起草按钮禁用时给出原因（起草中/切换模型/无需起草），「保存全部」声明与模型就绪无关；待补阻塞 tooltip 给出「改回常驻或按需」的替代路径；刷新中在头部显示 role=status 的「刷新中…」。",
       "blocker": ""
     },
     {

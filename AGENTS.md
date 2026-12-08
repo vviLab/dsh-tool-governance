@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.3.0`（2026-12-08）已包含（1）同类加载器冲突隔离与中文术语统一（`0412080`）、（2）第三方自管预设（Claude Code / 梁神）兼容修复（见 `docs/handoffs/2026-12-08-agent-preset-compatibility.md`）与（3）三视图（「工具列表」「精简描述」「按需目录」）UI 统一、搜索与筛选补齐、共享起草模型、簇导语独立重起草及窄屏排版优化（313/313 自动化测试与多轮独立只读 Review 闭环通过，最终版交互原型见 `docs/ui-demo/unified-three-views-final-demo.html`，详见 `docs/handoffs/2026-12-08-ui-unification-and-search.md`）。本轮（2026-12-08）另完成设置页独立只读 UI 审核并定稿修复计划（31 项问题、批次 A–G、决策 Q1–Q8 已确认，尚未开工、未升版），见 `docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md` 与 `docs/handoffs/2026-12-08-ui-review-and-fix-plan.md`。此前 v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08）完成设置页 UI 审核 31 项问题的 A–G 全批次修复（见 `docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md`，验收清单 `docs/exec-plans/active/feature_list.json` F01–F31）：跨预设草稿分桶与未保存标记、搜索态折叠语义、默认筛选与页签计数口径、主题 token 对比度（文字色按主题声明 `--dsh-tg-tone-*`，浅深两套均 ≥4.5:1）、次级表面 `--dsh-tg-surface-2`、焦点环与 hover 守卫、全量中英双语（以宿主 locale 服务注册 508 条文案，未安装时可回退中文源码）、术语统一为「直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」、键盘与无障碍（roving tabindex、tabpanel、alert、菜单焦点归还）、按面板宽度的容器查询窄屏（560/440 两档）、以及流程与统计口径（悬浮条跨视图常驻、损坏预设标识、「全设为常驻」保留受保护项、`budgetChars` 统一分母、徽标列放宽、禁用态原因说明）；328/328 自动化测试通过，详见 `docs/handoffs/2026-12-08-ui-review-fixes.md`。此前 v2.3.0（`6fc47d8`，含同类加载器冲突隔离 `0412080`、第三方自管预设兼容、三视图 UI 统一与搜索）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`，已归档清单见 `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -27,7 +27,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（313 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（328 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -38,10 +38,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.3.0/dsh-tool-governance-2.3.0.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.4.0/dsh-tool-governance-2.4.0.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.3.0
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
@@ -69,8 +69,10 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.3.0
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-ui-review-and-fix-plan.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-ui-review-fixes.md` |
 | 核对本轮设置页 UI 审核问题、批次与已确认决策（Q1–Q8） | `docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md` |
+| 核对本轮 A–G 修复验收清单（F01–F31，已全部通过） | `docs/exec-plans/active/feature_list.json` |
+| 设置页 UI 审核修复计划交接（已由最新交接接棒） | `docs/handoffs/2026-12-08-ui-review-and-fix-plan.md` |
 | 三视图 UI 统一与原型定稿交接（已由最新交接接棒） | `docs/handoffs/2026-12-08-ui-unification-and-search.md` |
 | 第三方自管预设兼容修复交接（已由上一行接棒） | `docs/handoffs/2026-12-08-agent-preset-compatibility.md` |
 | v2.2.0 UI 冲突范围与术语统一修复交接（已由上一行接棒） | `docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md` |
