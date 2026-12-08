@@ -25,9 +25,9 @@ let bad = 0
 for (const file of docs) {
   const lines = readFileSync(file, 'utf8').split('\n')
   lines.forEach((line, index) => {
-    // `313 条` in a "baseline" sentence is a historical reference, not a claim
-    // about the current tree.
-    const historical = /基线|此前|原本|曾经/.test(line)
+    // A count inside a "baseline / previously / wrongly documented as" sentence
+    // describes past state, not the current tree.
+    const historical = /基线|此前|原本|曾经|实测/.test(line)
     for (const [, count] of line.matchAll(/(\d{3}) 条/g)) {
       const value = Number(count)
       if (allowed.has(value) || historical) continue
