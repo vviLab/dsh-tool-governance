@@ -5,6 +5,10 @@
  */
 import { RESERVED_TOOL, LOADER_TOOL } from './config.js';
 
+/** Known third-party loader tools that must not be folded/disabled to prevent self-lockout. */
+export const CONFLICT_LOADERS = Object.freeze(['tool_activate', 'load_tools']);
+const CONFLICT_LOADER_SET = new Set(CONFLICT_LOADERS);
+
 /** Loader batch ceiling from the catalog contract (docs/spec.md A05 / F05). */
 export const MAX_LOAD_BATCH = 20;
 
@@ -87,7 +91,7 @@ export function governanceSets({ tools, existing, upstreamHidden, presetViewReli
       stale.push(name);
       continue;
     }
-    if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
+    if (name === RESERVED_TOOL || name === LOADER_TOOL || CONFLICT_LOADER_SET.has(name)) continue;
     const upstreamHiddenBySource = presetViewReliable && upstreamHidden.has(name);
     if (state === 'disabled') {
       deny.add(name);
@@ -630,7 +634,7 @@ export function sectionsForTools(toolNames) {
     if (names.some(name => set.has(name))) out.add(section);
   }
   for (const name of set) {
-    if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
+    if (name === RESERVED_TOOL || name === LOADER_TOOL || CONFLICT_LOADER_SET.has(name)) continue;
     const mcp = mcpSectionOf(name);
     if (mcp !== undefined) out.add(mcp);
     out.add(`tool:${name}`);

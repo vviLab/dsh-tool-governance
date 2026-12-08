@@ -2,7 +2,7 @@
 
 > **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）、v2.1.0 精简常驻工具定义（独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）与 v2.1.1 子代理自管判定修复；同日完成 PTC 根下治理静默失效修复（接入宿主 `tools.visible()` / `tools.registered()` / `tools.names()` 并补充 PTC 提示语，见 [docs/handoffs/2026-12-07-ptc-governance-fix.md](handoffs/2026-12-07-ptc-governance-fix.md)），并修复同类加载器冲突提示按预设实际可见范围误报、统一设置页中文术语（见 [docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md](handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md)）。所有机制均核对自本仓库 `src/` 当前源码、299 条自动化测试与真实 DSH PTC 端到端实测结果，不含本地私有凭据数据。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）、v2.1.0 精简常驻工具定义（独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）与 v2.1.1 子代理自管判定修复；同日完成 PTC 根下治理静默失效修复（接入宿主 `tools.visible()` / `tools.registered()` / `tools.names()` 并补充 PTC 提示语，见 [docs/handoffs/2026-12-07-ptc-governance-fix.md](handoffs/2026-12-07-ptc-governance-fix.md)），并修复同类加载器冲突提示按预设实际可见范围误报、统一设置页中文术语（见 [docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md](handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md)）；2026-12-08 完成第三方自管预设（`claude-code`、`liangshen` 等）兼容修复落地（见 [docs/product-specs/agent-preset-compatibility.md](product-specs/agent-preset-compatibility.md)），实现能力表预置让权、`slim` 后置调度、动态同名覆写识别、同类加载器防死锁与目录段丢失检测。所有机制均核对自本仓库 `src/` 当前源码、309 条自动化测试与真实 DSH PTC 端到端实测结果，不含本地私有凭据数据。
 
 ## 1. 系统分层与数据流
 
@@ -10,7 +10,7 @@
 
 | 层级 | 关键文件 | 核心职责 |
 | --- | --- | --- |
-| 核心策略层 | `src/core/config.js`、`src/core/policy.js`、`src/core/clusters.js`、`src/core/summaries.js`、`src/core/draft.js`、`src/core/loader-tool.js`、`src/core/sessions.js`、`src/core/scan.js` | 纯函数实现策略归一化、三态集合运算、分簇目录生成、摘要/挡位管理、`tg_load_tools` 请求展开、会话日志重放与历史频次扫描 |
+| 核心策略层 | `src/core/config.js`、`src/core/policy.js`、`src/core/clusters.js`、`src/core/summaries.js`、`src/core/slim.js`、`src/core/preset-capabilities.js`、`src/core/draft.js`、`src/core/loader-tool.js`、`src/core/sessions.js`、`src/core/scan.js` | 纯函数实现策略归一化、三态集合运算、分簇目录生成、摘要/精简/挡位管理、预设能力匹配、`tg_load_tools` 请求展开、会话日志重放与历史频次扫描 |
 | Host 运行时层 | `src/index.js` | Cordis 插件入口（`inject = ['tools', 'agentPresets', 'agents']` [src/index.js#L55]）；管理 Preset 作用域预热、Agent 附着与掩码事务、静态段撤回、恢复状态落盘与 `/api/plugins/tool-governance/*` 鉴权路由 [src/index.js#L2449-L2460] |
 | Web 客户端层 | `src/client.js` | 遵循 DSH `__ModuleLoader__` 约定，使用宿主注入的 `react`（`React.createElement`）渲染设置页「工具治理」面板，包含 3 步初始化向导、单行紧凑配置栏、策略配置/按簇目录摘要/数据统计视图 |
 
@@ -98,7 +98,24 @@
 
 **设计要点**：冷启动期若 `tool-governance.json` 不存在，Host 跳过自动会话扫描与 Preset 预热，`GET /state` 返回轻量未初始化快照，降低未配置用户的启动开销 [src/index.js#L1535-L1574]。
 
-## 6. 排障指引
+## 6. Agent 预设兼容性
+
+兼容按「预判让权、时序避让、如实标注」处理；平台不允许治理隐藏 Agent 自有层工具，真正屏蔽依赖上游能力。
+
+### 6.1 平台约束
+
+- **同作用域重名注册直接抛错**：错误文本为 `tool "<name>" is already registered in this scope` [dsh-tools/lib/index.js#L388]；Claude Code 预设的注册循环没有逐项 `try/catch`，任一名字失败即中断后续工具 [dsh-claude-preset/index.js#L179-L195]。
+- **`restrict()` 仅裁剪继承层**：作用域自有注册与包含项保持可见 [dsh-tools/lib/index.js#L562-L585]；平台没有按名注销或替换他人注册的 API。
+- **预设工具清单不可提前枚举**：`PresetDefinition` 只声明 `plugins`；`inspectCompositions()` 只返回模块名，不返回模块将注册的工具 [dsh-agent-preset-registry/src/index.ts#L186-L201]。
+
+### 6.2 已落地兼容实现
+
+- **能力表与冷态门禁**：`src/data/preset-capabilities.json` 与 `src/core/preset-capabilities.js` 记录 `claude-code` 自管名单与 `liangshen` 提示词自管声明；`seedPresetCapability()` 在首次掩码前预置 `ownLayer` [src/index.js#L1339-L1345]，`validatePresetSlimGate()` 在冷态下同样拦截对自管工具与冲突加载器启用 `slim` [src/index.js#L2748-L2795]。
+- **`slim` 调度式后置**：`attachAgent()` 与 `onPresetSelected()` 改用 `scheduleSlimShadows()`，经 `tools/change` 50 ms 静默窗口（上限 250 ms）以及 `step/start`（按 `agent.id` 过滤）与首次 `system-prompt/assemble` 兜底统一注册，注册前复核动态 `ownLayer` 并跳过自管工具 [src/index.js#L1759-L1855]。
+- **动态 `ownLayer` 识别与预设切换清理**：`detectDynamicOwnLayer()` 基于 `presetManaged` 全量重算，结合 `tools.names(agent).restrictable` 与 `ensureWarm()` 保留的纯预设 `scopeDefs` 比对描述文本及 `execute` 引用以捕获同名覆写 [src/index.js#L1353-L1403]；`onPresetSelected()` 切离自管预设时清理旧状态并由后续 `tools/change` 自动解除豁免 [src/index.js#L2059-L2089]。
+- **提示词与加载器防护**：`system-prompt/assemble` 后回读 `tool-governance:catalog` 段并暴露 `catalogReachable` [src/index.js#L1978-L2013]；`CONFLICT_LOADERS` 在 `governanceSets` 中受保护常驻 [src/core/policy.js#L94]；面板展现「预设自管」「保护」徽章与「预设自管，实际常驻」内联提示，并在 `recommendPassthrough` 为真时由向导默认推荐直通 [src/client.js#L423-L433]、[src/client.js#L1774-L1827]。详细规格与验收矩阵见 [docs/product-specs/agent-preset-compatibility.md](product-specs/agent-preset-compatibility.md)。
+
+## 7. 排障指引
 
 | 症状 | 机制诱因 | 排查步骤 |
 | --- | --- | --- |
@@ -134,3 +151,5 @@
 
 - `PTC 预设下可通过 governance 模式按需折叠对应工具或簇 → v2.1.1 在真实 PTC 根下因仅调用 tools.getAll()/get() 导致精简、按需与禁用全部静默未生效，需后续接入宿主 tools.names()/tools.registered()/tools.visible() 修复 → 依据：src/index.js#L117-L125、src/index.js#L245-L252、src/core/policy.js#L86-L89 及 docs/handoffs/2026-12-07-ptc-governance-investigation.md`
 - `PTC 根下 governance 静默未生效待后续修复 → 已接入 tools.visible()/registered()/names() 拆分 cached.isPtc 与 cached.reliable，补齐 PTC 提示语与 native/PTC 切换同步，293/293 单测与真实 DSH PTC 端到端 8/8 不变量验证通过 → 依据：src/index.js、src/core/loader-tool.js、src/core/policy.js 及 docs/handoffs/2026-12-07-ptc-governance-fix.md`
+- `第三方预设重注册同名工具时治理可完整接管 → 平台仅允许裁剪继承层，自管工具只能豁免并在面板标注；slim 同步抢注会中断预设注册循环，需改为后置让权 → 依据：dsh-tools/lib/index.js#L388、dsh-tools/lib/index.js#L562-L585、dsh-claude-preset/index.js#L179-L195、src/index.js#L1630-L1668 及 docs/product-specs/agent-preset-compatibility.md`
+- `第三方预设兼容方案停留在设计稿且 slim 同步抢注、ownLayer 无法识别同名覆写 → 已落地能力表预置、scheduleSlimShadows 后置、scopeDefs 与描述/执行引用动态检测、CONFLICT_LOADERS 防死锁、catalogReachable 回读及面板内联提示，309/309 自动化测试与独立只读 Review 闭环通过 → 依据：src/data/preset-capabilities.json、src/core/preset-capabilities.js、src/index.js#L1323-L1403、src/index.js#L1759-L1855 及 docs/product-specs/agent-preset-compatibility.md`

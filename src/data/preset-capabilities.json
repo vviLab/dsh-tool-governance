@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "presets": {
+    "claude-code": {
+      "modules": ["dsh-claude-preset"],
+      "managedTools": [
+        "read",
+        "write",
+        "edit",
+        "bash",
+        "pwsh",
+        "todo_write",
+        "ask_user_question",
+        "subagent",
+        "subagent_fork",
+        "web_fetch",
+        "web_search"
+      ],
+      "slim": "deny-managed",
+      "reason": "该预设会在 agent.ctx 重注册同名工具说明，治理不会对其精简或折叠"
+    },
+    "liangshen": {
+      "modules": [],
+      "managedTools": [],
+      "promptSelfManaged": true,
+      "recommendPassthrough": true,
+      "reason": "该预设自管系统提示段与工具加载器，建议保持直通"
+    }
+  }
+}

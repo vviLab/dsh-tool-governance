@@ -43,8 +43,8 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 环境要求：Node.js `>= 22.15.0`，DSH `>= 0.2.3-alpha.3 < 0.3.0`。
 
 ```bash
-# 1. 安装当前最新正式版（v2.2.0）；如使用其他 profile，将 web 替换即可
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.2.0/dsh-tool-governance-2.2.0.tgz
+# 1. 安装当前最新正式版（v2.3.0）；如使用其他 profile，将 web 替换即可
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.3.0/dsh-tool-governance-2.3.0.tgz
 
 # 2. （可选）检查挂载：输出中看到 id: tool-governance 即就绪
 dsh --profile web --dump-config
@@ -80,7 +80,7 @@ dsh --profile web --dump-config
 打开 **设置 → 工具治理**，无需手改任何配置文件：
 
 - **初始化向导**：根据你的历史使用频率自动推荐常驻与按需清单，可一键应用或跳过。
-- **策略与文案配置**：支持按工具或按分组批量调整四档状态；可在「精简描述」和「目录摘要」子页批量微调或用 AI 起草文案，改动实时预览，点「保存」才生效。
+- **策略与文案配置**：「工具列表」「精简描述」「按需目录」三个子页采用统一的单行搜索栏与按分组折叠视图——均支持按工具名、分组名或文案内容即时搜索与状态筛选，点开任意行即可就地编辑；「精简描述」与「按需目录」共用同一套起草模型选择，均支持「批量 AI 起草」，且「按需目录」支持为单个分组单独重起草导语，所有改动实时预览，点「保存」才生效。
 - **数据统计**：横向对比各角色的模式、常驻工具数与净节省比例，查看占用 Top 10 工具；常驻工具偏多时会给出温和提醒。
 
 ### 4. 安全与兼容
@@ -98,10 +98,10 @@ dsh --profile web --dump-config
 
 ```bash
 # 方式一：安装正式版安装包（推荐，速度快、版本固定）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.2.0/dsh-tool-governance-2.2.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.3.0/dsh-tool-governance-2.3.0.tgz
 
 # 方式二：从 GitHub 版本标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.2.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.3.0
 
 # 升级：将上方版本号替换为 Releases 页最新版，直接再次执行 add 覆盖即可
 # 卸载：移除插件挂载，重启 DSH 后恢复原状
@@ -118,6 +118,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - **旧对话不会中途收回已展开工具**：为保护 Prompt Cache，修改规则后正在进行的旧对话不会卸载已带上的按需工具；新规则在新建对话或重启 DSH 后完整生效。
 - **设置页展示的是规则配置，不是实时会话状态**：某条对话里已解锁哪些工具以该对话记录为准；失效工具或已删除角色可通过顶部「清理失效」按钮一键清理。
 - **极少数第三方 MCP 工具**：若名称被系统改写或截断，其附加说明文字可能有少量残留。
+- **第三方自管工具不会被真正折叠或屏蔽**：Claude Code 等预设会在 Agent 层自行改写工具说明，治理会保留预设原文并跳过精简与折叠，设置页以「预设自管」标注；对这些工具配置「按需」或「屏蔽」不会实际生效。
 
 ---
 
@@ -129,7 +130,9 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/spec.md](docs/spec.md) — v1.0.0 产品与技术规格
 - [docs/product-specs/v2.0-sparse-model-performance.md](docs/product-specs/v2.0-sparse-model-performance.md) — v2.0.0 稀疏模型性能治理规格
 - [docs/product-specs/v2.1-slim-resident-tools.md](docs/product-specs/v2.1-slim-resident-tools.md) — v2.1.0 精简常驻工具定义规格
-- [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html) — 设置页交互原型（浏览器直接打开）
+- [docs/product-specs/agent-preset-compatibility.md](docs/product-specs/agent-preset-compatibility.md) — 第三方自管预设兼容规格与验收状态
+- [docs/ui-demo/unified-three-views-final-demo.html](docs/ui-demo/unified-three-views-final-demo.html) — 三视图统一与搜索工具最终版交互原型（浏览器直接打开）
+- [docs/ui-demo/settings-panel-demo.html](docs/ui-demo/settings-panel-demo.html) — 设置页完整架构与统计视图交互原型（浏览器直接打开）
 - [AGENTS.md](AGENTS.md) / [CONTRIBUTING.md](CONTRIBUTING.md) — 开发边界、本地安装与发布流程
 - [docs/exec-plans/completed/](docs/exec-plans/completed/) / [docs/handoffs/](docs/handoffs/) — 验收归档与交接记录
 

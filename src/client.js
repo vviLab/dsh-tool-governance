@@ -421,11 +421,12 @@ window.__ModuleLoader__.load({
      * @returns {{ mode: string, tools: Record<string,string> }} policy draft.
      */
     function recommendedPolicy(preset) {
+      if (preset?.recommendPassthrough === true) return { mode: 'passthrough', tools: {} }
       const mode = RECOMMENDED_MODES[preset?.id] ?? 'passthrough'
       if (mode !== 'governance') return { mode, tools: {} }
       const tools = {}
       for (const row of preset?.rows ?? []) {
-        if (row.reserved === true || row.exempt === true || row.upstream === true || row.stale === true) continue
+        if (row.reserved === true || row.exempt === true || row.conflictLoader === true || row.upstream === true || row.stale === true) continue
         if (shouldRecommendDefer(row)) tools[row.name] = 'deferred'
       }
       return { mode, tools }
@@ -577,7 +578,7 @@ window.__ModuleLoader__.load({
 /* Level 2: a compact segmented control inside a tinted track, so it reads as
    a child view of the active top tab instead of repeating the top tab shape. */
 .dsh-tg-subtabs{display:inline-flex;align-self:flex-start;gap:2px;padding:2px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
-.dsh-tg-subtab{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);padding:3px 10px;font-size:12px;line-height:1.5;font-weight:500;cursor:pointer}
+.dsh-tg-subtab{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);padding:3px 10px;font-size:12px;line-height:1.5;font-weight:500;cursor:pointer;white-space:nowrap}
 .dsh-tg-subtab:hover{color:var(--dsw-alias-label-primary,#1f2328);background:var(--dsw-alias-bg-layer-1,#fff)}
 .dsh-tg-subtab[aria-selected="true"]{border-color:var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-brand-primary,#0969da);font-weight:600}
 .dsh-tg-alert-close{border:none;background:transparent;color:inherit;opacity:.7;font-size:15px;line-height:1;padding:1px 4px;border-radius:4px;cursor:pointer;flex-shrink:0}
@@ -589,6 +590,30 @@ window.__ModuleLoader__.load({
 .dsh-tg-input,.dsh-tg-select,.dsh-tg-textarea{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:6px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;padding:4px 8px;min-width:0}
 .dsh-tg-input:focus-visible,.dsh-tg-select:focus-visible,.dsh-tg-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:0}
 .dsh-tg-textarea{width:100%;resize:vertical;line-height:1.45;min-height:46px;font-family:inherit}
+.dsh-tg-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0}
+.dsh-tg-toolbar .dsh-tg-btn{padding:4px 8px;flex-shrink:0;white-space:nowrap}
+.dsh-tg-toolbar .dsh-tg-select{flex-shrink:0;max-width:128px;padding:4px 6px}
+@media (max-width:480px){.dsh-tg-toolbar{flex-wrap:wrap}}
+.dsh-tg-search-wrap{position:relative;flex:1 1 100px;min-width:96px;display:flex;align-items:center}
+.dsh-tg-search-input{width:100%;padding-right:24px}
+.dsh-tg-search-clear{position:absolute;right:4px;border:none;background:transparent;color:var(--dsw-alias-label-tertiary,#6e7781);cursor:pointer;font-size:14px;line-height:1;padding:2px 5px;border-radius:4px}
+.dsh-tg-search-clear:hover{color:var(--dsw-alias-label-primary,#1f2328);background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}
+.dsh-tg-search-clear:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0969da);outline-offset:0}
+.dsh-tg-config-strip{display:flex;align-items:center;justify-content:space-between;gap:7px 12px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);font-size:11px;color:var(--dsw-alias-label-secondary,#57606a)}
+.dsh-tg-field-atom{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;white-space:nowrap;min-width:0;max-width:100%}
+.dsh-tg-slim-row{display:grid;grid-template-columns:minmax(110px,168px) minmax(0,1fr) 90px 78px 112px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
+.dsh-tg-slim-row:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-slim-row.is-expanded{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-sum-row{display:grid;grid-template-columns:minmax(110px,168px) minmax(0,1fr) 94px 108px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
+.dsh-tg-sum-row:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-sum-row.is-expanded{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
+.dsh-tg-slim-row.dsh-tg-tool-head,.dsh-tg-sum-row.dsh-tg-tool-head{cursor:default;border-top:1px solid var(--dsw-alias-border-l1,#d0d7de)}
+.dsh-tg-preview-line{font-size:12px;color:var(--dsw-alias-label-secondary,#57606a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dsh-tg-preview-line.is-empty{color:var(--dsw-alias-label-tertiary,#6e7781);font-style:italic}
+.dsh-tg-inline-editor{padding:8px 12px 10px 18px;border-top:1px dashed var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-2,#f6f8fa);display:flex;flex-direction:column;gap:6px}
+.dsh-tg-row-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;white-space:nowrap}
+.dsh-tg-cluster-hint-inline{padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-2,#f6f8fa);display:flex;align-items:center;gap:8px;font-size:11px;flex-wrap:wrap}
+.dsh-tg-cluster-hint-inline .dsh-tg-input{flex:1 1 180px;height:26px;padding:2px 8px}
 .dsh-tg-cluster-list{display:flex;flex-direction:column;gap:8px}
 .dsh-tg-cluster{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;overflow:hidden}
 .dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);flex-wrap:wrap}
@@ -666,12 +691,12 @@ window.__ModuleLoader__.load({
 .dsh-tg-scope-static{display:inline-flex;align-items:center;height:26px;padding:0 6px;border-radius:5px;color:var(--dsw-alias-label-secondary,#57606a);font-size:12px;white-space:nowrap}
 .dsh-tg-scope-value{display:inline-flex;align-items:center;gap:4px;min-width:0}
 .dsh-tg-scope-hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);padding:0 2px}
-.dsh-tg-subnav{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:2px 0 6px;padding:2px 2px 0}
-.dsh-tg-subnav-metrics{display:flex;flex-direction:column;align-items:flex-end;gap:1px;min-width:0;margin-left:auto;line-height:1.45}
-.dsh-tg-subnav-metrics-line{font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);white-space:nowrap}
+.dsh-tg-subnav{display:flex;flex-direction:column;gap:8px;margin:2px 0 6px}
+.dsh-tg-subnav-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dsh-tg-subnav-metrics{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:7px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:6px 10px;line-height:1.45;min-width:0}
+.dsh-tg-subnav-metrics-line{font-size:11.5px;color:var(--dsw-alias-label-secondary,#57606a);white-space:nowrap}
 .dsh-tg-subnav-metrics-line strong,.dsh-tg-subnav-metrics-sub strong{color:var(--dsw-alias-label-primary,#1f2328);font-variant-numeric:tabular-nums}
-.dsh-tg-subnav-metrics-sub{font-size:10px;color:var(--dsw-alias-label-tertiary,#6e7781);white-space:nowrap;font-variant-numeric:tabular-nums}
-.dsh-tg-subnav-metrics .dsh-tg-linkbtn{font-size:10px;margin-left:4px}
+.dsh-tg-subnav-metrics-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);font-variant-numeric:tabular-nums}
 .dsh-tg-pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsw-alias-bg-layer-1,#fff)}
 .dsh-tg-summary-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;background:var(--dsw-alias-bg-layer-2,#f6f8fa);padding:6px 10px;font-size:12px}
 .dsh-tg-summary-strip strong{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328)}
@@ -975,6 +1000,66 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function hasActiveTextSelection() {
+      return typeof window !== 'undefined' && typeof window.getSelection === 'function'
+        && String(window.getSelection() ?? '').length > 0
+    }
+
+    function renderDraftModelSelect({ plan, routing, disabled, onChange, ariaLabel }) {
+      const routeValue = plan?.source === 'saved'
+        ? JSON.stringify({ provider: plan.provider, model: plan.model })
+        : ''
+      const routeGroups = plan?.options?.groups ?? []
+      return h('div', { className: 'dsh-tg-field-atom' },
+        h('span', null, '起草模型'),
+        h('select', {
+          className: 'dsh-tg-select',
+          style: { flex: '0 1 210px', maxWidth: '210px', padding: '2px 6px', fontSize: '11px' },
+          value: routeValue,
+          disabled: disabled || routing,
+          'aria-label': ariaLabel,
+          title: '选择即生效（精简描述与按需目录共用）',
+          onChange,
+        },
+          h('option', { value: '' }, plan?.enabled !== true
+            ? '跟随 Profile 默认模型'
+            : plan.source === 'config'
+              ? `跟随插件配置（${plan.provider} / ${plan.model}）`
+              : plan.source === 'profile'
+                ? `跟随 Profile 默认（${plan.provider} / ${plan.model}）`
+                : '跟随 Profile 默认模型'),
+          routeGroups.map(group => h('optgroup', { key: group.id, label: group.name },
+            group.models.map(model => h('option', {
+              key: `${group.id}/${model.id}`,
+              value: JSON.stringify({ provider: group.id, model: model.id }),
+            }, `${model.name}（${group.name}）`)),
+          )),
+        ),
+        routing ? h('span', { role: 'status', style: styles.dim }, '保存中…') : null,
+      )
+    }
+
+    function renderSearchBox({ value, onChange, placeholder, ariaLabel }) {
+      return h('div', { className: 'dsh-tg-search-wrap' },
+        h('input', {
+          className: 'dsh-tg-input dsh-tg-search-input',
+          placeholder,
+          'aria-label': ariaLabel,
+          value,
+          onChange: event => onChange(event.target.value),
+        }),
+        value.length > 0
+          ? h('button', {
+              type: 'button',
+              className: 'dsh-tg-search-clear',
+              'aria-label': '清除搜索',
+              title: '清除搜索',
+              onClick: () => onChange(''),
+            }, '×')
+          : null,
+      )
+    }
+
     function Chips({ items, onRemove }) {
       if (items.length === 0) return h('span', { style: styles.dim }, '暂无')
       const removable = typeof onRemove === 'function'
@@ -1022,10 +1107,15 @@ window.__ModuleLoader__.load({
       const [clusterHintResetsByPreset, setClusterHintResetsByPreset] = useState({})
       const [summaryBusy, setSummaryBusy] = useState(false)
       const [slimFilter, setSlimFilter] = useState('recommend')
+      const [slimQuery, setSlimQuery] = useState('')
+      const [slimCollapsed, setSlimCollapsed] = useState({})
+      const [slimExpanded, setSlimExpanded] = useState({})
       const [slimDrafts, setSlimDrafts] = useState({})
       const [slimLimitInput, setSlimLimitInput] = useState('')
       const [slimBusy, setSlimBusy] = useState(false)
       const [slimProgress, setSlimProgress] = useState('')
+      const [draftPlan, setDraftPlan] = useState({ enabled: false, reason: '' })
+      const [draftRouting, setDraftRouting] = useState(false)
       const [focusedSlimTool, setFocusedSlimTool] = useState(undefined)
       const [keepInput, setKeepInput] = useState('')
       const [prefixInput, setPrefixInput] = useState('')
@@ -1509,12 +1599,31 @@ window.__ModuleLoader__.load({
       const modeStats = preset !== undefined && draft !== undefined ? presetStats(preset, draft) : undefined
 
       const draftStateOf = row => effectiveState(row, draft?.tools)
+      const policyQueryTerm = query.trim().toLowerCase()
+      const policyClusterNameByTool = new Map()
+      for (const cluster of preset?.tools ?? []) {
+        for (const item of cluster.tools ?? []) {
+          policyClusterNameByTool.set(item.name, `${cluster.name ?? ''} ${cluster.id ?? ''}`.toLowerCase())
+        }
+      }
       const visibleRows = rows.filter(row => {
         if (row.reserved) return false
         if (filter === 'configured') {
           if (!row.configured && !(row.name in (draft?.tools ?? {}))) return false
         } else if (filter !== 'all' && draftStateOf(row) !== filter) return false
-        if (query.length > 0 && !row.name.toLowerCase().includes(query.toLowerCase())) return false
+        if (policyQueryTerm.length > 0) {
+          const clusterLabel = policyClusterNameByTool.get(row.name) ?? ''
+          const summaryText = typeof row.summary === 'string' ? row.summary.toLowerCase() : ''
+          const slimText = typeof data?.slim?.entries?.[row.name]?.description === 'string'
+            ? data.slim.entries[row.name].description.toLowerCase()
+            : ''
+          if (!row.name.toLowerCase().includes(policyQueryTerm)
+            && !clusterLabel.includes(policyQueryTerm)
+            && !summaryText.includes(policyQueryTerm)
+            && !slimText.includes(policyQueryTerm)) {
+            return false
+          }
+        }
         return true
       })
       const visibleNames = new Set(visibleRows.map(row => row.name))
@@ -1567,8 +1676,8 @@ window.__ModuleLoader__.load({
       const deltaLabel = deltaResident !== 0 || deltaSaving !== 0
         ? `（预计 ${deltaSaving > 0 ? '+' : ''}${deltaSaving}% / ${signedChars(deltaResident) || '0'}）`
         : ''
-      // v1.35: the draft summary is a quiet two-line status block beside the
-      // sub-view tabs, not a full-width card between navigation and search.
+      // Plan 2: full-width dedicated metric strip below the sub-tabs row so
+      // long breakdown counters never wrap into a floating right-aligned stair.
       const compactSummary = h('div', {
         className: 'dsh-tg-subnav-metrics',
         role: 'status',
@@ -1578,7 +1687,6 @@ window.__ModuleLoader__.load({
           '常驻 ', h('strong', null, `${formatChars(liveMetrics.residentChars)}字`),
           deltaLabel !== '' ? h('span', { className: 'dsh-tg-kpi-delta' }, deltaLabel) : null,
           ' · 节省 ', h('strong', null, `${Math.round(liveMetrics.netSaving * 100)}%`),
-          h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, '查看统计 →'),
         ),
         h('span', { className: 'dsh-tg-subnav-metrics-sub' },
           '常驻 ', h('strong', null, `${liveMetrics.residentCount} / ${liveMetrics.activeTotalCount} 项`),
@@ -1651,19 +1759,21 @@ window.__ModuleLoader__.load({
       const openPendingSlim = toolName => {
         setSubTab('slim')
         setSlimFilter('pending')
+        setSlimQuery('')
         setFocusedSlimTool(toolName)
+        if (toolName) {
+          setSlimExpanded(previous => ({ ...previous, [toolName]: true }))
+        }
       }
 
       const policyView = draft?.mode === 'governance'
         ? h('div', { className: 'dsh-tg-pane', 'data-pane': 'policy', style: paneStyle('policy', subTab) },
-            h('div', { style: styles.row },
-              h('input', {
-                className: 'dsh-tg-input',
-                style: { flex: '1 1 140px' },
-                placeholder: '搜索工具…',
-                'aria-label': '搜索工具',
+            h('div', { className: 'dsh-tg-toolbar' },
+              renderSearchBox({
                 value: query,
-                onChange: event => setQuery(event.target.value),
+                onChange: setQuery,
+                placeholder: '搜索工具、簇名或文案…',
+                ariaLabel: '搜索工具',
               }),
               h('select', {
                 className: 'dsh-tg-select',
@@ -1684,7 +1794,7 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   const tools = {}
                   for (const row of rows) {
-                    if (row.reserved || row.exempt) continue
+                    if (row.reserved || row.exempt || row.conflictLoader) continue
                     // Upstream-managed and stale entries are not part of the
                     // recommendation, but an existing choice must not
                     // disappear just because the row is not applicable.
@@ -1723,10 +1833,10 @@ window.__ModuleLoader__.load({
                 ? h('p', { style: styles.hint }, '没有匹配的工具。')
                 : clusters.map(cluster => {
                     const key = `${preset.id}:${cluster.id}`
-                    const isCollapsed = collapsed[key] === true
+                    const isCollapsed = policyQueryTerm.length === 0 && collapsed[key] === true
                     // Upstream-managed rows are excluded from the bulk control:
                     // they offer no meaningful tri-state.
-                    const editable = cluster.tools.filter(item => !item.reserved && !item.exempt && !item.upstream)
+                    const editable = cluster.tools.filter(item => !item.reserved && !item.exempt && !item.conflictLoader && !item.upstream)
                     const states = new Set(editable.map(item => draftStateOf(item)))
                     const clusterState = states.size === 1 ? [...states][0] : undefined
                     return h('div', { key: cluster.id, className: 'dsh-tg-cluster' },
@@ -1769,7 +1879,12 @@ window.__ModuleLoader__.load({
                         // cannot attribute to any one conversation, so it is not
                         // rendered; stale rows are surfaced by the 清理失效（N）
                         // button above instead of a per-row badge.
-                        if (item.exempt) badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: '豁免：注册在 agent 自有层，不受本插件治理' }, '豁免'))
+                        if (item.exempt) {
+                          const exemptTitle = item.exemptReason || (item.presetManaged ? '预设自管，实际常驻' : '豁免：注册在 agent 自有层，不受本插件治理')
+                          badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: exemptTitle }, item.presetManaged ? '预设自管' : '豁免'))
+                        } else if (item.conflictLoader) {
+                          badges.push(h('span', { key: 'conflict-loader', style: styles.badge(TOKEN.warn), title: '同类加载器由插件保护常驻，避免折叠后自锁死' }, '保护'))
+                        }
                         if (item.upstream) badges.push(h('span', { key: 'upstream', style: styles.badge(TOKEN.warn), title: '自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理' }, '自管'))
                         const slimEligibleRow = item.stale !== true && item.slimEligible === true
                         const slimReady = slimEligibleRow && item.slimStatus === 'ready'
@@ -1802,14 +1917,21 @@ window.__ModuleLoader__.load({
                         const effectiveChars = current === 'slim' && slimReady && typeof item.slimSavedChars === 'number'
                           ? Math.max(0, item.chars - item.slimSavedChars)
                           : item.chars
+                        const inlineConfiguredNote = (item.configuredState === 'deferred' || item.configuredState === 'disabled' || item.configuredState === 'slim')
+                          ? (item.exempt
+                              ? (item.presetManaged ? '预设自管，实际常驻' : '自有层，实际常驻')
+                              : (item.conflictLoader ? '防死锁保护，实际常驻' : null))
+                          : null
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
                           h('div', { className: 'dsh-tg-tool-name-cell' },
                             h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
-                            item.slimStatus === 'stale'
-                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: '上游原描述已变更，已回退原版' }, '精简已陈旧')
-                              : showRecommendSlim
-                                ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: `顶层描述 ${item.descriptionChars} 字（≥ ${recommendMin}），可前往「精简描述」优化` }, '可精简')
-                                : null,
+                            inlineConfiguredNote
+                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: '已保存配置对该工具不生效，当前会话实际常驻' }, inlineConfiguredNote)
+                              : item.slimStatus === 'stale'
+                                ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: '上游原描述已变更，已回退原版' }, '精简已陈旧')
+                                : showRecommendSlim
+                                  ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: `顶层描述 ${item.descriptionChars} 字（≥ ${recommendMin}），可前往「精简描述」优化` }, '可精简')
+                                  : null,
                           ),
                           h('span', {
                             className: 'dsh-tg-num',
@@ -1830,13 +1952,15 @@ window.__ModuleLoader__.load({
                           h('div', { className: 'dsh-tg-tool-badges' }, badges),
                           item.reserved
                             ? h('span', { style: { ...styles.dim, justifySelf: 'end' } }, '保留项')
-                            : item.exempt
+                            : (item.exempt || item.conflictLoader)
                               ? h(Segmented, {
                                   value: 'resident',
                                   onChange: () => {},
                                   disabled: true,
-                                  title: '豁免：注册在 agent 自有层，不受本插件治理',
-                                  ariaLabel: `${item.name} 策略（豁免，不可修改）`,
+                                  title: item.conflictLoader
+                                    ? '同类加载器由插件保护常驻，避免折叠后自锁死'
+                                    : (item.exemptReason || (item.presetManaged ? '预设自管，实际常驻' : '豁免：注册在 agent 自有层，不受本插件治理')),
+                                  ariaLabel: `${item.name} 策略（${item.conflictLoader ? '保护常驻' : (item.presetManaged ? '预设自管' : '豁免')}，不可修改）`,
                                 })
                               : item.upstream
                                 ? h(Segmented, {
@@ -1870,16 +1994,52 @@ window.__ModuleLoader__.load({
       const slimRecommendMin = data?.slim?.recommendMinDesc ?? 600
       const slimEligibleRows = rows.filter(row => !row.stale && row.slimEligible === true)
       const slimReadyCount = slimEligibleRows.filter(row => row.slimStatus === 'ready').length
+      const slimQueryTerm = slimQuery.trim().toLowerCase()
       const slimVisibleRows = slimEligibleRows.filter(row => {
-        if (slimFilter === 'pending') return pendingSlimSet.has(row.name)
+        if (slimExpanded[row.name] === true) return true
+        if (slimFilter === 'pending' && !pendingSlimSet.has(row.name)) return false
         if (slimFilter === 'recommend') {
           const st = draftStateOf(row)
-          return (row.descriptionChars ?? 0) >= slimRecommendMin && (st === 'resident' || st === 'slim' || row.slimStatus === 'stale')
+          if (!((row.descriptionChars ?? 0) >= slimRecommendMin && (st === 'resident' || st === 'slim' || row.slimStatus === 'stale'))) {
+            return false
+          }
         }
-        if (slimFilter === 'ready') return row.slimStatus === 'ready'
-        if (slimFilter === 'stale') return row.slimStatus === 'stale'
+        if (slimFilter === 'ready' && row.slimStatus !== 'ready') return false
+        if (slimFilter === 'stale' && row.slimStatus !== 'stale') return false
+        if (slimQueryTerm.length > 0) {
+          const clusterLabel = policyClusterNameByTool.get(row.name) ?? ''
+          const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
+          const currentText = Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
+          if (!row.name.toLowerCase().includes(slimQueryTerm)
+            && !clusterLabel.includes(slimQueryTerm)
+            && !String(currentText).toLowerCase().includes(slimQueryTerm)
+            && !String(row.summary ?? '').toLowerCase().includes(slimQueryTerm)) {
+            return false
+          }
+        }
         return true
       })
+      const slimClusters = (() => {
+        const byName = new Map(slimVisibleRows.map(row => [row.name, row]))
+        const seen = new Set()
+        const out = []
+        for (const cluster of preset?.tools ?? []) {
+          const items = []
+          for (const item of cluster.tools ?? []) {
+            const row = byName.get(item.name)
+            if (row !== undefined && !seen.has(row.name)) {
+              seen.add(row.name)
+              items.push(row)
+            }
+          }
+          if (items.length > 0) {
+            out.push({ id: cluster.id, name: cluster.name ?? cluster.id, tools: items })
+          }
+        }
+        const leftovers = slimVisibleRows.filter(row => !seen.has(row.name))
+        if (leftovers.length > 0) out.push({ id: 'other', name: '其他工具', tools: leftovers })
+        return out
+      })()
 
       const saveSlimMaxLength = async nextCap => {
         const parsed = Math.round(Number(nextCap))
@@ -2079,154 +2239,314 @@ window.__ModuleLoader__.load({
         return Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
       }
       const slimSavableVisibleRows = slimVisibleRows.filter(row => {
+        const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
         const text = String(slimRowText(row) ?? '').trim()
-        return text.length > 0 && Array.from(text).length <= slimMaxLength
+        if (text.length === 0 || Array.from(text).length > slimMaxLength) return false
+        const hasUnsavedChange = Object.hasOwn(slimDrafts, row.name) && slimDrafts[row.name] !== savedText
+        return hasUnsavedChange || row.slimStatus !== 'ready'
       })
       const pendingSlimAllValid = pendingSlimRows.length > 0 && pendingSlimRows.every(row => {
         const text = String(slimRowText(row) ?? '').trim()
         return text.length > 0 && Array.from(text).length <= slimMaxLength
       })
 
+      const isSlimRowExpanded = name => slimExpanded[name] === true
+        || (slimExpanded[name] !== false && (focusedSlimTool === name || slimFilter === 'pending'))
+      const toggleSlimRow = name => {
+        const next = !isSlimRowExpanded(name)
+        setSlimExpanded(previous => ({ ...previous, [name]: next }))
+      }
+      const anySlimExpanded = slimVisibleRows.some(row => isSlimRowExpanded(row.name))
+      const toggleExpandAllSlim = () => {
+        const nextVal = !anySlimExpanded
+        setSlimExpanded(previous => {
+          const next = { ...previous }
+          for (const row of slimVisibleRows) next[row.name] = nextVal
+          return next
+        })
+      }
+
+      const chooseSlimDraftRoute = async event => {
+        const raw = event.target.value
+        setDraftRouting(true)
+        setMessage(undefined)
+        try {
+          const reply = raw === ''
+            ? await request('/draft-route', { method: 'PUT', body: JSON.stringify({ reset: true }) })
+            : await request('/draft-route', { method: 'PUT', body: raw })
+          if (!alive.current) return
+          setDraftPlan(previous => ({ ...previous, ...(reply?.draft ?? {}) }))
+          const fallback = draftRouteLabel(reply?.draft?.source)
+          setMessage({
+            tone: 'ok',
+            text: reply?.reset === true
+              ? `起草模型已重置为「${fallback}」。`
+              : `起草模型已改为 ${reply?.route?.provider ?? draftPlan.provider} / ${reply?.route?.model ?? draftPlan.model}。`,
+          })
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: `保存起草模型失败：${String(error?.message ?? error)}` })
+        } finally {
+          if (alive.current) setDraftRouting(false)
+        }
+      }
+
+      const slimDraftableRows = slimVisibleRows.filter(r => r.slimStatus !== 'ready')
       const slimView = h('div', {
         className: 'dsh-tg-pane',
         'data-pane': 'slim',
         style: paneStyle('slim', subTab),
       },
-        h('div', { style: styles.row },
-          h('span', { style: styles.dim }, '单条上限（码点）'),
-          h('input', {
-            className: 'dsh-tg-input',
-            style: { width: '80px' },
-            type: 'number',
-            min: slimMinLength,
-            max: slimMaxAllowed,
-            step: 20,
-            'aria-label': '精简描述单条上限',
-            value: slimLimitInput !== '' ? slimLimitInput : String(slimMaxLength),
-            disabled: slimBusy,
-            onChange: event => setSlimLimitInput(event.target.value),
+        h('div', { className: 'dsh-tg-toolbar' },
+          renderSearchBox({
+            value: slimQuery,
+            onChange: setSlimQuery,
+            placeholder: '搜索工具、簇名或文案…',
+            ariaLabel: '搜索精简描述工具',
           }),
-          h('button', {
-            type: 'button',
-            className: btnClass(),
-            disabled: slimBusy,
-            onClick: () => void saveSlimMaxLength(slimLimitInput !== '' ? slimLimitInput : slimMaxLength),
-          }, '应用上限'),
-          ...[200, 400, 600].map(cap =>
-            h('button', {
-              key: cap,
-              type: 'button',
-              className: btnClass(slimMaxLength === cap ? 'primary' : undefined),
-              disabled: slimBusy,
-              onClick: () => void saveSlimMaxLength(cap),
-            }, String(cap)),
-          ),
-        ),
-        h('div', { style: styles.row },
-          ...[
-            ['pending', `待补齐（${pendingSlimRows.length}）`],
-            ['recommend', `可精简（≥${slimRecommendMin}字）`],
-            ['ready', '已有文案'],
-            ['stale', '已陈旧'],
-            ['all', '全部可遮蔽'],
-          ].map(([id, label]) =>
-            h('button', {
-              key: id,
-              type: 'button',
-              className: btnClass(slimFilter === id ? 'primary' : undefined),
-              onClick: () => { setSlimFilter(id); setFocusedSlimTool(undefined) },
-            }, label),
+          h('select', {
+            className: 'dsh-tg-select',
+            'aria-label': '按精简状态筛选',
+            value: slimFilter,
+            onChange: event => {
+              setSlimFilter(event.target.value)
+              setFocusedSlimTool(undefined)
+              setSlimExpanded({})
+            },
+          },
+            h('option', { value: 'pending' }, `待补齐（${pendingSlimRows.length}）`),
+            h('option', { value: 'recommend' }, `可精简 ≥${slimRecommendMin}字`),
+            h('option', { value: 'ready' }, '已有文案'),
+            h('option', { value: 'stale' }, '已陈旧'),
+            h('option', { value: 'all' }, `全部（${slimEligibleRows.length}）`),
           ),
           h('button', {
             type: 'button',
             className: btnClass(),
-            disabled: slimBusy || slimVisibleRows.filter(r => r.slimStatus !== 'ready').length === 0,
-            onClick: () => void draftSlimTools(slimVisibleRows.filter(r => r.slimStatus !== 'ready').map(r => r.name)),
-          }, slimBusy && slimProgress ? slimProgress : `批量 AI 起草（${slimVisibleRows.filter(r => r.slimStatus !== 'ready').length}）`),
+            disabled: slimBusy || draftRouting || slimDraftableRows.length === 0,
+            onClick: () => void draftSlimTools(slimDraftableRows.map(r => r.name)),
+          }, slimBusy && slimProgress ? slimProgress : `批量 AI 起草（${slimDraftableRows.length}）`),
           h('button', {
             type: 'button',
-            className: btnClass(),
+            className: btnClass(slimSavableVisibleRows.length > 0 ? 'primary' : undefined),
             disabled: slimBusy || slimSavableVisibleRows.length === 0,
+            title: '保存当前可见的未保存精简文案',
             onClick: () => void saveSlimEntries(slimSavableVisibleRows),
-          }, `保存全部文案（${slimSavableVisibleRows.length}）`),
-          pendingSlimRows.length > 0
-            ? h('button', {
-                type: 'button',
-                className: btnClass('primary'),
-                disabled: busy || slimBusy || !pendingSlimAllValid,
-                title: pendingSlimAllValid ? '一次性保存所有待补精简文案并提交当前策略' : '请先为全部待补齐工具填写或起草合法长度的精简文案',
-                onClick: () => void saveSlimEntries(pendingSlimRows, { alsoCommitPolicy: true }),
-              }, '保存文案并生效策略')
+          }, `保存全部（${slimSavableVisibleRows.length}）`),
+        ),
+        h('div', { className: 'dsh-tg-config-strip' },
+          h('div', { className: 'dsh-tg-field-atom' },
+            h('span', null, '单条上限'),
+            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '精简上限预设' },
+              [200, 400, 600].map(cap =>
+                h('button', {
+                  key: cap,
+                  type: 'button',
+                  className: 'dsh-tg-seg-btn',
+                  'aria-pressed': slimMaxLength === cap,
+                  disabled: slimBusy,
+                  onClick: () => void saveSlimMaxLength(cap),
+                }, String(cap)),
+              ),
+            ),
+            h('input', {
+              className: 'dsh-tg-input',
+              style: { width: '64px', padding: '2px 6px' },
+              type: 'number',
+              min: slimMinLength,
+              max: slimMaxAllowed,
+              step: 20,
+              'aria-label': '精简描述单条上限',
+              value: slimLimitInput !== '' ? slimLimitInput : String(slimMaxLength),
+              disabled: slimBusy,
+              onChange: event => setSlimLimitInput(event.target.value),
+            }),
+            h('button', {
+              type: 'button',
+              className: btnClass(),
+              style: { padding: '2px 8px' },
+              disabled: slimBusy,
+              onClick: () => void saveSlimMaxLength(slimLimitInput !== '' ? slimLimitInput : slimMaxLength),
+            }, '应用上限'),
+          ),
+          renderDraftModelSelect({
+            plan: draftPlan,
+            routing: draftRouting,
+            disabled: slimBusy || busy || summaryBusy,
+            ariaLabel: '精简描述起草使用的模型',
+            onChange: event => void chooseSlimDraftRoute(event),
+          }),
+          slimVisibleRows.length > 0
+            ? h('div', { className: 'dsh-tg-field-atom' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-tg-linkbtn',
+                  onClick: toggleExpandAllSlim,
+                }, anySlimExpanded ? '全部收起' : '全部展开'),
+              )
             : null,
         ),
-        h('p', { style: styles.hint }, '仅优化工具顶层 description，参数 JSON Schema 100% 保持原样；可在工具列表自由点选「精简」，再在此页批量起草并保存生效。'),
-        slimVisibleRows.length === 0
-          ? h('p', { style: styles.hint }, slimFilter === 'pending'
-              ? '当前策略草稿中没有待补文案的「精简」工具。'
-              : '当前筛选下无工具，可切换至「全部可遮蔽」手动输入或 AI 起草精简文案。')
-          : slimVisibleRows.map(row => {
-              const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
-              const val = Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
-              const len = Array.from(String(val).trim()).length
-              const over = len > slimMaxLength
-              const origChars = row.descriptionChars ?? 0
-              const isFocused = focusedSlimTool === row.name
-              const isPending = pendingSlimSet.has(row.name)
-              return h('div', {
-                key: row.name,
-                style: isFocused ? { ...styles.card, borderColor: TOKEN.warn } : styles.card,
-                'data-slim-row': row.name,
-              },
-                h('div', { style: styles.row },
-                  h('strong', null, row.name),
-                  h('span', { style: styles.dim }, `原顶层描述 ${origChars} 字`),
-                  isPending ? h('span', { style: styles.badge(TOKEN.warn) }, '策略草稿待精简') : null,
-                  row.slimStatus === 'ready'
-                    ? h('span', { style: styles.badge(TOKEN.ok) }, '已就绪')
-                    : row.slimStatus === 'stale'
-                      ? h('span', { style: styles.badge(TOKEN.warn) }, '原文已变更')
-                      : h('span', { style: styles.badge(TOKEN.muted) }, '待编写'),
-                ),
-                h('textarea', {
-                  className: 'dsh-tg-input',
-                  rows: 3,
-                  style: { width: '100%', resize: 'vertical' },
-                  'aria-label': `${row.name} 精简描述`,
-                  placeholder: `手动输入或点击「AI 起草」生成精简描述（上限 ${slimMaxLength} 码点）…`,
-                  value: val,
-                  disabled: slimBusy,
-                  onChange: event => setSlimDrafts(previous => ({ ...previous, [row.name]: event.target.value })),
-                }),
-                h('div', { style: styles.row },
-                  h('span', { style: { ...styles.dim, color: over ? TOKEN.error : TOKEN.muted } },
-                    `${len} / ${slimMaxLength} 码点`
-                    + (origChars > 0 && len > 0
-                      ? ` · 省 ${Math.max(0, origChars - len)} 字（${Math.round(Math.max(0, origChars - len) / origChars * 100)}%）`
-                      : ''),
+        pendingSlimRows.length > 0
+          ? h('div', { style: { ...styles.alert(TOKEN.warn), display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+              h('span', null, `策略草稿中有 ${pendingSlimRows.length} 个工具已选「精简」但尚缺有效文案，补齐后可一次性保存生效。`),
+              h('div', { className: 'dsh-tg-row-actions' },
+                slimFilter !== 'pending'
+                  ? h('button', {
+                      type: 'button',
+                      className: btnClass(),
+                      onClick: () => {
+                        setSlimFilter('pending')
+                        setSlimQuery('')
+                        setFocusedSlimTool(undefined)
+                        setSlimExpanded({})
+                      },
+                    }, `仅看待补齐（${pendingSlimRows.length}）`)
+                  : null,
+                h('button', {
+                  type: 'button',
+                  className: btnClass('primary'),
+                  disabled: busy || slimBusy || !pendingSlimAllValid,
+                  title: pendingSlimAllValid ? '一次性保存所有待补精简文案并提交当前策略' : '请先为全部待补齐工具填写或起草合法长度的精简文案',
+                  onClick: () => void saveSlimEntries(pendingSlimRows, { alsoCommitPolicy: true }),
+                }, '保存文案并生效策略'),
+              ),
+            )
+          : null,
+        h('div', { className: 'dsh-tg-slim-row dsh-tg-tool-head' },
+          h('span', { className: 'dsh-tg-col-head' }, '工具'),
+          h('span', { className: 'dsh-tg-col-head' }, '精简描述预览（点击行展开编辑）'),
+          h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, '字数 / 节省'),
+          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, '状态'),
+          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, '操作'),
+        ),
+        h('div', { className: 'dsh-tg-cluster-list' },
+          slimClusters.length === 0
+            ? h('p', { style: styles.hint }, slimQueryTerm.length > 0
+                ? '没有匹配当前搜索词的精简工具。'
+                : slimFilter === 'pending'
+                  ? '当前策略草稿中没有待补文案的「精简」工具。'
+                  : '当前筛选下无工具，可切换至「全部可遮蔽」手动输入或 AI 起草精简文案。')
+            : slimClusters.map(cluster => {
+                const key = `${preset?.id ?? 'none'}:${cluster.id}`
+                const isCollapsed = slimQueryTerm.length === 0 && slimCollapsed[key] === true
+                return h('div', { key: cluster.id, className: 'dsh-tg-cluster' },
+                  h('div', { className: 'dsh-tg-cluster-head' },
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-tg-cluster-toggle',
+                      'aria-expanded': !isCollapsed,
+                      onClick: () => setSlimCollapsed(previous => ({ ...previous, [key]: !isCollapsed })),
+                    },
+                      h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
+                      h('span', null, cluster.name),
+                      h('span', { style: styles.dim }, `${cluster.tools.length} 个`),
+                    ),
                   ),
-                  h('button', {
-                    type: 'button',
-                    className: btnClass(),
-                    disabled: slimBusy,
-                    onClick: () => void draftSlimTools([row.name]),
-                  }, 'AI 起草'),
-                  h('button', {
-                    type: 'button',
-                    className: btnClass('primary'),
-                    disabled: slimBusy || len === 0 || over,
-                    onClick: () => void saveSlimEntry(row.name, val),
-                  }, '保存文案'),
-                  savedText.length > 0
-                    ? h('button', {
-                        type: 'button',
-                        className: btnClass(),
-                        disabled: slimBusy,
-                        onClick: () => void clearSlimEntry(row.name),
-                      }, '清空')
-                    : null,
-                ),
-              )
-            }),
+                  isCollapsed ? null : cluster.tools.map(row => {
+                    const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
+                    const val = Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
+                    const len = Array.from(String(val).trim()).length
+                    const over = len > slimMaxLength
+                    const origChars = row.descriptionChars ?? 0
+                    const savedPct = origChars > 0 && len > 0 ? Math.round(Math.max(0, origChars - len) / origChars * 100) : 0
+                    const isFocused = focusedSlimTool === row.name
+                    const isPending = pendingSlimSet.has(row.name)
+                    const expanded = isSlimRowExpanded(row.name)
+                    const statusBadge = row.slimStatus === 'ready'
+                      ? h('span', { style: styles.badge(TOKEN.ok) }, '已就绪')
+                      : row.slimStatus === 'stale'
+                        ? h('span', { style: styles.badge(TOKEN.warn) }, '原文已变更')
+                        : h('span', { style: styles.badge(TOKEN.muted) }, '待编写')
+                    return h('div', {
+                      key: row.name,
+                      'data-slim-row': row.name,
+                      style: isFocused ? { boxShadow: `inset 2px 0 0 ${TOKEN.warn}` } : undefined,
+                    },
+                      h('div', {
+                        className: `dsh-tg-slim-row${expanded ? ' is-expanded' : ''}`,
+                        onClick: () => {
+                          if (!hasActiveTextSelection()) toggleSlimRow(row.name)
+                        },
+                      },
+                        h('div', { className: 'dsh-tg-tool-name-cell' },
+                          h('span', { className: 'dsh-tg-tool-name', title: row.name }, row.name),
+                          isPending ? h('span', { className: 'dsh-tg-dirty-dot', title: '策略草稿待精简' }) : null,
+                        ),
+                        h('span', {
+                          className: `dsh-tg-preview-line${val.trim().length === 0 ? ' is-empty' : ''}`,
+                          title: val.trim().length > 0 ? val : '暂无精简文案，点击展开编写或 AI 起草',
+                        }, val.trim().length > 0 ? val : '暂无精简文案，点击展开编写或 AI 起草…'),
+                        h('span', {
+                          className: 'dsh-tg-num',
+                          style: over ? { color: TOKEN.error } : undefined,
+                        }, len > 0 ? `${len}字${origChars > 0 ? ` · 省${savedPct}%` : ''}` : `原 ${origChars}字`),
+                        h('div', { className: 'dsh-tg-tool-badges' }, statusBadge),
+                        h('div', {
+                          className: 'dsh-tg-row-actions',
+                          onClick: event => event.stopPropagation(),
+                        },
+                          h('button', {
+                            type: 'button',
+                            className: btnClass(),
+                            style: { padding: '2px 7px', fontSize: '11px' },
+                            disabled: slimBusy || draftRouting,
+                            onClick: () => {
+                              setSlimExpanded(previous => ({ ...previous, [row.name]: true }))
+                              void draftSlimTools([row.name])
+                            },
+                          }, 'AI 起草'),
+                          h('button', {
+                            type: 'button',
+                            className: btnClass(),
+                            style: { padding: '2px 7px', fontSize: '11px' },
+                            'aria-label': `${expanded ? '收起' : '编辑'} ${row.name} 精简描述`,
+                            'aria-expanded': expanded,
+                            onClick: () => toggleSlimRow(row.name),
+                          }, expanded ? '收起' : '编辑'),
+                        ),
+                      ),
+                      expanded
+                        ? h('div', { className: 'dsh-tg-inline-editor' },
+                            h('div', { style: styles.spread },
+                              h('span', { style: styles.dim }, `原顶层描述 ${origChars} 字（上限 ${slimMaxLength} 码点）`),
+                              h('span', { style: { ...styles.dim, color: over ? TOKEN.error : TOKEN.muted } },
+                                `${len} / ${slimMaxLength} 码点`
+                                + (origChars > 0 && len > 0
+                                  ? ` · 省 ${Math.max(0, origChars - len)} 字（${savedPct}%）`
+                                  : ''),
+                              ),
+                            ),
+                            h('textarea', {
+                              className: 'dsh-tg-textarea',
+                              rows: 3,
+                              'aria-label': `${row.name} 精简描述`,
+                              placeholder: `手动输入或点击「AI 起草」生成精简描述（上限 ${slimMaxLength} 码点）…`,
+                              value: val,
+                              disabled: slimBusy,
+                              onChange: event => setSlimDrafts(previous => ({ ...previous, [row.name]: event.target.value })),
+                            }),
+                            h('div', { style: { ...styles.row, justifyContent: 'flex-end' } },
+                              savedText.length > 0
+                                ? h('button', {
+                                    type: 'button',
+                                    className: btnClass(),
+                                    disabled: slimBusy,
+                                    onClick: () => void clearSlimEntry(row.name),
+                                  }, '清空')
+                                : null,
+                              h('button', {
+                                type: 'button',
+                                className: btnClass('primary'),
+                                disabled: slimBusy || len === 0 || over,
+                                onClick: () => void saveSlimEntry(row.name, val),
+                              }, '保存文案'),
+                            ),
+                          )
+                        : null,
+                    )
+                  }),
+                )
+              }),
+        ),
       )
 
       const summaryView = h('div', {
@@ -2281,6 +2601,8 @@ window.__ModuleLoader__.load({
           },
           onBusyChange: setSummaryBusy,
           onDirtyChange: reportSummaryDirty,
+          sharedPlan: draftPlan,
+          onPlanChange: setDraftPlan,
           onSaved: () => void load(),
         }),
       )
@@ -2330,6 +2652,9 @@ window.__ModuleLoader__.load({
             title: (summaryBusy || slimBusy || busy) ? '保存或起草进行中，完成后可切换预设' : undefined,
             onChange: event => {
               setActiveId(event.target.value)
+              setQuery('')
+              setSlimQuery('')
+              setSlimExpanded({})
               setFocusedSlimTool(undefined)
               setSlimFilter(previous => (previous === 'pending' ? 'recommend' : previous))
               setMessage(undefined)
@@ -2403,6 +2728,12 @@ window.__ModuleLoader__.load({
                 className: btnClass(),
                 onClick: () => {
                   setActiveId(scope)
+                  setQuery('')
+                  setSlimQuery('')
+                  setSlimExpanded({})
+                  setFocusedSlimTool(undefined)
+                  setSlimFilter(previous => (previous === 'pending' ? 'recommend' : previous))
+                  setMessage(undefined)
                   setSubTab('policy')
                   setTopTab('config')
                 },
@@ -3080,42 +3411,45 @@ window.__ModuleLoader__.load({
             draft.mode === 'governance'
               ? h(React.Fragment, null,
                   h('div', { className: 'dsh-tg-subnav' },
-                    h('div', { className: 'dsh-tg-subtabs', role: 'tablist', 'aria-label': '治理子视图' },
-                      h('button', {
-                        type: 'button',
-                        role: 'tab',
-                        'aria-selected': subTab === 'policy',
-                        className: 'dsh-tg-subtab',
-                        onClick: () => setSubTab('policy'),
-                      },
-                        '工具列表',
-                        dirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '策略未保存' }) : null,
-                      ),
-                      h('button', {
-                        type: 'button',
-                        role: 'tab',
-                        'aria-selected': subTab === 'slim',
-                        className: 'dsh-tg-subtab',
-                        onClick: () => {
-                          setSubTab('slim')
-                          if (pendingSlimRows.length > 0) setSlimFilter('pending')
+                    h('div', { className: 'dsh-tg-subnav-row' },
+                      h('div', { className: 'dsh-tg-subtabs', role: 'tablist', 'aria-label': '治理子视图' },
+                        h('button', {
+                          type: 'button',
+                          role: 'tab',
+                          'aria-selected': subTab === 'policy',
+                          className: 'dsh-tg-subtab',
+                          onClick: () => setSubTab('policy'),
                         },
-                      },
-                        `精简描述（${slimReadyCount}）`,
-                        pendingSlimRows.length > 0
-                          ? h('span', { style: { ...styles.badge(TOKEN.warn), marginLeft: '4px' } }, `待补 ${pendingSlimRows.length}`)
-                          : null,
+                          '工具列表',
+                          dirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '策略未保存' }) : null,
+                        ),
+                        h('button', {
+                          type: 'button',
+                          role: 'tab',
+                          'aria-selected': subTab === 'slim',
+                          className: 'dsh-tg-subtab',
+                          onClick: () => {
+                            setSubTab('slim')
+                            if (pendingSlimRows.length > 0) setSlimFilter('pending')
+                          },
+                        },
+                          `精简描述（${slimReadyCount}）`,
+                          pendingSlimRows.length > 0
+                            ? h('span', { style: { ...styles.badge(TOKEN.warn), marginLeft: '4px' } }, `待补 ${pendingSlimRows.length}`)
+                            : null,
+                        ),
+                        h('button', {
+                          type: 'button',
+                          role: 'tab',
+                          'aria-selected': subTab === 'summaries',
+                          className: 'dsh-tg-subtab',
+                          onClick: () => setSubTab('summaries'),
+                        },
+                          `按需目录（${deferredSaved.length}）`,
+                          activeSummaryDirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '摘要未保存' }) : null,
+                        ),
                       ),
-                      h('button', {
-                        type: 'button',
-                        role: 'tab',
-                        'aria-selected': subTab === 'summaries',
-                        className: 'dsh-tg-subtab',
-                        onClick: () => setSubTab('summaries'),
-                      },
-                        `按需目录（${deferredSaved.length}）`,
-                        activeSummaryDirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '摘要未保存' }) : null,
-                      ),
+                      h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, '查看统计 →'),
                     ),
                     compactSummary,
                   ),
@@ -3313,6 +3647,8 @@ window.__ModuleLoader__.load({
       onUpdateClusterResets,
       onBusyChange,
       onDirtyChange,
+      sharedPlan,
+      onPlanChange,
       onSaved,
       actionsRef,
     }) {
@@ -3369,6 +3705,10 @@ window.__ModuleLoader__.load({
       const [routing, setRouting] = useState(false)
       const [plan, setPlan] = useState({ enabled: false, reason: '' })
       const [previewMode, setPreviewMode] = useState('raw')
+      const [previewOpen, setPreviewOpen] = useState(false)
+      const [query, setQuery] = useState('')
+      const [filter, setFilter] = useState('all')
+      const [expandedRows, setExpandedRows] = useState({})
       // A corrupt or partially invalid override file must be visible: silently
       // showing an empty table made the user think their summaries vanished.
       const [loadWarnings, setLoadWarnings] = useState([])
@@ -3448,7 +3788,9 @@ window.__ModuleLoader__.load({
           const entries = data?.entries ?? {}
           setSaved(entries)
           setSavedClusters(data?.clusters ?? {})
-          setPlan(data?.draft ?? { enabled: false, reason: '' })
+          const nextPlan = data?.draft ?? { enabled: false, reason: '' }
+          setPlan(nextPlan)
+          if (typeof onPlanChange === 'function') onPlanChange(nextPlan)
           const warnings = []
           if (data?.corrupt === true) warnings.push('摘要覆盖表损坏或版本不兼容，当前未加载任何覆盖。')
           for (const warning of Array.isArray(data?.warnings) ? data.warnings : []) {
@@ -3462,7 +3804,7 @@ window.__ModuleLoader__.load({
             setMessage({ tone: 'error', text: `摘要覆盖表读取失败：${String(error?.message ?? error)}` })
           }
         }
-      }, [])
+      }, [onPlanChange])
 
       useEffect(() => { void load() }, [load, preset?.id])
 
@@ -3478,8 +3820,10 @@ window.__ModuleLoader__.load({
       const valueOf = name => drafts[name] ?? overrides[name] ?? factoryText(name)
       const hintValueOf = id => clusterDrafts[id] ?? clusterOverrides[id] ?? defaultHintOf(id)
 
-      const routeValue = plan.source === 'saved' ? JSON.stringify({ provider: plan.provider, model: plan.model }) : ''
-      const routeGroups = plan.options?.groups ?? []
+      const effectivePlan = sharedPlan !== undefined && sharedPlan.source !== undefined
+        ? { ...plan, ...sharedPlan, options: sharedPlan.options ?? plan.options }
+        : plan
+      const routeGroups = effectivePlan.options?.groups ?? []
 
       const chooseRoute = useCallback(async event => {
         const raw = event.target.value
@@ -3492,30 +3836,36 @@ window.__ModuleLoader__.load({
           if (!alive.current) return
           // The reply carries the effective plan; options stay from the last read.
           setPlan(previous => ({ ...previous, ...(data?.draft ?? {}) }))
+          if (typeof onPlanChange === 'function') {
+            onPlanChange(previous => ({ ...previous, ...(data?.draft ?? {}) }))
+          }
           const fallback = draftRouteLabel(data?.draft?.source)
           setMessage({
             tone: 'ok',
             text: data?.reset === true
               ? `起草模型已重置为「${fallback}」。`
-              : `起草模型已改为 ${data?.route?.provider ?? plan.provider} / ${data?.route?.model ?? plan.model}。`,
+              : `起草模型已改为 ${data?.route?.provider ?? effectivePlan.provider} / ${data?.route?.model ?? effectivePlan.model}。`,
           })
         } catch (error) {
           if (alive.current) setMessage({ tone: 'error', text: `保存起草模型失败：${String(error?.message ?? error)}` })
         } finally {
           if (alive.current) setRouting(false)
         }
-      }, [plan.provider, plan.model])
+      }, [effectivePlan.provider, effectivePlan.model, onPlanChange])
 
-      const tierPlan = summaryTierPlan(plan)
+      const tierPlan = summaryTierPlan(effectivePlan)
 
       const chooseTier = useCallback(async tier => {
-        if (tier === plan.lengthTier) return
+        if (tier === effectivePlan.lengthTier) return
         setRouting(true)
         setMessage(undefined)
         try {
           const data = await request('/draft-tier', { method: 'PUT', body: JSON.stringify({ lengthTier: tier }) })
           if (!alive.current) return
           setPlan(previous => ({ ...previous, ...(data?.draft ?? {}) }))
+          if (typeof onPlanChange === 'function') {
+            onPlanChange(previous => ({ ...previous, ...(data?.draft ?? {}) }))
+          }
           const spec = data?.spec ?? {}
           setMessage({
             tone: 'ok',
@@ -3527,7 +3877,7 @@ window.__ModuleLoader__.load({
         } finally {
           if (alive.current) setRouting(false)
         }
-      }, [plan.lengthTier])
+      }, [effectivePlan.lengthTier, onPlanChange])
 
       // Dirty means "differs from what is stored", not "differs from the
       // factory text": an untouched override is already saved and must not
@@ -3646,7 +3996,7 @@ window.__ModuleLoader__.load({
        * carries that single candidate and every other row keeps its text.
        */
       const redraftOne = useCallback(async name => {
-        if (plan.enabled !== true || busy || drafting) return
+        if (effectivePlan.enabled !== true || busy || drafting) return
         setDrafting(true)
         setProgress({ current: 1, total: 1 })
         setMessage(undefined)
@@ -3671,7 +4021,49 @@ window.__ModuleLoader__.load({
             setProgress(null)
           }
         }
-      }, [plan.enabled, busy, drafting, preset, updateDrafts])
+      }, [effectivePlan.enabled, busy, drafting, preset, updateDrafts])
+
+      /**
+       * Re-draft one cluster's routing hint only. Sends up to one batch of the
+       * cluster's tools with `includeClusterHints: true` and applies only the
+       * returned cluster hint so per-tool summaries stay untouched.
+       */
+      const redraftClusterHint = useCallback(async group => {
+        if (effectivePlan.enabled !== true || busy || drafting || !group || group.id === 'other') return
+        const fullGroup = deferredGroups.find(item => item.id === group.id) ?? group
+        const names = (fullGroup.items ?? []).slice(0, tierPlan.spec.batch).map(item => item.name)
+        if (names.length === 0) return
+        setDrafting(true)
+        setProgress({ current: 1, total: 1 })
+        setMessage(undefined)
+        try {
+          const data = await request('/summaries/draft', {
+            method: 'POST',
+            body: JSON.stringify({ preset: preset.id, names, includeClusterHints: true }),
+          })
+          if (!alive.current) return
+          const text = data?.clusterHints?.[group.id]
+          if (typeof text === 'string' && text.trim().length > 0) {
+            updateClusterResets(previous => {
+              if (!Object.prototype.hasOwnProperty.call(previous, group.id)) return previous
+              const next = { ...previous }
+              delete next[group.id]
+              return next
+            })
+            updateClusterDrafts(previous => ({ ...previous, [group.id]: truncateCodePoints(text, 80) }))
+            setMessage({ tone: 'ok', text: `已重起草「${group.name}」簇导语，确认后保存。` })
+          } else {
+            setMessage({ tone: 'warn', text: `模型没有返回「${group.name}」的簇导语，当前内容保持不变。` })
+          }
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: `重起草簇导语失败：${String(error?.message ?? error)}` })
+        } finally {
+          if (alive.current) {
+            setDrafting(false)
+            setProgress(null)
+          }
+        }
+      }, [effectivePlan.enabled, busy, drafting, preset, deferredGroups, tierPlan.spec.batch, updateClusterDrafts, updateClusterResets])
 
       const save = useCallback(async () => {
         if (busy || drafting) return
@@ -3771,214 +4163,328 @@ window.__ModuleLoader__.load({
       }
       if (deferred.length === 0) return h('div', null, warningBanner, h('p', { style: styles.hint }, '当前预设没有已保存的按需披露工具，目录为空。'))
 
-      return h('div', { style: styles.card },
+      const queryTerm = query.trim().toLowerCase()
+      const overriddenCount = deferred.filter(item => valueOf(item.name).trim() !== factoryText(item.name)).length
+      const isItemDirtyOf = item => {
+        const stored = typeof saved[item.name] === 'string' ? saved[item.name] : factoryText(item.name)
+        return valueOf(item.name).trim() !== stored.trim()
+      }
+      const dirtyItemCount = deferred.filter(isItemDirtyOf).length
+      const visibleGroups = deferredGroups.map(group => {
+        const hintText = group.id === 'other' ? '' : hintValueOf(group.id)
+        const storedHint = typeof savedClusters[group.id] === 'string' ? savedClusters[group.id] : group.defaultHint
+        const isHintDirty = group.id !== 'other' && hintText.trim() !== storedHint.trim()
+        const groupMatchesQuery = queryTerm.length > 0 && (
+          String(group.name ?? '').toLowerCase().includes(queryTerm)
+          || String(group.id ?? '').toLowerCase().includes(queryTerm)
+          || hintText.toLowerCase().includes(queryTerm)
+        )
+        const items = group.items.filter(item => {
+          if (expandedRows[item.name] === true) return true
+          const val = valueOf(item.name)
+          const isOverridden = val.trim() !== factoryText(item.name)
+          if (filter === 'overridden' && !isOverridden) return false
+          if (filter === 'factory' && isOverridden) return false
+          if (filter === 'dirty' && !isItemDirtyOf(item)) return false
+          if (queryTerm.length > 0 && !groupMatchesQuery
+            && !item.name.toLowerCase().includes(queryTerm)
+            && !val.toLowerCase().includes(queryTerm)) {
+            return false
+          }
+          return true
+        })
+        return { ...group, items, isHintDirty, groupMatchesQuery }
+      }).filter(group => group.items.length > 0
+        || (filter === 'dirty' && group.isHintDirty && (queryTerm.length === 0 || group.groupMatchesQuery)))
+
+      const visibleDeferredItems = visibleGroups.flatMap(group => group.items)
+      const anySummaryExpanded = visibleDeferredItems.some(item => expandedRows[item.name] === true)
+      const toggleExpandAllSummaries = () => {
+        const nextVal = !anySummaryExpanded
+        setExpandedRows(previous => {
+          const next = { ...previous }
+          for (const item of visibleDeferredItems) next[item.name] = nextVal
+          return next
+        })
+      }
+
+      const pendingDraftCount = deferred.filter(item => !drafts[item.name] && !overrides[item.name]).length
+      const batchDraftCount = pendingDraftCount > 0 ? pendingDraftCount : deferred.length
+
+      return h('div', { className: 'dsh-tg-pane', style: { display: 'flex' } },
         warningBanner,
-        h('div', { className: 'dsh-tg-scope-hint' },
-          h('span', { style: { fontWeight: 600 } }, '摘要挡位'),
-          h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '摘要挡位' },
-            tierPlan.tiers.map(spec => h('button', {
-              key: spec.id,
-              type: 'button',
-              className: 'dsh-tg-seg-btn',
-              'aria-pressed': tierPlan.active === spec.id,
-              disabled: busy || drafting || routing,
-              title: `${spec.max} 字以内 · ${spec.batch} 条/批 · maxTokens ${spec.maxTokens}`,
-              onClick: () => void chooseTier(spec.id),
-            }, spec.label))),
-          h('span', null, `${tierPlan.spec.max} 字以内 · ${tierPlan.spec.batch} 条/批 · 选择即生效`),
-        ),
-        h(React.Fragment, null,
-          h('div', { style: styles.spread },
-            h('div', { style: styles.row },
-              h('span', { style: { fontWeight: 600 } }, '起草模型'),
-              h('span', { style: styles.badge(TOKEN.brand) }, '选择即生效'),
-            ),
-            routing ? h('span', { style: styles.dim }, '保存中…') : null,
-          ),
+        h('div', { className: 'dsh-tg-toolbar' },
+          renderSearchBox({
+            value: query,
+            onChange: setQuery,
+            placeholder: '搜索工具、簇名或摘要…',
+            ariaLabel: '搜索按需目录工具',
+          }),
           h('select', {
             className: 'dsh-tg-select',
-            style: { width: '100%' },
-            value: routeValue,
-            disabled: busy || drafting || routing,
-            'aria-label': '起草摘要使用的模型',
-            onChange: event => void chooseRoute(event),
+            'aria-label': '按目录状态筛选',
+            value: filter,
+            onChange: event => {
+              setFilter(event.target.value)
+              setExpandedRows({})
+            },
           },
-            h('option', { value: '' }, plan.enabled !== true
-              ? '跟随 Profile 默认模型'
-              : plan.source === 'config'
-                ? `跟随插件配置（${plan.provider} / ${plan.model}）`
-                : plan.source === 'profile'
-                  ? `跟随 Profile 默认（${plan.provider} / ${plan.model}）`
-                  : '跟随 Profile 默认模型'),
-            routeGroups.map(group => h('optgroup', { key: group.id, label: group.name },
-              group.models.map(model => h('option', {
-                key: `${group.id}/${model.id}`,
-                value: JSON.stringify({ provider: group.id, model: model.id }),
-              }, `${model.name}（${group.name}）`)),
-            )),
+            h('option', { value: 'all' }, `全部按需（${deferred.length}）`),
+            h('option', { value: 'overridden' }, `已覆盖（${overriddenCount}）`),
+            h('option', { value: 'factory' }, `出厂默认（${deferred.length - overriddenCount}）`),
+            h('option', { value: 'dirty' }, `未保存改动（${dirtyItemCount}）`),
+          ),
+          h('button', {
+            type: 'button',
+            className: btnClass(),
+            disabled: busy || drafting || routing || effectivePlan.enabled !== true,
+            title: effectivePlan.enabled === true ? `用 ${effectivePlan.provider} / ${effectivePlan.model} 批量起草（含簇导语）` : (effectivePlan.reason ?? '起草不可用'),
+            onClick: () => void draftAll(),
+          }, drafting
+            ? `起草中（${progress?.current ?? 1}/${progress?.total ?? 1} 批）…`
+            : effectivePlan.enabled === true ? `批量 AI 起草（${batchDraftCount}）` : '起草不可用'),
+          h('button', {
+            type: 'button',
+            className: btnClass(),
+            disabled: busy || drafting,
+            onClick: () => {
+              updateDrafts({})
+              updateResets(Object.fromEntries(deferred.map(item => [item.name, true])))
+              updateClusterDrafts({})
+              updateClusterResets(Object.fromEntries(deferredClusterIds.map(id => [id, true])))
+              setMessage({ tone: 'warn', text: '已在草稿中恢复出厂摘要与默认簇导语，点击「保存目录」后落盘。' })
+            },
+          }, '恢复出厂'),
+        ),
+        h('div', { className: 'dsh-tg-config-strip' },
+          h('div', { className: 'dsh-tg-field-atom' },
+            h('span', null, '摘要挡位'),
+            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '摘要挡位' },
+              tierPlan.tiers.map(spec => h('button', {
+                key: spec.id,
+                type: 'button',
+                className: 'dsh-tg-seg-btn',
+                'aria-pressed': tierPlan.active === spec.id,
+                disabled: busy || drafting || routing,
+                title: `${spec.max} 字以内 · ${spec.batch} 条/批 · maxTokens ${spec.maxTokens}`,
+                onClick: () => void chooseTier(spec.id),
+              }, spec.label))),
+            h('span', { style: styles.dim }, `${tierPlan.spec.max} 字以内 · ${tierPlan.spec.batch} 条/批`),
+          ),
+          renderDraftModelSelect({
+            plan: effectivePlan,
+            routing,
+            disabled: busy || drafting,
+            ariaLabel: '起草摘要使用的模型',
+            onChange: event => void chooseRoute(event),
+          }),
+          h('div', { className: 'dsh-tg-field-atom' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-tg-linkbtn',
+              'aria-expanded': previewOpen,
+              onClick: () => setPreviewOpen(previous => !previous),
+            }, previewOpen ? '收起预览' : `目录预览（${catalog?.chars ?? 0} 字）`),
+            visibleDeferredItems.length > 0
+              ? h(React.Fragment, null,
+                  h('span', { className: 'dsh-tg-vsep', 'aria-hidden': true }),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-tg-linkbtn',
+                    onClick: toggleExpandAllSummaries,
+                  }, anySummaryExpanded ? '全部收起' : '全部展开'),
+                )
+              : null,
           ),
         ),
-        plan.enabled !== true
-          ? h('p', { style: styles.hint }, `模型起草当前不可用：${plan.reason ?? '未知原因'}。手写摘要不受影响。`)
+        effectivePlan.enabled !== true
+          ? h('p', { style: styles.hint }, `模型起草当前不可用：${effectivePlan.reason ?? '未知原因'}。手写摘要不受影响。`)
           : null,
         routeGroups.length === 0
-          ? h('p', { style: styles.hint }, plan.enabled === true
+          ? h('p', { style: styles.hint }, effectivePlan.enabled === true
             ? '未发现可选的模型目录，当前沿用已配置的路线；模型选择不可用。'
             : '未发现可选的模型目录。')
           : null,
-        h('div', { style: styles.spread },
-          h('span', { style: styles.dim },
-            `${deferred.length} 条按需工具 · 已覆盖 ${deferred.filter(item => overrides[item.name] !== undefined).length} 条`),
-          h('div', { style: styles.row },
-            h('button', {
-              type: 'button',
-              className: btnClass(),
-              disabled: busy || drafting || plan.enabled !== true,
-              title: plan.enabled === true ? `用 ${plan.provider} / ${plan.model} 起草` : (plan.reason ?? '起草不可用'),
-              onClick: () => void draftAll(),
-            }, drafting
-              ? `起草中（${progress?.current ?? 1}/${progress?.total ?? 1} 批）…`
-              : plan.enabled === true ? '生成草稿' : '起草不可用'),
-            h('button', {
-              type: 'button',
-              className: btnClass(),
-              disabled: busy || drafting,
-              onClick: () => {
-                updateDrafts({})
-                updateResets(Object.fromEntries(deferred.map(item => [item.name, true])))
-                updateClusterDrafts({})
-                updateClusterResets(Object.fromEntries(deferredClusterIds.map(id => [id, true])))
-                setMessage({ tone: 'warn', text: '已在草稿中恢复出厂摘要与默认簇导语，点击「保存目录」后落盘。' })
-              },
-            }, '恢复出厂'),
-          ),
-        ),
         message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
-        h('details', { style: styles.card },
-          h('summary', { style: { cursor: 'pointer', fontWeight: 600 } }, `目录预览（新会话中模型收到的文本，${catalog?.chars ?? 0} 字符）`),
-          h('div', { style: { ...styles.row, justifyContent: 'space-between' } },
-            h('span', { style: styles.dim }, '显示方式'),
-            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '目录预览显示方式' },
-              h('button', {
-                type: 'button',
-                className: 'dsh-tg-seg-btn',
-                'aria-pressed': previewMode === 'raw',
-                onClick: () => setPreviewMode('raw'),
-              }, '原文'),
-              h('button', {
-                type: 'button',
-                className: 'dsh-tg-seg-btn',
-                'aria-pressed': previewMode === 'markdown',
-                onClick: () => setPreviewMode('markdown'),
-              }, 'Markdown'),
-            ),
-          ),
-          h(CatalogPreview, { text: catalog?.text, mode: previewMode }),
+        previewOpen
+          ? h('div', { style: styles.card },
+              h('div', { style: { ...styles.row, justifyContent: 'space-between' } },
+                h('span', { style: { fontWeight: 600, fontSize: '12px' } }, `目录预览（新会话中模型收到的文本，${catalog?.chars ?? 0} 字符）`),
+                h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': '目录预览显示方式' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-tg-seg-btn',
+                    'aria-pressed': previewMode === 'raw',
+                    onClick: () => setPreviewMode('raw'),
+                  }, '原文'),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-tg-seg-btn',
+                    'aria-pressed': previewMode === 'markdown',
+                    onClick: () => setPreviewMode('markdown'),
+                  }, 'Markdown'),
+                ),
+              ),
+              h(CatalogPreview, { text: catalog?.text, mode: previewMode }),
+            )
+          : null,
+        h('div', { className: 'dsh-tg-sum-row dsh-tg-tool-head' },
+          h('span', { className: 'dsh-tg-col-head' }, '工具'),
+          h('span', { className: 'dsh-tg-col-head' }, '目录摘要（点击行展开编辑）'),
+          h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, '字数 / 来源'),
+          h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, '操作'),
         ),
-        deferredGroups.map(group => {
-          const isCollapsed = collapsedClusters[group.id] === true
-          const hintValue = group.id === 'other' ? '' : hintValueOf(group.id)
-          const hintChanged = group.id !== 'other' && hintValue.trim() !== group.defaultHint.trim()
-          return h('div', { key: group.id, className: 'dsh-tg-cluster-summary', 'data-summary-cluster': group.id },
-            h('button', {
-              type: 'button',
-              className: 'dsh-tg-cluster-summary-head',
-              'aria-expanded': !isCollapsed,
-              onClick: () => setCollapsedClusters(previous => ({ ...previous, [group.id]: !isCollapsed })),
-            },
-              h('span', { style: styles.row },
-                h('span', null, isCollapsed ? '▸' : '▾'),
-                h('span', { style: { fontWeight: 600 } }, group.name),
-                group.id !== 'other'
-                  ? h('span', { style: { fontFamily: 'monospace', fontSize: '11px', opacity: 0.75 } }, group.id)
-                  : null,
-              ),
-              h('span', { style: styles.row },
-                group.id !== 'other'
-                  ? h('span', { style: styles.badge(hintChanged ? TOKEN.warn : TOKEN.muted) },
-                      hintValue.trim().length > 0 ? (hintChanged ? '导语已改' : '内置导语') : '无导语')
-                  : null,
-                h('span', { style: styles.dim }, `${group.items.length} 项`),
-              ),
-            ),
-            !isCollapsed
-              ? h('div', { className: 'dsh-tg-cluster-summary-body' },
-                  group.id !== 'other'
-                    ? h('div', { className: 'dsh-tg-cluster-hint' },
-                        h('div', { style: styles.spread },
-                          h('span', { style: styles.dim }, '簇级导语（何时加载该簇）'),
-                          h('div', { style: styles.row },
-                            h('span', { style: styles.dim },
-                              `${codePointLength(hintValue)}/80 · ${hintChanged ? '已改' : (group.builtin ? '内置' : '未填')}`),
-                            h('button', {
-                              type: 'button',
-                              className: btnClass(),
-                              disabled: busy || drafting || !hintChanged,
-                              onClick: () => {
-                                updateClusterDrafts(previous => {
-                                  const next = { ...previous }
-                                  delete next[group.id]
-                                  return next
-                                })
-                                updateClusterResets(previous => ({ ...previous, [group.id]: true }))
-                              },
-                            }, '恢复默认'),
-                          ),
-                        ),
-                        h('input', {
-                          type: 'text',
-                          className: 'dsh-tg-input',
-                          value: hintValue,
-                          placeholder: group.defaultHint || '填写适用场景，如：需要调用该 MCP 扩展能力时加载',
-                          'aria-label': `${group.name} 的簇级导语`,
-                          onChange: event => {
-                            const nextValue = truncateCodePoints(event.target.value, 80)
-                            updateClusterResets(previous => {
-                              if (!Object.prototype.hasOwnProperty.call(previous, group.id)) return previous
-                              const next = { ...previous }
-                              delete next[group.id]
-                              return next
-                            })
-                            updateClusterDrafts(previous => ({ ...previous, [group.id]: nextValue }))
-                          },
-                        }),
-                      )
-                    : null,
-                  group.items.map(item =>
-                    h('div', { key: item.name, className: 'dsh-tg-summary-item' },
-                      h('div', { style: styles.spread },
-                        h('div', { style: styles.row },
-                          h('span', { style: { fontFamily: 'monospace', fontSize: '12px' } }, item.name),
-                          h('button', {
-                            type: 'button',
-                            className: btnClass(),
-                            disabled: busy || drafting || plan.enabled !== true,
-                            title: plan.enabled === true
-                              ? `用 ${plan.provider} / ${plan.model} 重起草这一条`
-                              : (plan.reason ?? '起草不可用'),
-                            onClick: () => void redraftOne(item.name),
-                          }, '重起草'),
-                        ),
-                        h('span', { style: styles.dim },
-                          `${codePointLength(valueOf(item.name))}/120 · ${valueOf(item.name).trim() !== factoryText(item.name) ? '已改' : '出厂'}`),
-                      ),
-                      h('textarea', {
-                        className: 'dsh-tg-textarea',
-                        rows: 2,
-                        value: valueOf(item.name),
-                        'aria-label': `${item.name} 的目录摘要`,
-                        onChange: event => updateDrafts(previous => ({
-                          ...previous,
-                          // `maxLength` counts UTF-16 units; the documented cap is code points.
-                          [item.name]: truncateCodePoints(event.target.value, 120),
-                        })),
-                      }),
+        h('div', { className: 'dsh-tg-cluster-list' },
+          visibleGroups.length === 0
+            ? h('p', { style: styles.hint }, queryTerm.length > 0
+                ? '没有匹配当前搜索词的按需目录条目。'
+                : '当前筛选下没有按需目录条目。')
+            : visibleGroups.map(group => {
+                const isCollapsed = queryTerm.length === 0 && collapsedClusters[group.id] === true
+                const hintValue = group.id === 'other' ? '' : hintValueOf(group.id)
+                const hintChanged = group.id !== 'other' && hintValue.trim() !== group.defaultHint.trim()
+                return h('div', { key: group.id, className: 'dsh-tg-cluster', 'data-summary-cluster': group.id },
+                  h('div', { className: 'dsh-tg-cluster-head' },
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-tg-cluster-toggle',
+                      'aria-expanded': !isCollapsed,
+                      onClick: () => setCollapsedClusters(previous => ({ ...previous, [group.id]: !isCollapsed })),
+                    },
+                      h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
+                      h('span', null, group.name),
+                      group.id !== 'other'
+                        ? h('span', { style: { fontFamily: 'monospace', fontSize: '11px', opacity: 0.7 } }, group.id)
+                        : null,
+                      h('span', { style: styles.dim }, `${group.items.length} 项`),
                     ),
+                    group.id !== 'other'
+                      ? h('span', { style: styles.badge(hintChanged ? TOKEN.warn : TOKEN.muted) },
+                          hintValue.trim().length > 0 ? (hintChanged ? '导语已改' : '内置导语') : '无导语')
+                      : null,
                   ),
+                  isCollapsed
+                    ? null
+                    : h(React.Fragment, null,
+                        group.id !== 'other'
+                          ? h('div', { className: 'dsh-tg-cluster-hint-inline' },
+                              h('span', { style: styles.dim }, '簇导语'),
+                              h('input', {
+                                type: 'text',
+                                className: 'dsh-tg-input',
+                                value: hintValue,
+                                placeholder: group.defaultHint || '填写适用场景，如：需要调用该 MCP 扩展能力时加载',
+                                'aria-label': `${group.name} 的簇级导语`,
+                                onChange: event => {
+                                  const nextValue = truncateCodePoints(event.target.value, 80)
+                                  updateClusterResets(previous => {
+                                    if (!Object.prototype.hasOwnProperty.call(previous, group.id)) return previous
+                                    const next = { ...previous }
+                                    delete next[group.id]
+                                    return next
+                                  })
+                                  updateClusterDrafts(previous => ({ ...previous, [group.id]: nextValue }))
+                                },
+                              }),
+                              h('span', { className: 'dsh-tg-num' },
+                                `${codePointLength(hintValue)}/80 · ${hintChanged ? '已改' : (group.builtin ? '内置' : '未填')}`),
+                              h('button', {
+                                type: 'button',
+                                className: btnClass(),
+                                style: { padding: '2px 7px', fontSize: '11px' },
+                                'aria-label': `重起草 ${group.name} 的簇级导语`,
+                                disabled: busy || drafting || routing || effectivePlan.enabled !== true,
+                                title: effectivePlan.enabled === true
+                                  ? `用 ${effectivePlan.provider} / ${effectivePlan.model} 重起草该簇导语（不改动工具摘要）`
+                                  : (effectivePlan.reason ?? '起草不可用'),
+                                onClick: () => void redraftClusterHint(group),
+                              }, '重起草'),
+                              h('button', {
+                                type: 'button',
+                                className: btnClass(),
+                                style: { padding: '2px 7px', fontSize: '11px' },
+                                disabled: busy || drafting || !hintChanged,
+                                onClick: () => {
+                                  updateClusterDrafts(previous => {
+                                    const next = { ...previous }
+                                    delete next[group.id]
+                                    return next
+                                  })
+                                  updateClusterResets(previous => ({ ...previous, [group.id]: true }))
+                                },
+                              }, '恢复默认'),
+                            )
+                          : null,
+                        group.items.map(item => {
+                          const val = valueOf(item.name)
+                          const isMod = val.trim() !== factoryText(item.name)
+                          const expanded = expandedRows[item.name] === true
+                          return h('div', { key: item.name, 'data-summary-row': item.name },
+                            h('div', {
+                              className: `dsh-tg-sum-row${expanded ? ' is-expanded' : ''}`,
+                              onClick: () => {
+                                if (!hasActiveTextSelection()) setExpandedRows(previous => ({ ...previous, [item.name]: !expanded }))
+                              },
+                            },
+                              h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                              h('span', {
+                                className: `dsh-tg-preview-line${val.trim().length === 0 ? ' is-empty' : ''}`,
+                                title: val,
+                              }, val.trim().length > 0 ? val : '暂无摘要，点击展开编辑…'),
+                              h('span', { className: 'dsh-tg-num' },
+                                `${codePointLength(val)}/120 · ${isMod ? '已改' : '出厂'}`),
+                              h('div', {
+                                className: 'dsh-tg-row-actions',
+                                onClick: event => event.stopPropagation(),
+                              },
+                                h('button', {
+                                  type: 'button',
+                                  className: btnClass(),
+                                  style: { padding: '2px 7px', fontSize: '11px' },
+                                  disabled: busy || drafting || routing || effectivePlan.enabled !== true,
+                                  title: effectivePlan.enabled === true
+                                    ? `用 ${effectivePlan.provider} / ${effectivePlan.model} 重起草这一条`
+                                    : (effectivePlan.reason ?? '起草不可用'),
+                                  onClick: () => {
+                                    setExpandedRows(previous => ({ ...previous, [item.name]: true }))
+                                    void redraftOne(item.name)
+                                  },
+                                }, '重起草'),
+                                h('button', {
+                                  type: 'button',
+                                  className: btnClass(),
+                                  style: { padding: '2px 7px', fontSize: '11px' },
+                                  'aria-label': `${expanded ? '收起' : '编辑'} ${item.name} 目录摘要`,
+                                  'aria-expanded': expanded,
+                                  onClick: () => setExpandedRows(previous => ({ ...previous, [item.name]: !expanded })),
+                                }, expanded ? '收起' : '编辑'),
+                              ),
+                            ),
+                            expanded
+                              ? h('div', { className: 'dsh-tg-inline-editor' },
+                                  h('textarea', {
+                                    className: 'dsh-tg-textarea',
+                                    rows: 2,
+                                    value: val,
+                                    'aria-label': `${item.name} 的目录摘要`,
+                                    onChange: event => updateDrafts(previous => ({
+                                      ...previous,
+                                      // `maxLength` counts UTF-16 units; the documented cap is code points.
+                                      [item.name]: truncateCodePoints(event.target.value, 120),
+                                    })),
+                                  }),
+                                  h('div', { style: styles.spread },
+                                    h('span', { style: styles.dim }, `出厂摘要：${factoryText(item.name) || '（无）'}`),
+                                    h('span', { className: 'dsh-tg-num' }, `${codePointLength(val)} / 120 码点`),
+                                  ),
+                                )
+                              : null,
+                          )
+                        }),
+                      ),
                 )
-              : null,
-          )
-        }),
+              }),
+        ),
       )
     }
 

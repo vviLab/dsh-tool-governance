@@ -59,7 +59,8 @@ import {
   validateSlimDescription,
   writeSlimDescriptions,
 } from './core/slim.js';
-import { catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
+import { CONFLICT_LOADERS, catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
+import { extractCompositionModules, loadPresetCapabilities, resolvePresetCapability } from './core/preset-capabilities.js';
 import { clustersWithFrequency, describeTools } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
 import { createLoaderTool } from './core/loader-tool.js';
@@ -89,6 +90,11 @@ function loadCatalogSummaries() {
 
 /** Curated summaries, resolved once per process. */
 const CATALOG_SUMMARIES = loadCatalogSummaries();
+/** Preset compatibility capability table, resolved once per process. */
+const PRESET_CAPABILITIES = loadPresetCapabilities();
+const CONFLICT_LOADER_SET = new Set(CONFLICT_LOADERS);
+const SLIM_QUIET_WINDOW_MS = 50;
+const SLIM_MAX_WAIT_MS = 250;
 const MAX_BODY = 1 << 20;
 const DEFAULT_SESSION_LIMIT = 400;
 /** Cap on the persisted loaded-set fallback, one entry per main Session. */
@@ -403,8 +409,10 @@ export function apply(ctx, config = {}) {
     }
     if (view.size === 0) return;
     const global = globalNames() ?? new Set();
+    const shadowed = agentStates.get(agent?.id)?.shadowedNames;
+    const unwrappedDefs = viewDefs.map(def => (shadowed?.has(def?.name) ? unwrapOrigin(def) : def));
     const toolMap = new Map();
-    for (const row of describeTools(viewDefs).tools) toolMap.set(row.name, row);
+    for (const row of describeTools(unwrappedDefs).tools) toolMap.set(row.name, row);
     const known = warm.get(presetId);
     const presetNames = new Set([...(known?.presetNames ?? []), ...view]);
     const reliable = known?.reliable === true || !(view.size === 1 && view.has(RESERVED_TOOL));
@@ -415,8 +423,9 @@ export function apply(ctx, config = {}) {
       own: new Set([...presetNames].filter(item => !global.has(item))),
       reliable,
       isPtc,
-      toolMap: new Map([...(known?.toolMap ?? []), ...toolMap]),
+      toolMap: new Map([...toolMap, ...(known?.toolMap ?? [])]),
       scopeNames: known?.scopeNames,
+      scopeDefs: known?.scopeDefs,
       scopeComplete: known?.scopeComplete,
       source: 'agent',
     });
@@ -432,6 +441,7 @@ export function apply(ctx, config = {}) {
         const lease = await agentPresets.acquireScope(presetId);
         try {
           let scoped;
+          let scopeDefs;
           let scopeComplete = false;
           let scopedIsPtc = false;
           let toolMap = new Map();
@@ -439,6 +449,10 @@ export function apply(ctx, config = {}) {
             try {
               const scopedDefs = definitionsIn(tools, lease.key);
               scoped = namesOf(scopedDefs);
+              scopeDefs = new Map();
+              for (const def of scopedDefs) {
+                if (typeof def?.name === 'string') scopeDefs.set(def.name, def);
+              }
               for (const row of describeTools(scopedDefs).tools) toolMap.set(row.name, row);
               scopeComplete = true;
               scopedIsPtc = isPtcRoot(tools, lease.key);
@@ -464,7 +478,12 @@ export function apply(ctx, config = {}) {
           // Keep it apart so the panel can tell an own-layer exemption from a
           // preset-provided tool.
           const scopeNames = new Set([...(latest?.scopeNames ?? []), ...(scoped ?? global)]);
-          warm.set(presetId, { presetNames, globalNames: global, own, reliable, isPtc, toolMap: mergedMap, scopeNames, scopeComplete: latest?.scopeComplete === true || scopeComplete, source: latest?.source === 'agent' ? 'agent' : 'scope' });
+          const mergedScopeDefs = new Map(latest?.scopeDefs ?? []);
+          if (scopedReliable && scopeDefs !== undefined) {
+            for (const [defName, def] of scopeDefs) mergedScopeDefs.set(defName, def);
+          }
+          const nextScopeDefs = mergedScopeDefs.size > 0 ? mergedScopeDefs : latest?.scopeDefs;
+          warm.set(presetId, { presetNames, globalNames: global, own, reliable, isPtc, toolMap: mergedMap, scopeNames, scopeDefs: nextScopeDefs, scopeComplete: latest?.scopeComplete === true || scopeComplete, source: latest?.source === 'agent' ? 'agent' : 'scope' });
         } finally {
           await lease?.[Symbol.asyncDispose]?.();
         }
@@ -739,8 +758,9 @@ export function apply(ctx, config = {}) {
 
   /** Resolve the original top-level description string for a tool name. */
   function originalDescriptionOf(name, presetId, scope) {
-    const def = (scope !== undefined ? definitionOf(tools, scope, name) : undefined)
-      ?? definitionOf(tools, undefined, name);
+    const def = definitionOf(tools, undefined, name)
+      ?? (presetId !== undefined ? warmOf(presetId)?.scopeDefs?.get(name) : undefined)
+      ?? (scope !== undefined ? definitionOf(tools, scope, name) : undefined);
     if (def !== undefined) {
       const raw = unwrapOrigin(def);
       if (typeof raw?.description === 'string') return raw.description;
@@ -755,8 +775,9 @@ export function apply(ctx, config = {}) {
   }
 
   /** Determine whether a tool is eligible for `slim` resident shadowing. */
-  function slimEligibilityOf(name, { exempt = false, upstream = false, definition } = {}) {
+  function slimEligibilityOf(name, { exempt = false, upstream = false, conflictLoader = false, definition } = {}) {
     if (name === RESERVED_TOOL || name === LOADER_TOOL) return { eligible: false, reason: 'reserved' };
+    if (conflictLoader || CONFLICT_LOADER_SET.has(name)) return { eligible: false, reason: 'conflict-loader' };
     if (exempt) return { eligible: false, reason: 'exempt' };
     if (upstream) return { eligible: false, reason: 'upstream' };
     if (definition !== undefined && hasDynamicDescription(definition)) {
@@ -1298,15 +1319,103 @@ export function apply(ctx, config = {}) {
     state.restored = 'none';
   }
 
+  /** Resolve static preset capability rules using composition modules first, then preset id. */
+  function capabilityForPreset(presetId, scope) {
+    let modules;
+    if (canPresets && typeof agentPresets?.inspectCompositions === 'function') {
+      try {
+        const raw = scope !== undefined
+          ? agentPresets.inspectCompositions(scope)
+          : agentPresets.inspectCompositions();
+        modules = extractCompositionModules(raw, presetId);
+      } catch {
+        modules = undefined;
+      }
+    }
+    return resolvePresetCapability(PRESET_CAPABILITIES, { presetId, modules });
+  }
+
+  /** Seed preset-declared self-managed tools onto an Agent state before first mask/slim. */
+  function seedPresetCapability(state) {
+    const cap = capabilityForPreset(state.preset, state.agent?.ctx);
+    state.presetCapability = cap;
+    state.presetManaged = new Set(cap.managedTools);
+    for (const toolName of cap.managedTools) state.ownLayer.add(toolName);
+    return cap;
+  }
+
+  /**
+   * Detect Agent own-layer tools dynamically:
+   * - presetManaged from capability table
+   * - newly added non-inherited tools via `tools.names(agent).restrictable` (fallback to preset-scope difference)
+   * - same-name overrides via `scopeDefs` / global definition comparison (`unwrapOrigin` + top-level description)
+   */
+  function detectDynamicOwnLayer(state, viewNames, existing, cached, { reset = true } = {}) {
+    const nextOwn = reset ? new Set(state.presetManaged ?? []) : state.ownLayer;
+    if (!reset) {
+      for (const toolName of state.presetManaged ?? []) nextOwn.add(toolName);
+    }
+    let restrictableSet;
+    if (typeof tools?.names === 'function') {
+      try {
+        const restrictable = tools.names(state.agent)?.restrictable;
+        if (restrictable !== null && restrictable !== undefined && typeof restrictable[Symbol.iterator] === 'function') {
+          restrictableSet = new Set(restrictable);
+        }
+      } catch {
+        restrictableSet = undefined;
+      }
+    }
+    const useScopeFallback = restrictableSet === undefined
+      && cached?.reliable === true
+      && cached.scopeComplete !== false
+      && (cached.scopeNames?.size ?? 0) > 0;
+    const providedByPreset = useScopeFallback ? new Set([...(existing ?? []), ...cached.scopeNames]) : undefined;
+
+    for (const toolName of viewNames) {
+      if (toolName === LOADER_TOOL || toolName === RESERVED_TOOL || state.shadowedNames.has(toolName)) continue;
+      if (nextOwn.has(toolName)) continue;
+      if (restrictableSet !== undefined) {
+        if (!restrictableSet.has(toolName)) {
+          nextOwn.add(toolName);
+          continue;
+        }
+      } else if (providedByPreset !== undefined && !providedByPreset.has(toolName)) {
+        nextOwn.add(toolName);
+        continue;
+      }
+      const agentDef = definitionOf(tools, state.agent, toolName);
+      const inheritedDef = cached?.scopeDefs?.get(toolName) ?? definitionOf(tools, undefined, toolName);
+      if (agentDef !== undefined && inheritedDef !== undefined) {
+        const rawAgent = unwrapOrigin(agentDef);
+        const rawInherited = unwrapOrigin(inheritedDef);
+        const agentDesc = typeof agentDef?.description === 'string'
+          ? agentDef.description
+          : (typeof rawAgent?.description === 'string' ? rawAgent.description : '');
+        const inheritedDesc = typeof inheritedDef?.description === 'string'
+          ? inheritedDef.description
+          : (typeof rawInherited?.description === 'string' ? rawInherited.description : '');
+        if (agentDesc !== inheritedDesc || rawAgent?.execute !== rawInherited?.execute) {
+          nextOwn.add(toolName);
+        }
+      }
+    }
+    if (reset) state.ownLayer = nextOwn;
+  }
+
   /** Catalog text for one Agent; static with respect to the loaded set. */
   function catalogFor(state) {
     if (state.mode !== 'governance' || state.skipped || state.deferred.length === 0) return '';
+    const deferredForCatalog = state.deferred.filter(
+      toolName => !state.ownLayer.has(toolName) && !(state.presetManaged?.has(toolName) === true),
+    );
+    if (deferredForCatalog.length === 0) return '';
     // The text is frozen for as long as the deferred set is: a tools/change
     // refresh rewrites the scan snapshot, and re-rendering summaries from it
     // would re-emit the prompt section mid-session.
     const cached = warmOf(state.preset);
     const isPtc = state.view === 'ptc' || (state.view === 'unknown' && cached?.isPtc === true);
-    const signature = `${isPtc ? 'ptc' : 'native'}\n${state.deferred.join('\n')}`;
+    const signature = `${isPtc ? 'ptc' : 'native'}\n${deferredForCatalog.join('\n')}`;
     if (state.catalog?.signature === signature) return state.catalog.text;
     // Summaries come from the seeded preset cache or the scan snapshot, never
     // from a live lookup: our own mask removes the definition, so reading it
@@ -1317,13 +1426,13 @@ export function apply(ctx, config = {}) {
     // committed system-prompt section mid-session.
     const overrides = state.summaries ?? summaryState.entries;
     const summaries = {};
-    for (const toolName of state.deferred) {
+    for (const toolName of deferredForCatalog) {
       const description = cached?.toolMap?.get(toolName)?.description;
       const row = scanCache?.descriptions?.[toolName];
       const summary = summaryFor(toolName, description ?? row ?? '', CATALOG_SUMMARIES, overrides);
       if (summary.length > 0) setOwn(summaries, toolName, summary);
     }
-    const clusters = buildClusters(state.deferred).map(cluster => ({
+    const clusters = buildClusters(deferredForCatalog).map(cluster => ({
       id: cluster.id,
       name: cluster.name,
       catalogName: cluster.catalogName,
@@ -1440,26 +1549,7 @@ export function apply(ctx, config = {}) {
               || scopeKnown?.has(name) === true
               || definitionOf(tools, state.agent, name) !== undefined;
             const known2 = new Set([...registered].filter(alive));
-            // An own-layer registration is resolved by the host from the
-            // Agent's own scope, so `restrict({ deny })` never hides it. A
-            // configured fold on such a name is a no-op; keep it out of the
-            // deny list, the deferred catalog and the disabled count rather
-            // than advertise a fold the runtime never applied (M3). The test
-            // for "own layer" mirrors the panel: visible to this Agent, yet
-            // provided by neither the unscoped view nor the *preset scope*.
-            // `presetNames` cannot be used here: `seedWarmFromAgent` merges
-            // the Agent view into it, so an own-layer tool would look preset-
-            // provided. A narrow lease collapses `scopeNames` to nothing; an
-            // empty or incomplete scope view cannot answer the question and
-            // skips the check rather than misclassifying every preset-scope
-            // tool as own-layer.
-            if (cached.reliable === true && cached.scopeComplete !== false && (cached.scopeNames?.size ?? 0) > 0) {
-              const providedByPreset = new Set([...(existing ?? []), ...cached.scopeNames]);
-              for (const name of viewNames) {
-                if (providedByPreset.has(name) || name === LOADER_TOOL || state.shadowedNames.has(name)) continue;
-                state.ownLayer.add(name);
-              }
-            }
+            detectDynamicOwnLayer(state, viewNames, existing, cached);
             const priorUpstream = new Set(state.upstreamHidden ?? state.upstream ?? []);
             const upstreamHidden = new Set();
             if (cached.reliable === true && [...viewNames].some(item => item !== RESERVED_TOOL)) {
@@ -1486,8 +1576,11 @@ export function apply(ctx, config = {}) {
             for (const name of state.ownLayer) {
               deny.delete(name);
             }
-            deferred = deferred.filter(name => !state.ownLayer.has(name));
-            disabled = disabled.filter(name => !state.ownLayer.has(name));
+            for (const name of CONFLICT_LOADER_SET) {
+              deny.delete(name);
+            }
+            deferred = deferred.filter(name => !state.ownLayer.has(name) && !CONFLICT_LOADER_SET.has(name));
+            disabled = disabled.filter(name => !state.ownLayer.has(name) && !CONFLICT_LOADER_SET.has(name));
           }
         }
       } else if (mode === 'preset-only' && existing !== undefined) {
@@ -1506,13 +1599,7 @@ export function apply(ctx, config = {}) {
           } catch {
             viewNames = new Set();
           }
-          if ((cached.scopeNames?.size ?? 0) > 0 && cached.scopeComplete !== false) {
-            const providedByPreset = new Set([...existing, ...cached.scopeNames]);
-            for (const name of viewNames) {
-              if (providedByPreset.has(name) || name === LOADER_TOOL || state.shadowedNames.has(name)) continue;
-              state.ownLayer.add(name);
-            }
-          }
+          detectDynamicOwnLayer(state, viewNames, existing, cached);
           const sets = presetOnlySets({
             globalNames: existing,
             presetOwn: cached.own,
@@ -1565,6 +1652,9 @@ export function apply(ctx, config = {}) {
       state.staticDeny = staticDeny;
       state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources);
       state.deny = deny;
+      if (mode !== 'governance' || skipped || deferred.filter(item => !state.ownLayer.has(item) && !(state.presetManaged?.has(item) === true)).length === 0) {
+        state.catalogMissingWarning = '';
+      }
       state.retryUsed = false;
       if (state.retryTimer !== undefined) {
         clearTimeout(state.retryTimer);
@@ -1602,6 +1692,9 @@ export function apply(ctx, config = {}) {
     state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources);
     state.signature = signature;
     state.deny = deny;
+    if (mode !== 'governance' || skipped || deferred.filter(item => !state.ownLayer.has(item) && !(state.presetManaged?.has(item) === true)).length === 0) {
+      state.catalogMissingWarning = '';
+    }
     state.retryUsed = false;
     if (state.retryTimer !== undefined) {
       clearTimeout(state.retryTimer);
@@ -1621,6 +1714,80 @@ export function apply(ctx, config = {}) {
     return true;
   }
 
+  /** Cancel pending slim schedule timer and step/start listener for one Agent. */
+  function clearSlimSchedule(state) {
+    if (state.slimTimer !== undefined) {
+      clearTimeout(state.slimTimer);
+      state.slimTimer = undefined;
+    }
+    state.slimWaitStartedAt = undefined;
+    if (state.disposeStepStart !== undefined) {
+      try {
+        state.disposeStepStart();
+      } catch {
+        // Disposal must not throw.
+      }
+      state.disposeStepStart = undefined;
+    }
+  }
+
+  /** Flush scheduled slim shadow registration immediately. */
+  function flushSlimShadows(state) {
+    clearSlimSchedule(state);
+    applySlimShadowsOnce(state);
+  }
+
+  /** True when this Agent still has at least one non-exempt candidate configured for `slim`. */
+  function hasPendingSlimCandidates(state) {
+    if (state.mode !== 'governance' || state.skipped) return false;
+    if (state.presetCapability?.denySlimAll === true) return false;
+    const pp = presetPolicy(policy, state.preset);
+    for (const [toolName, toolState] of Object.entries(pp.tools ?? {})) {
+      if (toolState !== 'slim') continue;
+      if (toolName === RESERVED_TOOL || toolName === LOADER_TOOL || CONFLICT_LOADER_SET.has(toolName)) continue;
+      if (state.ownLayer.has(toolName) || state.presetManaged?.has(toolName) === true) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Defer `slim` shadow installation across a short quiet window after
+   * `tools/change`, with `step/start` and first `system-prompt/assemble` as
+   * deterministic fallbacks so self-managed presets register first without races.
+   */
+  function scheduleSlimShadows(state) {
+    if (state === undefined || state.slimApplied || state.disposed) return;
+    if (state.signature === '') return;
+    if (!hasPendingSlimCandidates(state)) {
+      clearSlimSchedule(state);
+      state.slimApplied = true;
+      return;
+    }
+    if (state.disposeStepStart === undefined && typeof state.agent?.ctx?.on === 'function') {
+      try {
+        const off = state.agent.ctx.on('step/start', payload => {
+          const targetId = payload?.agent?.id ?? payload?.id;
+          if (targetId !== undefined && targetId !== state.agent.id) return;
+          flushSlimShadows(state);
+        });
+        if (typeof off === 'function') state.disposeStepStart = off;
+      } catch {
+        // Older hosts without step/start still use the quiet-window timer and assemble hook.
+      }
+    }
+    const now = Date.now();
+    if (state.slimWaitStartedAt === undefined) state.slimWaitStartedAt = now;
+    const elapsed = now - state.slimWaitStartedAt;
+    const remainingMax = Math.max(0, SLIM_MAX_WAIT_MS - elapsed);
+    const delay = Math.min(SLIM_QUIET_WINDOW_MS, remainingMax);
+    if (state.slimTimer !== undefined) clearTimeout(state.slimTimer);
+    state.slimTimer = setTimeout(() => {
+      flushSlimShadows(state);
+    }, delay);
+    state.slimTimer.unref?.();
+  }
+
   /**
    * Install Agent-scoped shadow copies for `slim` resident tools once per
    * attachment (or preset switch), freezing them for the life of the session
@@ -1630,17 +1797,28 @@ export function apply(ctx, config = {}) {
   function applySlimShadowsOnce(state) {
     if (state.slimApplied || state.disposed) return;
     if (state.signature === '') return;
+    clearSlimSchedule(state);
     state.slimApplied = true;
     if (state.mode !== 'governance' || state.skipped) return;
+    if (state.presetCapability?.denySlimAll === true) return;
     const agentTools = state.agent?.ctx?.tools;
     if (agentTools === undefined || typeof agentTools.register !== 'function') return;
+    const cached = warmOf(state.preset);
+    let viewNames = new Set();
+    try {
+      viewNames = namesOf(definitionsIn(tools, state.agent));
+    } catch {
+      viewNames = new Set();
+    }
+    detectDynamicOwnLayer(state, viewNames, globalNames(), cached, { reset: false });
     const pp = presetPolicy(policy, state.preset);
     const upstreamSet = new Set([...(state.upstreamHidden ?? []), ...(state.upstream ?? [])]);
     for (const [name, toolState] of Object.entries(pp.tools ?? {})) {
       if (toolState !== 'slim') continue;
-      if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
-      if (state.ownLayer.has(name) || upstreamSet.has(name)) continue;
-      const def = definitionOf(tools, state.agent, name) ?? definitionOf(tools, undefined, name);
+      if (name === RESERVED_TOOL || name === LOADER_TOOL || CONFLICT_LOADER_SET.has(name)) continue;
+      if (state.ownLayer.has(name) || state.presetManaged?.has(name) === true || upstreamSet.has(name)) continue;
+      const inheritedDef = definitionOf(tools, undefined, name) ?? cached?.scopeDefs?.get(name);
+      const def = inheritedDef ?? definitionOf(tools, state.agent, name);
       if (def === undefined) continue;
       if (hasDynamicDescription(def)) continue;
       const raw = unwrapOrigin(def);
@@ -1670,6 +1848,7 @@ export function apply(ctx, config = {}) {
 
   /** Dispose all slim shadow registrations installed for one Agent. */
   function clearSlimShadows(state) {
+    clearSlimSchedule(state);
     for (const dispose of state.shadowDisposers ?? []) {
       try {
         dispose?.();
@@ -1735,11 +1914,17 @@ export function apply(ctx, config = {}) {
       // Names in this Agent's view that neither the global nor the preset scope provides:
       // own-layer registrations `restrict()` cannot hide.
       ownLayer: new Set(),
+      presetManaged: new Set(),
+      presetCapability: undefined,
       // Names shadowed in this Agent's own layer for `slim` resident descriptions.
       shadowedNames: new Set(),
       shadowDisposers: [],
       slimApplied: false,
+      slimTimer: undefined,
+      slimWaitStartedAt: undefined,
+      disposeStepStart: undefined,
       slimStaleWarnings: [],
+      catalogMissingWarning: '',
       deliveredSections: new Set(),
       restored: 'none',
       eventSource: 'none',
@@ -1755,6 +1940,7 @@ export function apply(ctx, config = {}) {
       disposed: false,
     };
     agentStates.set(agent.id, state);
+    seedPresetCapability(state);
     // The Agent's own unrestricted view is the authoritative preset view: it
     // works even when the preset scope cannot be re-leased for a running
     // Agent. Merge it into the cache before any mask exists.
@@ -1790,25 +1976,43 @@ export function apply(ctx, config = {}) {
 
     try {
       const off = agentCtx.on?.('system-prompt/assemble', async (assembly, _context, next) => {
+        if (!state.disposed && !state.slimApplied) flushSlimShadows(state);
         const result = await next();
         try {
           if (state.disposed) return result;
+          let finalResult = result;
           const hidden = state.hiddenSections;
-          if (hidden === undefined || hidden.size === 0) return result;
-          // Assembly admission is incremental: dropping a section from the
-          // returned list leaves its committed instructions in place. An empty
-          // text is the documented withdrawal signal, and it keeps the section
-          // name so a later switch back to resident can replace it again.
-          let changed = false;
-          const sections = result.sections.map(section => {
-            if (!hidden.has(section.name) || section.text === '') return section;
-            if (typeof section.text === 'string' && section.text.trim().length > 0) {
-              state.withdrawnSectionTexts.set(section.name, section.text);
+          if (hidden !== undefined && hidden.size > 0 && Array.isArray(result?.sections)) {
+            // Assembly admission is incremental: dropping a section from the
+            // returned list leaves its committed instructions in place. An empty
+            // text is the documented withdrawal signal, and it keeps the section
+            // name so a later switch back to resident can replace it again.
+            let changed = false;
+            const sections = result.sections.map(section => {
+              if (!hidden.has(section.name) || section.text === '') return section;
+              if (typeof section.text === 'string' && section.text.trim().length > 0) {
+                state.withdrawnSectionTexts.set(section.name, section.text);
+              }
+              changed = true;
+              return { ...section, text: '' };
+            });
+            if (changed) finalResult = { ...result, sections };
+          }
+          if (state.mode === 'governance' && !state.skipped && catalogFor(state).length > 0) {
+            const sectionsToCheck = Array.isArray(finalResult?.sections)
+              ? finalResult.sections
+              : (Array.isArray(assembly?.sections) ? assembly.sections : undefined);
+            if (sectionsToCheck !== undefined) {
+              const catalogSection = sectionsToCheck.find(section => section?.name === 'tool-governance:catalog');
+              const reachable = typeof catalogSection?.text === 'string' && catalogSection.text.trim().length > 0;
+              state.catalogMissingWarning = reachable
+                ? ''
+                : '该预设会过滤系统提示段，按需目录不可达，建议直通';
             }
-            changed = true;
-            return { ...section, text: '' };
-          });
-          return changed ? { ...result, sections } : result;
+          } else {
+            state.catalogMissingWarning = '';
+          }
+          return finalResult;
         } catch {
           return result;
         }
@@ -1819,10 +2023,13 @@ export function apply(ctx, config = {}) {
     }
 
     applyAgent(state, true);
-    applySlimShadowsOnce(state);
+    scheduleSlimShadows(state);
     if (warmOf(state.preset) === undefined) {
       void ensureWarm(state.preset)
-        .then(() => applyAgent(state))
+        .then(() => {
+          applyAgent(state);
+          scheduleSlimShadows(state);
+        })
         .catch(error => logger(`late preset warm failed: ${error?.message ?? error}`));
     }
   }
@@ -1858,21 +2065,30 @@ export function apply(ctx, config = {}) {
       if (state === undefined) return;
       if (state.preset !== presetId) {
         clearSlimShadows(state);
+        state.ownLayer.clear();
+        state.presetManaged.clear();
+        state.catalogMissingWarning = '';
         state.everVisible.clear();
         state.catalog = undefined;
         state.withdrawnSectionTexts.clear();
         state.deliveredSections.clear();
         state.view = detectAgentView(tools, agent);
-        seedWarmFromAgent(presetId, agent);
+        if (!canPresets && warm.get(presetId) === undefined) {
+          seedWarmFromAgent(presetId, agent);
+        }
       }
       state.preset = presetId;
       state.signature = '';
+      seedPresetCapability(state);
       const needsWarm = canPresets && warm.get(presetId) === undefined;
       applyAgent(state, true);
-      applySlimShadowsOnce(state);
+      scheduleSlimShadows(state);
       if (needsWarm) {
         void ensureWarm(presetId)
-          .then(() => applyAgent(state, true))
+          .then(() => {
+            applyAgent(state, true);
+            scheduleSlimShadows(state);
+          })
           .catch(error => logger(`preset warm failed: ${error?.message ?? error}`));
       }
     } catch (error) {
@@ -1895,6 +2111,9 @@ export function apply(ctx, config = {}) {
         }
         seedWarmFromAgent(state.preset, state.agent);
         applyAgent(state);
+        if (!state.slimApplied && !state.disposed && state.signature !== '') {
+          scheduleSlimShadows(state);
+        }
       }
     } catch (error) {
       logger(`tools/change recompute failed: ${error?.message ?? error}`);
@@ -1942,7 +2161,13 @@ export function apply(ctx, config = {}) {
         } catch {
           visible = new Set();
         }
-        const loadable = new Set(state.deferred);
+        const loadable = new Set(
+          state.deferred.filter(
+            item => !state.ownLayer.has(item)
+              && !(state.presetManaged?.has(item) === true)
+              && !CONFLICT_LOADER_SET.has(item),
+          ),
+        );
         const existing = new Set([...base, ...visible, ...loadable].filter(name =>
           visible.has(name) || loadable.has(name) || state.loaded.has(name),
         ));
@@ -2091,37 +2316,44 @@ export function apply(ctx, config = {}) {
       activeAgents: 0,
       activeMainAgents: 0,
       activeSubagents: 0,
-      presets: presets.map(preset => ({
-        id: preset.id,
-        name: preset.name,
-        broken: preset.broken,
-        configured: false,
-        stalePreset: false,
-        mode: 'passthrough',
-        subagents: 'fork-only',
-        keep: [],
-        keepPrefixes: [],
-        presetOwn: [],
-        presetUnsupported: false,
-        view: 'unknown',
-        activeAgents: 0,
-        activeMainAgents: 0,
-        activeSubagents: 0,
-        tools: [],
-        rows: [],
-        catalog: { text: '', chars: 0 },
-        metrics: {
-          toolCount: 0,
-          totalChars: 0,
-          residentChars: 0,
-          deferredChars: 0,
-          disabledChars: 0,
-          upstreamChars: 0,
-          catalogChars: 0,
-          netSaving: 0,
-        },
-        warnings: [],
-      })),
+      presets: presets.map(preset => {
+        const cap = capabilityForPreset(preset.id);
+        const presetManaged = [...cap.managedTools].sort();
+        return {
+          id: preset.id,
+          name: preset.name,
+          broken: preset.broken,
+          configured: false,
+          stalePreset: false,
+          mode: 'passthrough',
+          subagents: 'fork-only',
+          keep: [],
+          keepPrefixes: [],
+          presetOwn: [],
+          presetManaged,
+          recommendPassthrough: cap.recommendPassthrough === true,
+          catalogReachable: true,
+          presetUnsupported: false,
+          view: 'unknown',
+          activeAgents: 0,
+          activeMainAgents: 0,
+          activeSubagents: 0,
+          tools: [],
+          rows: [],
+          catalog: { text: '', chars: 0 },
+          metrics: {
+            toolCount: 0,
+            totalChars: 0,
+            residentChars: 0,
+            deferredChars: 0,
+            disabledChars: 0,
+            upstreamChars: 0,
+            catalogChars: 0,
+            netSaving: 0,
+          },
+          warnings: [],
+        };
+      }),
       scan: { scanned: false, at: null, available: false, sessions: 0, files: 0, failures: 0, toolCount: 0, totalChars: 0 },
       warnings: [...degraded, ...policyState.warnings],
       capabilities: {
@@ -2207,7 +2439,11 @@ export function apply(ctx, config = {}) {
       // configured state and stays "active" (§2.7.1 item 12).
       const scopeGoverns = active.length === 0
         || active.some(state => shouldGovernAgent(state.agent, pp.subagents));
-      const exempt = new Set();
+      const cap = capabilityForPreset(presetId, active[0]?.agent?.ctx);
+      const exempt = new Set([
+        ...cap.managedTools,
+        ...active.flatMap(state => [...(state.ownLayer ?? [])]),
+      ]);
       const activeVisible = new Set();
       // Only an Agent's own-layer registrations are exempt from restrict();
       // "absent from the unscoped view" is the normal state of a preset-scope
@@ -2255,12 +2491,14 @@ export function apply(ctx, config = {}) {
         // Existence must come from the preset cache, not the current Agent
         // view: a preset-scope tool is absent from `liveGlobal`, so the old
         // `liveGlobal.has` test reported its fold as never effective.
-        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns && !exempt.has(toolName);
-        const effectiveState = exempt.has(toolName) && state !== 'resident' ? 'resident' : state;
-        const liveDef = definitionOf(tools, undefined, toolName);
+        const isConflictLoader = CONFLICT_LOADER_SET.has(toolName);
+        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns && !exempt.has(toolName) && !isConflictLoader;
+        const effectiveState = (exempt.has(toolName) || isConflictLoader) && state !== 'resident' ? 'resident' : state;
+        const liveDef = definitionOf(tools, undefined, toolName) ?? cached?.scopeDefs?.get(toolName);
         const elig = slimEligibilityOf(toolName, {
-          exempt: exempt.has(toolName),
+          exempt: exempt.has(toolName) || cap.denySlimAll === true,
           upstream: upstream.has(toolName),
+          conflictLoader: isConflictLoader,
           definition: liveDef,
         });
         const origDesc = typeof description === 'string' && description.length > 0
@@ -2271,6 +2509,11 @@ export function apply(ctx, config = {}) {
         const slimStatus = slimEntryStatus(slimEntry, hashSourceDescription(origDesc));
         const slimChars = slimStatus === 'ready' ? codePointLength(slimEntry.description) : null;
         const slimSavedChars = slimStatus === 'ready' ? Math.max(0, descChars - slimChars) : 0;
+        const isPresetManaged = cap.managedTools.has(toolName);
+        const isExempt = exempt.has(toolName);
+        const exemptReason = isPresetManaged
+          ? (cap.reason || '预设自管，实际常驻')
+          : (isExempt ? '注册在 Agent 自有层，不受本插件治理' : null);
         rows.push({
           name: toolName,
           chars: row?.chars ?? 0,
@@ -2279,12 +2522,16 @@ export function apply(ctx, config = {}) {
           // The configured state stays visible in `configured`/the draft; the
           // reported `state` is the one the runtime actually applies.
           state: effectiveState,
+          ...((isExempt || isConflictLoader) && state !== 'resident' ? { configuredState: state } : {}),
           // Factory text (shipped table, then deterministic rules) so the
           // panel can show what a cleared override falls back to. The local
           // override table is applied later, at catalog render time.
           summary: summaryFor(toolName, description, CATALOG_SUMMARIES, undefined),
           reserved: toolName === RESERVED_TOOL,
-          exempt: exempt.has(toolName),
+          exempt: isExempt,
+          conflictLoader: isConflictLoader,
+          presetManaged: isPresetManaged,
+          exemptReason,
           upstream: upstream.has(toolName),
           stale: stale.has(toolName) || (!knownNames.has(toolName) && cached?.scopeComplete !== false),
           configured: configured.has(toolName),
@@ -2308,7 +2555,24 @@ export function apply(ctx, config = {}) {
         hint: clusterHintOf(cluster.id),
         tools: cluster.tools.map(item => {
           const row = rows.find(entry => entry.name === item.name);
-          return { ...item, state: row?.state ?? 'resident', reserved: row?.reserved ?? false, exempt: row?.exempt ?? false, upstream: row?.upstream ?? false, stale: row?.stale ?? false, chars: row?.chars ?? 0, configured: row?.configured ?? false, active: row?.active ?? false, loaded: row?.loaded ?? false, slimEligible: row?.slimEligible ?? false, slimStatus: row?.slimStatus ?? 'missing' };
+          return {
+            ...item,
+            state: row?.state ?? 'resident',
+            ...(row?.configuredState !== undefined ? { configuredState: row.configuredState } : {}),
+            reserved: row?.reserved ?? false,
+            exempt: row?.exempt ?? false,
+            conflictLoader: row?.conflictLoader ?? false,
+            presetManaged: row?.presetManaged ?? false,
+            exemptReason: row?.exemptReason ?? null,
+            upstream: row?.upstream ?? false,
+            stale: row?.stale ?? false,
+            chars: row?.chars ?? 0,
+            configured: row?.configured ?? false,
+            active: row?.active ?? false,
+            loaded: row?.loaded ?? false,
+            slimEligible: row?.slimEligible ?? false,
+            slimStatus: row?.slimStatus ?? 'missing',
+          };
         }),
       }));
       // Upstream-managed rows are not resident: they enter the request only
@@ -2340,6 +2604,13 @@ export function apply(ctx, config = {}) {
           })
         : '';
       const isStalePreset = !registryIds.has(presetId) && configuredIds.includes(presetId);
+      const conflicts = isStalePreset ? [] : conflictsOf(visibleToolsForConflicts(cached, liveGlobal, activeVisible, upstream));
+      const presetManaged = [...cap.managedTools].sort();
+      const catalogWarnings = pp.mode === 'governance'
+        ? [...new Set(active.filter(state => state.mode === 'governance' && !state.skipped && catalogFor(state).length > 0).map(state => state.catalogMissingWarning).filter(Boolean))]
+        : [];
+      const recommendPassthrough = cap.recommendPassthrough === true || conflicts.length > 0;
+      const catalogReachable = catalogWarnings.length === 0;
       entries.push({
         id: presetId,
         name: known?.name ?? presetId,
@@ -2353,6 +2624,9 @@ export function apply(ctx, config = {}) {
         // `own` and `scan.names` overlap by construction; the preset-scope view
         // is the authority for what this preset provides.
         presetOwn: [...(cached?.scopeNames ?? cached?.own ?? [])].filter(item => !liveGlobal.has(item)).sort(),
+        presetManaged,
+        recommendPassthrough,
+        catalogReachable,
         presetUnsupported: cached !== undefined && (cached.isPtc || !cached.reliable),
         view: active[0]?.view ?? (cached === undefined ? 'unknown' : cached.isPtc ? 'ptc' : cached.reliable ? 'native' : 'ptc'),
         activeAgents: active.length,
@@ -2375,9 +2649,11 @@ export function apply(ctx, config = {}) {
         },
         warnings: [
           ...(pp.mode === 'preset-only' && cached !== undefined && (cached.isPtc || !cached.reliable) ? ['该预设使用 PTC 根，「仅自带工具」模式无法枚举预设自带绑定，已降级为不裁剪'] : []),
+          ...(presetManaged.length > 0 ? [`该预设自行改写 ${presetManaged.length} 个工具说明，治理不会对它们精简或折叠`] : []),
+          ...catalogWarnings,
           ...active.flatMap(state => (state.warning ? [state.warning] : [])),
           ...active.flatMap(state => state.slimStaleWarnings ?? []),
-          ...(isStalePreset ? [] : conflictsOf(visibleToolsForConflicts(cached, liveGlobal, activeVisible, upstream))),
+          ...conflicts,
         ],
       });
     }
@@ -2452,7 +2728,7 @@ export function apply(ctx, config = {}) {
   /** Old/parallel loader plugins visible to a preset, per §2.9. */
   function conflictsOf(visible) {
     const found = [];
-    for (const legacy of ['tool_activate', 'load_tools']) {
+    for (const legacy of CONFLICT_LOADERS) {
       if (visible.has(legacy)) found.push(`检测到同类加载器 ${legacy}，建议该预设保持直通以免双重披露互相覆盖`);
     }
     return found;
@@ -2469,23 +2745,32 @@ export function apply(ctx, config = {}) {
    * Enforce text-before-enable gate for `slim` in `governance` mode across
    * both `PUT /presets/:id` and `POST /initialize`.
    */
-  function validatePresetSlimGate(presetId, nextPreset) {
+  async function validatePresetSlimGate(presetId, nextPreset) {
     if (nextPreset?.mode !== 'governance') return;
     const slimToolEntries = Object.entries(nextPreset.tools ?? {}).filter(([, st]) => st === 'slim');
     if (slimToolEntries.length === 0) return;
     slimState = readSlimDescriptions(slimFile);
+    if (canPresets && warm.get(presetId) === undefined) {
+      await ensureWarm(presetId).catch(() => {});
+    }
     const activePresetAgents = agentsOfPreset(presetId);
-    const exemptSet = new Set(activePresetAgents.flatMap(state => [...(state.ownLayer ?? [])]));
+    const cap = capabilityForPreset(presetId, activePresetAgents[0]?.agent?.ctx);
+    const exemptSet = new Set([
+      ...cap.managedTools,
+      ...activePresetAgents.flatMap(state => [...(state.ownLayer ?? [])]),
+    ]);
     const cached = warmOf(presetId);
     const liveGlobal = globalNames() ?? new Set();
     const upstreamSet = presetUpstreamSet(cached, liveGlobal, activePresetAgents);
     const slimErrors = [];
     for (const [toolName] of slimToolEntries) {
       const liveDef = definitionOf(tools, undefined, toolName)
+        ?? cached?.scopeDefs?.get(toolName)
         ?? (activePresetAgents[0] !== undefined ? definitionOf(tools, activePresetAgents[0].agent, toolName) : undefined);
       const elig = slimEligibilityOf(toolName, {
-        exempt: exemptSet.has(toolName),
+        exempt: exemptSet.has(toolName) || cap.denySlimAll === true,
         upstream: upstreamSet.has(toolName),
+        conflictLoader: CONFLICT_LOADER_SET.has(toolName),
         definition: liveDef,
       });
       if (!elig.eligible) {
@@ -2507,14 +2792,14 @@ export function apply(ctx, config = {}) {
   }
 
   /** Persist one preset policy after validation and reapply its Agents. */
-  function savePreset(presetId, body) {
+  async function savePreset(presetId, body) {
     refreshPolicyIfNeeded();
     const problems = validatePresetBody(body);
     if (problems.length > 0) throw new Error(problems.join('; '));
     const normalized = normalizePolicy({ schemaVersion: 1, presets: { [presetId]: body } });
     if (normalized.corrupt) throw new Error('invalid preset policy');
     const nextPreset = normalized.policy.presets[presetId];
-    validatePresetSlimGate(presetId, nextPreset);
+    await validatePresetSlimGate(presetId, nextPreset);
     const next = withPreset(policy, presetId, nextPreset);
     // An unreadable file is a conflict with the outside world, not a bad
     // request: report 409 so the client does not invite a retry of the body.
@@ -3007,7 +3292,7 @@ export function apply(ctx, config = {}) {
         if (normalized.corrupt) return sendError(res, 400, normalized.warnings.join('; ') || 'invalid preset policies');
         for (const [presetId, nextPreset] of Object.entries(normalized.policy.presets ?? {})) {
           try {
-            validatePresetSlimGate(presetId, nextPreset);
+            await validatePresetSlimGate(presetId, nextPreset);
           } catch (error) {
             return sendError(res, error?.httpStatus ?? 400, `${presetId}: ${error?.message ?? error}`);
           }
@@ -3068,7 +3353,7 @@ export function apply(ctx, config = {}) {
             return sendError(res, 400, 'body must be a preset policy object');
           }
           try {
-            return sendJson(res, 200, { ok: true, ...savePreset(presetId, body) });
+            return sendJson(res, 200, { ok: true, ...(await savePreset(presetId, body)) });
           } catch (error) {
             return sendError(res, error?.httpStatus ?? 400, error?.message ?? String(error));
           }

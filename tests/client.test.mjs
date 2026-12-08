@@ -2960,10 +2960,14 @@ test('four-state governance rows gate slim on ready descriptions and deduct slim
   assert.ok(slimPane !== undefined, 'slim descriptions pane must be rendered');
   const limitInput = collect(slimPane, node => node.type === 'input' && node.props?.['aria-label'] === '精简描述单条上限')[0];
   assert.equal(limitInput.props.value, '400');
-  const textareas = collect(slimPane, node => node.type === 'textarea');
-  assert.ok(textareas.length >= 2, 'eligible recommended tools should render editable textareas');
-  const pendingFilterBtn = collect(slimPane, node => node.type === 'button' && textOf(node).startsWith('待补齐'))[0];
-  assert.ok(pendingFilterBtn !== undefined, 'slim pane must expose 待补齐 filter');
+  const slimSearch = collect(slimPane, node => node.type === 'input' && node.props?.['aria-label'] === '搜索精简描述工具')[0];
+  assert.ok(slimSearch !== undefined, 'slim pane must expose search input');
+  const slimRows = collect(slimPane, node => node.props?.['data-slim-row'] !== undefined);
+  assert.ok(slimRows.length >= 2, 'eligible recommended tools should render compact slim rows');
+  const slimSelect = collect(slimPane, node => node.type === 'select' && node.props?.['aria-label'] === '按精简状态筛选')[0];
+  assert.ok(slimSelect !== undefined, 'slim pane must expose status filter select');
+  const pendingOpt = collect(slimSelect, node => node.type === 'option' && node.props?.value === 'pending')[0];
+  assert.ok(pendingOpt !== undefined && textOf(pendingOpt).startsWith('待补齐'), 'slim filter select must include 待补齐 option');
 });
 
 test('Proposal A: selecting slim on unready tools gates policy save and exposes batch pending-slim CTA', async () => {
@@ -3144,8 +3148,8 @@ test('Proposal A review regressions: single slim save preserves dirty policy dra
     },
     tree => {
       const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
-      const allBtn = collect(slimPane, node => node.type === 'button' && textOf(node) === '全部可遮蔽')[0];
-      allBtn.props.onClick();
+      const filterSelect = collect(slimPane, node => node.type === 'select' && node.props?.['aria-label'] === '按精简状态筛选')[0];
+      filterSelect.props.onChange({ target: { value: 'all' } });
       return true;
     },
     tree => {
@@ -3154,7 +3158,14 @@ test('Proposal A review regressions: single slim save preserves dirty policy dra
       batchAiBtn.props.onClick();
       return true;
     },
-    // Step 3: edit tool_0 and click single-row 保存文案; verify dirty policy draft (tool_1 still pending) is preserved
+    // Step 3: expand tool_0 inline editor, edit text, and click single-row 保存文案; verify dirty policy draft (tool_1 still pending) is preserved
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const t0Row = collect(slimPane, node => node.props?.['data-slim-row'] === 'tool_0')[0];
+      const editBtn = collect(t0Row, node => node.type === 'button' && textOf(node) === '编辑')[0];
+      editBtn.props.onClick();
+      return true;
+    },
     tree => {
       const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
       const t0Input = collect(slimPane, node => node.type === 'textarea' && node.props?.['aria-label'] === 'tool_0 精简描述')[0];
@@ -3182,4 +3193,467 @@ test('Proposal A review regressions: single slim save preserves dirty policy dra
   assert.equal(draftPosts.length, 2, '10 tools must be chunked into 2 POST /slim-descriptions/draft calls (8 + 2)');
   assert.equal(JSON.parse(draftPosts[0].body).names.length, 8);
   assert.equal(JSON.parse(draftPosts[1].body).names.length, 2);
+});
+
+test('presetManaged exempt rows render 预设自管 badge and inline hint when configured deferred', async () => {
+  const rows = [
+    v3Row({
+      name: 'bash',
+      chars: 300,
+      state: 'resident',
+      configuredState: 'deferred',
+      configured: true,
+      exempt: true,
+      presetManaged: true,
+      exemptReason: '该预设会在 agent.ctx 重注册同名工具说明，治理不会对其精简或折叠',
+    }),
+    v3Row({
+      name: 'workflow',
+      chars: 200,
+      state: 'deferred',
+      configured: true,
+    }),
+  ];
+  const element = await renderPanel({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { updatedAt: '2026-12-08T09:00:00+08:00' },
+    scan: { toolCount: 2, totalChars: 500, sessions: 1 },
+    policy: { schemaVersion: 1, presets: { 'claude-code': { mode: 'governance', tools: { bash: 'deferred', workflow: 'deferred' } } } },
+    presets: [{
+      id: 'claude-code',
+      name: 'Claude Code',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      presetManaged: ['bash'],
+      recommendPassthrough: false,
+      catalogReachable: true,
+      warnings: [],
+      activeAgents: 1,
+      rows,
+      tools: [{ id: 'mixed', name: '混合', builtin: false, tools: rows.map(row => ({ ...row })) }],
+      catalog: { text: '', chars: 0 },
+      metrics: { toolCount: 2, totalChars: 500, residentChars: 300, deferredChars: 200, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0.4 },
+    }],
+  });
+
+  const badgeCells = collect(element, node => node.props?.className === 'dsh-tg-tool-badges');
+  const nameCells = collect(element, node => node.props?.className === 'dsh-tg-tool-name-cell');
+  assert.equal(textOf(badgeCells[0]), '预设自管');
+  assert.ok(textOf(nameCells[0]).includes('预设自管，实际常驻'));
+});
+
+test('recommendedPolicy keeps presets with recommendPassthrough=true at passthrough', () => {
+  const exported = loadClient({}).factory(name => {
+    if (name === 'react') {
+      return {
+        Fragment: 'fragment',
+        createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children } }),
+        useState: init => [typeof init === 'function' ? init() : init, () => {}],
+        useEffect() {},
+        useMemo: fn => fn(),
+        useCallback: fn => fn,
+        useRef: init => ({ current: init }),
+      };
+    }
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const recommended = exported.__test.recommendedPolicy({
+    id: 'liangshen',
+    recommendPassthrough: true,
+    rows: [{ name: 'heavy', chars: 2000, reserved: false, exempt: false, upstream: false, stale: false }],
+  });
+  assert.equal(recommended.mode, 'passthrough');
+  assert.deepEqual(Object.keys(recommended.tools), []);
+});
+
+test('unified Plan A slim pane supports search by name/cluster/copy, clear button, cluster auto-expand, and inline toggle', async () => {
+  const rows = [
+    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'slim', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
+    { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+  ];
+  const statePayload = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-08T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: { read_file: { description: '按行读取本地文档', sourceHash: 'a'.repeat(64) } }, staleNames: [], warnings: [] },
+    scan: { scanned: true, toolCount: 2, totalChars: 4000, sessions: 5 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [
+        { id: 'core', name: '核心工具', builtin: true, tools: [rows[0]] },
+        { id: 'mcp-feishu', name: '飞书扩展', builtin: false, tools: [rows[1]] },
+      ],
+      metrics: { toolCount: 2, totalChars: 4000, residentChars: 3140, slimCount: 1, slimSavedChars: 860, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0.21 },
+    }],
+  };
+
+  let matchedByCopy = [];
+  let matchedByCluster = [];
+  let clearRestoredCount = 0;
+  let expandedTextareaVisible = false;
+
+  await renderPanel(statePayload, [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (!slimTab) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    // Collapse mcp-feishu cluster first to verify search auto-expands it
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const feishuToggle = collect(slimPane, node => node.type === 'button' && node.props?.className === 'dsh-tg-cluster-toggle' && textOf(node).includes('飞书扩展'))[0];
+      feishuToggle.props.onClick();
+      return true;
+    },
+    // Search by slim copy text ("本地文档")
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const search = collect(slimPane, node => node.type === 'input' && node.props?.['aria-label'] === '搜索精简描述工具')[0];
+      search.props.onChange({ target: { value: '本地文档' } });
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      matchedByCopy = collect(slimPane, node => node.props?.['data-slim-row'] !== undefined).map(n => n.props['data-slim-row']);
+      const search = collect(slimPane, node => node.type === 'input' && node.props?.['aria-label'] === '搜索精简描述工具')[0];
+      search.props.onChange({ target: { value: '飞书扩展' } });
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      matchedByCluster = collect(slimPane, node => node.props?.['data-slim-row'] !== undefined).map(n => n.props['data-slim-row']);
+      const clearBtn = collect(slimPane, node => node.type === 'button' && node.props?.['aria-label'] === '清除搜索')[0];
+      clearBtn.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      clearRestoredCount = collect(slimPane, node => node.props?.['data-slim-row'] !== undefined).length;
+      const expandAllBtn = collect(slimPane, node => node.type === 'button' && textOf(node) === '全部展开')[0];
+      expandAllBtn.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      expandedTextareaVisible = collect(slimPane, node => node.type === 'textarea').length >= 1;
+      return true;
+    },
+  ]);
+
+  assert.deepEqual(matchedByCopy, ['read_file']);
+  assert.deepEqual(matchedByCluster, ['feishu_doc'], 'searching cluster name must match and auto-expand collapsed cluster');
+  assert.equal(clearRestoredCount, 1, 'clearing search restores previous collapsed cluster state');
+  assert.equal(expandedTextareaVisible, true, '全部展开 must reveal inline slim textareas');
+});
+
+test('unified Plan A SummaryStudio supports search, status filter, preview toggle, and inline row editing', async () => {
+  const rows = [
+    { name: 'browser_open', chars: 800, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: '打开网页链接' },
+    { name: 'github_prs', chars: 900, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: '列出仓库拉取请求' },
+  ];
+  const preset = {
+    id: 'standard',
+    catalog: { chars: 120, text: '## 浏览器\n- browser_open: 打开网页链接' },
+    tools: [
+      { id: 'browser', name: '浏览器', builtin: true, hint: '访问网页时加载', tools: [rows[0]] },
+      { id: 'github', name: 'GitHub', builtin: false, hint: '查询代码仓时加载', tools: [rows[1]] },
+    ],
+  };
+
+  let states = [];
+  let cursor = 0;
+  let dirty = false;
+  const effects = [];
+  const deps = new Map();
+  let effectCursor = 0;
+  const React = {
+    Fragment: 'fragment',
+    createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children } }),
+    useState: init => {
+      const idx = cursor++;
+      if (idx >= states.length) states.push(typeof init === 'function' ? init() : init);
+      const set = next => {
+        const prev = states[idx];
+        states[idx] = typeof next === 'function' ? next(prev) : next;
+        dirty = true;
+      };
+      return [states[idx], set];
+    },
+    useEffect: (fn, list) => {
+      const index = effectCursor++;
+      const previous = deps.get(index);
+      const changed = previous === undefined || list === undefined
+        || list.length !== previous.length
+        || (list.length > 0 && list.some((item, position) => !Object.is(item, previous[position])));
+      if (changed) {
+        deps.set(index, list ?? []);
+        effects.push(fn);
+      }
+    },
+    useMemo: fn => fn(),
+    useCallback: fn => fn,
+    useRef: init => ({ current: init }),
+  };
+
+  const jsonRes = payload => ({
+    ok: true,
+    status: 200,
+    headers: { get: name => (String(name).toLowerCase() === 'content-type' ? 'application/json' : null) },
+    text: async () => JSON.stringify(payload),
+    json: async () => payload,
+  });
+  const exported = loadClient({
+    fetch: async (url, init = {}) => {
+      if (url.endsWith('/summaries') && (init.method ?? 'GET') === 'GET') {
+        return jsonRes({
+          entries: { browser_open: '自定义打开网页摘要' },
+          clusters: {},
+          draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'standard' },
+          warnings: [],
+        });
+      }
+      return jsonRes({});
+    },
+  }).factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const Studio = exported.__test.SummaryStudio;
+  let element;
+  const pump = async () => {
+    for (let round = 0; round < 8; round += 1) {
+      cursor = 0;
+      effectCursor = 0;
+      element = Studio({ preset, rows, catalog: preset.catalog, onDirtyChange() {}, onSaved() {}, actionsRef: { current: null } });
+      for (const effect of effects.splice(0)) effect();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!dirty) break;
+      dirty = false;
+    }
+  };
+  await pump();
+
+  // Default compact rows hide textareas until expanded
+  assert.equal(collect(element, node => node.type === 'textarea').length, 0);
+  assert.equal(collect(element, node => node.props?.['data-summary-row'] !== undefined).length, 2);
+
+  // Filter to overridden only -> browser_open
+  const statusSelect = collect(element, node => node.type === 'select' && node.props?.['aria-label'] === '按目录状态筛选')[0];
+  statusSelect.props.onChange({ target: { value: 'overridden' } });
+  await pump();
+  assert.deepEqual(
+    collect(element, node => node.props?.['data-summary-row'] !== undefined).map(n => n.props['data-summary-row']),
+    ['browser_open'],
+  );
+
+  // Reset filter to all, search by summary text ("拉取请求") -> github_prs
+  const statusSelect2 = collect(element, node => node.type === 'select' && node.props?.['aria-label'] === '按目录状态筛选')[0];
+  statusSelect2.props.onChange({ target: { value: 'all' } });
+  await pump();
+  const searchInput = collect(element, node => node.type === 'input' && node.props?.['aria-label'] === '搜索按需目录工具')[0];
+  searchInput.props.onChange({ target: { value: '拉取请求' } });
+  await pump();
+  assert.deepEqual(
+    collect(element, node => node.props?.['data-summary-row'] !== undefined).map(n => n.props['data-summary-row']),
+    ['github_prs'],
+  );
+
+  // Click 编辑 to expand inline textarea, edit text so it no longer matches "拉取请求", and verify row stays mounted (no focus drop)
+  const editBtn = collect(element, node => node.type === 'button' && textOf(node) === '编辑')[0];
+  editBtn.props.onClick();
+  const previewBtn = collect(element, node => node.type === 'button' && textOf(node).startsWith('目录预览'))[0];
+  previewBtn.props.onClick();
+  await pump();
+  const ghInput = collect(element, node => node.type === 'textarea' && node.props?.['aria-label'] === 'github_prs 的目录摘要')[0];
+  assert.ok(ghInput !== undefined);
+  assert.ok(textOf(element).includes('收起预览'));
+  ghInput.props.onChange({ target: { value: '自定义 GitHub 变更摘要' } });
+  await pump();
+  assert.equal(
+    collect(element, node => node.type === 'textarea' && node.props?.['aria-label'] === 'github_prs 的目录摘要').length,
+    1,
+    'expanded row must stay mounted while editing even when text stops matching search query',
+  );
+
+  // Clear search, click 恢复出厂, verify dirty filter & count include reset of saved override (browser_open)
+  const clearSearch = collect(element, node => node.type === 'button' && node.props?.['aria-label'] === '清除搜索')[0];
+  clearSearch.props.onClick();
+  const resetBtn = collect(element, node => node.type === 'button' && textOf(node) === '恢复出厂')[0];
+  resetBtn.props.onClick();
+  await pump();
+  const dirtyOpt = collect(element, node => node.type === 'option' && node.props?.value === 'dirty')[0];
+  assert.equal(textOf(dirtyOpt), '未保存改动（1）', 'resetting a saved override must count as dirty');
+  const statusSelect3 = collect(element, node => node.type === 'select' && node.props?.['aria-label'] === '按目录状态筛选')[0];
+  statusSelect3.props.onChange({ target: { value: 'dirty' } });
+  await pump();
+  assert.deepEqual(
+    collect(element, node => node.props?.['data-summary-row'] !== undefined).map(n => n.props['data-summary-row']),
+    ['browser_open'],
+  );
+});
+
+test('SummaryStudio supports per-cluster hint redraft without overwriting tool summaries and exposes unified 批量 AI 起草 label', async () => {
+  const rows = [
+    { name: 'browser_open', chars: 800, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: '打开网页链接' },
+  ];
+  const preset = {
+    id: 'standard',
+    catalog: { chars: 120, text: '' },
+    tools: [{ id: 'browser', name: '浏览器', builtin: true, hint: '访问网页时加载', tools: [rows[0]] }],
+  };
+  let states = [];
+  let cursor = 0;
+  let dirty = false;
+  const effects = [];
+  const deps = new Map();
+  let effectCursor = 0;
+  const React = {
+    Fragment: 'fragment',
+    createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children } }),
+    useState: init => {
+      const idx = cursor++;
+      if (idx >= states.length) states.push(typeof init === 'function' ? init() : init);
+      const set = next => {
+        const prev = states[idx];
+        states[idx] = typeof next === 'function' ? next(prev) : next;
+        dirty = true;
+      };
+      return [states[idx], set];
+    },
+    useEffect: (fn, list) => {
+      const index = effectCursor++;
+      const previous = deps.get(index);
+      const changed = previous === undefined || list === undefined
+        || list.length !== previous.length
+        || (list.length > 0 && list.some((item, position) => !Object.is(item, previous[position])));
+      if (changed) {
+        deps.set(index, list ?? []);
+        effects.push(fn);
+      }
+    },
+    useMemo: fn => fn(),
+    useCallback: fn => fn,
+    useRef: init => ({ current: init }),
+  };
+  const requests = [];
+  const jsonRes = payload => ({
+    ok: true,
+    status: 200,
+    headers: { get: name => (String(name).toLowerCase() === 'content-type' ? 'application/json' : null) },
+    text: async () => JSON.stringify(payload),
+    json: async () => payload,
+  });
+  const exported = loadClient({
+    fetch: async (url, init = {}) => {
+      requests.push({ url, method: init.method ?? 'GET', body: init.body });
+      if (url.endsWith('/summaries') && (init.method ?? 'GET') === 'GET') {
+        return jsonRes({
+          entries: { browser_open: '已手写的工具摘要' },
+          clusters: {},
+          draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'standard' },
+          warnings: [],
+        });
+      }
+      if (url.endsWith('/summaries/draft') && init.method === 'POST') {
+        return jsonRes({
+          ok: true,
+          drafts: { browser_open: '不应覆盖手写摘要的返回值' },
+          clusterHints: { browser: '需要打开或操作网页时加载' },
+        });
+      }
+      return jsonRes({});
+    },
+  }).factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const Studio = exported.__test.SummaryStudio;
+  let element;
+  const pump = async () => {
+    for (let round = 0; round < 8; round += 1) {
+      cursor = 0;
+      effectCursor = 0;
+      element = Studio({ preset, rows, catalog: preset.catalog, onDirtyChange() {}, onSaved() {}, actionsRef: { current: null } });
+      for (const effect of effects.splice(0)) effect();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!dirty) break;
+      dirty = false;
+    }
+  };
+  await pump();
+
+  const batchBtn = collect(element, node => node.type === 'button' && textOf(node) === '批量 AI 起草（1）')[0];
+  assert.ok(batchBtn !== undefined, 'SummaryStudio batch CTA must use unified 批量 AI 起草（N） label');
+
+  const clusterRedraftBtn = collect(element, node => node.type === 'button' && node.props?.['aria-label'] === '重起草 浏览器 的簇级导语')[0];
+  assert.ok(clusterRedraftBtn !== undefined, 'cluster hint row must expose 重起草 button');
+  clusterRedraftBtn.props.onClick();
+  await pump();
+
+  const draftReq = requests.find(r => r.url.endsWith('/summaries/draft') && r.method === 'POST');
+  assert.ok(draftReq !== undefined);
+  assert.deepEqual(JSON.parse(draftReq.body), { preset: 'standard', names: ['browser_open'], includeClusterHints: true });
+
+  const hintInput = collect(element, node => node.type === 'input' && node.props?.['aria-label'] === '浏览器 的簇级导语')[0];
+  assert.equal(hintInput.props.value, '需要打开或操作网页时加载');
+  assert.ok(textOf(element).includes('已手写的工具摘要'), 'redrafting cluster hint must not overwrite tool summary');
+});
+
+test('slim pane exposes shared draft model selector and persists route via PUT /draft-route', async () => {
+  const rows = [
+    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+  ];
+  const statePayload = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-08T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: {}, staleNames: [], warnings: [] },
+    scan: { scanned: true, toolCount: 1, totalChars: 1800, sessions: 5 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      metrics: { toolCount: 1, totalChars: 1800, residentChars: 1800, slimCount: 0, slimSavedChars: 0, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+    }],
+  };
+  const requests = [];
+  await renderPanel(statePayload, [
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      if (!slimPane) return false;
+      const modelSelect = collect(slimPane, node => node.type === 'select' && node.props?.['aria-label'] === '精简描述起草使用的模型')[0];
+      if (!modelSelect) return false;
+      modelSelect.props.onChange({ target: { value: JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat' }) } });
+      return true;
+    },
+  ], {}, requests);
+
+  const routePut = requests.find(r => r.method === 'PUT' && r.url.endsWith('/draft-route'));
+  assert.ok(routePut !== undefined, 'changing slim draft model selector must PUT /draft-route');
+  assert.deepEqual(JSON.parse(routePut.body), { provider: 'deepseek', model: 'deepseek-chat' });
 });

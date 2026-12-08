@@ -7,7 +7,7 @@
 本插件零构建、零外部运行时依赖，基于 Node.js 原生测试运行器：
 
 ```bash
-# 全部单元、集成与客户端渲染测试（当前 299 条，数量随修复增长，以实际输出为准）
+# 全部单元、集成与客户端渲染测试（当前 313 条，数量随修复增长，以实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、目录体积与首轮 token 占用
@@ -24,8 +24,8 @@ npm run measure -- --latest
 ├── src/
 │   ├── index.js                 # Host 端 Cordis 插件与 HTTP API
 │   ├── client.js                # Web 设置页客户端（零构建 React 模块）
-│   ├── core/                    # 策略计算、分簇、摘要、装载器、会话重放与扫描
-│   └── data/summaries.json      # 内置出厂工具摘要表
+│   ├── core/                    # 策略计算、分簇、摘要、精简、预设能力、装载器、会话重放与扫描
+│   └── data/                    # 内置出厂工具摘要表（summaries.json）与预设能力表（preset-capabilities.json）
 ├── tests/                       # 单元、集成与客户端渲染测试
 └── docs/                        # 设计文档、规格、原型与交付记录
 ```

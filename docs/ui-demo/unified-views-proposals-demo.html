@@ -1,0 +1,1820 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>dsh-tool-governance · 三视图 UI 统一与搜索工具原型评审（A / B / C）</title>
+<style>
+  :root {
+    --bg-canvas: #161616;
+    --bg-layer-1: #1c1c1c;
+    --bg-layer-2: #242424;
+    --bg-layer-3: #2c2c2c;
+    --bg-hover: rgba(255, 255, 255, 0.05);
+    --border-l1: #3a3a3a;
+    --border-l2: #2b2b2b;
+    --text-1: #ececec;
+    --text-2: #a0a0a0;
+    --text-3: #737373;
+    --brand: #e07b55;
+    --brand-fill: #c96442;
+    --brand-fg: #ffffff;
+    --ok: #3fb950;
+    --ok-bg: rgba(63, 185, 80, 0.12);
+    --warn: #d29922;
+    --warn-bg: rgba(210, 153, 34, 0.12);
+    --err: #f85149;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-canvas);
+    color: var(--text-1);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Review shell bar */
+  .review-shell {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: #111111;
+    border-bottom: 1px solid var(--border-l1);
+    padding: 10px 18px;
+  }
+  .review-shell-inner {
+    max-width: 980px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .review-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .review-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-1);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .review-tag {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--brand);
+    border: 1px solid rgba(224, 123, 85, 0.45);
+    background: rgba(224, 123, 85, 0.1);
+    padding: 1px 7px;
+    border-radius: 999px;
+  }
+  .proposal-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .proposal-tab {
+    border: 1px solid var(--border-l1);
+    background: var(--bg-layer-1);
+    color: var(--text-2);
+    border-radius: 7px;
+    padding: 5px 11px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all .12s ease;
+  }
+  .proposal-tab:hover { color: var(--text-1); border-color: var(--text-3); }
+  .proposal-tab[aria-selected="true"] {
+    border-color: var(--brand);
+    background: rgba(224, 123, 85, 0.14);
+    color: var(--text-1);
+    font-weight: 600;
+  }
+  .proposal-desc {
+    font-size: 12px;
+    color: var(--text-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .proposal-desc strong { color: var(--text-1); }
+
+  /* Simulated DSH settings container */
+  .dsh-stage {
+    max-width: 860px;
+    margin: 20px auto 64px;
+    padding: 0 18px;
+  }
+  .dsh-stage.wide-c {
+    max-width: 980px;
+  }
+
+  /* Subnav (matching screenshot 1:1) */
+  .dsh-tg-subnav {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .dsh-tg-subtabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border-l1);
+    border-radius: 9px;
+    background: var(--bg-layer-1);
+  }
+  .dsh-tg-subtab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-2);
+    padding: 4px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .12s ease;
+  }
+  .dsh-tg-subtab:hover { color: var(--text-1); }
+  .dsh-tg-subtab[aria-selected="true"] {
+    border-color: var(--border-l1);
+    background: var(--bg-layer-2);
+    color: var(--brand);
+    font-weight: 600;
+  }
+  .dsh-tg-dirty-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warn);
+    display: inline-block;
+  }
+  .dsh-tg-subnav-metrics {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .dsh-tg-subnav-metrics-line {
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .dsh-tg-subnav-metrics-line strong { color: var(--text-1); }
+  .dsh-tg-subnav-metrics-sub {
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .dsh-tg-subnav-metrics-sub strong { color: var(--text-2); }
+  .dsh-tg-linkbtn {
+    border: none;
+    background: transparent;
+    color: var(--brand);
+    font-size: 12px;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  .dsh-tg-linkbtn:hover { text-decoration: underline; }
+
+  /* Unified pane & toolbar */
+  .dsh-tg-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .dsh-tg-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .dsh-tg-search-wrap {
+    position: relative;
+    flex: 1 1 200px;
+    min-width: 160px;
+    display: flex;
+    align-items: center;
+  }
+  .dsh-tg-search-icon {
+    position: absolute;
+    left: 9px;
+    color: var(--text-3);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  .dsh-tg-search-input {
+    width: 100%;
+    height: 30px;
+    border: 1px solid var(--border-l1);
+    border-radius: 6px;
+    background: var(--bg-layer-1);
+    color: var(--text-1);
+    font-size: 12px;
+    padding: 0 26px 0 27px;
+    outline: none;
+    transition: border-color .12s ease;
+  }
+  .dsh-tg-search-input::placeholder { color: var(--text-3); }
+  .dsh-tg-search-input:focus { border-color: var(--brand); }
+  .dsh-tg-search-clear {
+    position: absolute;
+    right: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 14px;
+    line-height: 1;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .dsh-tg-search-clear:hover { color: var(--text-1); background: var(--bg-hover); }
+
+  .dsh-tg-select {
+    height: 30px;
+    border: 1px solid var(--border-l1);
+    border-radius: 6px;
+    background: var(--bg-layer-1);
+    color: var(--text-1);
+    font-size: 12px;
+    padding: 0 8px;
+    cursor: pointer;
+    outline: none;
+  }
+  .dsh-tg-select:focus { border-color: var(--brand); }
+
+  .dsh-tg-btn {
+    height: 30px;
+    border: 1px solid var(--border-l1);
+    background: var(--bg-layer-1);
+    color: var(--text-1);
+    border-radius: 6px;
+    padding: 0 10px;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background .12s ease, border-color .12s ease;
+  }
+  .dsh-tg-btn:hover:not(:disabled) { background: var(--bg-layer-2); border-color: var(--brand); }
+  .dsh-tg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .dsh-tg-btn-sm { height: 24px; padding: 0 8px; font-size: 11px; }
+  .dsh-tg-btn-primary {
+    border-color: var(--brand-fill);
+    background: var(--brand-fill);
+    color: var(--brand-fg);
+  }
+  .dsh-tg-btn-primary:hover:not(:disabled) { filter: brightness(1.1); border-color: var(--brand); background: var(--brand-fill); }
+  .dsh-tg-btn-active {
+    border-color: var(--brand);
+    background: rgba(224, 123, 85, 0.14);
+    color: var(--brand);
+  }
+
+  /* Light config strip (Proposal A) & collapsible settings drawer (Proposal B/C) */
+  .dsh-tg-config-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border: 1px solid var(--border-l2);
+    border-radius: 7px;
+    background: var(--bg-layer-2);
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .dsh-tg-config-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .dsh-tg-vsep {
+    width: 1px;
+    height: 14px;
+    background: var(--border-l1);
+  }
+  .dsh-tg-drawer-panel {
+    border: 1px solid var(--border-l1);
+    border-radius: 8px;
+    background: var(--bg-layer-2);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  /* Pending notice banner */
+  .dsh-tg-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(210, 153, 34, 0.35);
+    background: var(--warn-bg);
+    color: var(--warn);
+    font-size: 12px;
+  }
+
+  /* Segmented control */
+  .dsh-tg-seg {
+    display: inline-flex;
+    border: 1px solid var(--border-l1);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--bg-layer-1);
+  }
+  .dsh-tg-seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11px;
+    padding: 3px 8px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .dsh-tg-seg-btn:hover:not(:disabled) { color: var(--text-1); background: var(--bg-hover); }
+  .dsh-tg-seg-btn[aria-pressed="true"] {
+    background: var(--brand-fill);
+    color: var(--brand-fg);
+    font-weight: 600;
+  }
+
+  /* Badges & numeric */
+  .dsh-tg-badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border-l1);
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .dsh-tg-badge.ok { color: var(--ok); border-color: rgba(63, 185, 80, 0.4); background: var(--ok-bg); }
+  .dsh-tg-badge.warn { color: var(--warn); border-color: rgba(210, 153, 34, 0.4); background: var(--warn-bg); }
+  .dsh-tg-badge.brand { color: var(--brand); border-color: rgba(224, 123, 85, 0.4); background: rgba(224, 123, 85, 0.1); }
+  .dsh-tg-num {
+    font-size: 11px;
+    color: var(--text-3);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .dsh-tg-dim { font-size: 11.5px; color: var(--text-3); }
+  .dsh-tg-mono { font-family: var(--mono); font-size: 12px; color: var(--text-1); }
+
+  /* Unified table header & cluster accordion (matching 工具列表) */
+  .dsh-tg-col-bar {
+    display: grid;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-l1);
+    border-radius: 8px;
+    background: var(--bg-layer-2);
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .grid-policy { grid-template-columns: minmax(0, 1fr) 54px 54px 72px 168px; }
+  .grid-slim-a { grid-template-columns: 160px minmax(0, 1fr) 74px 66px 116px; }
+  .grid-sum-a  { grid-template-columns: 160px minmax(0, 1fr) 68px 110px; }
+  .grid-slim-c { grid-template-columns: minmax(0, 1fr) 72px 62px; }
+  .grid-sum-c  { grid-template-columns: minmax(0, 1fr) 68px 58px; }
+
+  .dsh-tg-cluster-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dsh-tg-cluster {
+    border: 1px solid var(--border-l2);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg-layer-1);
+  }
+  .dsh-tg-cluster-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--bg-layer-2);
+    flex-wrap: wrap;
+  }
+  .dsh-tg-cluster-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-1);
+    padding: 2px 4px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .dsh-tg-cluster-toggle:hover { color: var(--brand); }
+
+  /* Compact row */
+  .dsh-tg-row {
+    display: grid;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-top: 1px solid var(--border-l2);
+    transition: background .1s ease;
+  }
+  .dsh-tg-row:hover { background: var(--bg-hover); }
+  .dsh-tg-row.is-clickable { cursor: pointer; }
+  .dsh-tg-row.is-selected {
+    background: rgba(224, 123, 85, 0.11);
+    box-shadow: inset 2px 0 0 var(--brand);
+  }
+  .dsh-tg-ellipsis {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .dsh-tg-preview-text {
+    font-size: 12px;
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .dsh-tg-preview-text.empty { color: var(--text-3); font-style: italic; }
+
+  /* Proposal A inline expanded editor */
+  .dsh-tg-inline-editor {
+    padding: 8px 12px 10px 20px;
+    border-top: 1px dashed var(--border-l2);
+    background: #181818;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  /* Proposal B lightweight always-open row */
+  .dsh-tg-b-row {
+    padding: 8px 10px;
+    border-top: 1px solid var(--border-l2);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .dsh-tg-b-row:hover { background: rgba(255, 255, 255, 0.02); }
+  .dsh-tg-b-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* Textarea & input */
+  .dsh-tg-textarea {
+    width: 100%;
+    border: 1px solid var(--border-l1);
+    border-radius: 6px;
+    background: var(--bg-layer-1);
+    color: var(--text-1);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1.5;
+    padding: 6px 8px;
+    resize: vertical;
+    outline: none;
+  }
+  .dsh-tg-textarea:focus { border-color: var(--brand); }
+  .dsh-tg-input-sm {
+    height: 24px;
+    border: 1px solid var(--border-l1);
+    border-radius: 5px;
+    background: var(--bg-layer-1);
+    color: var(--text-1);
+    font-size: 12px;
+    padding: 0 6px;
+    outline: none;
+  }
+  .dsh-tg-input-sm:focus { border-color: var(--brand); }
+
+  /* Cluster hint compact bar */
+  .dsh-tg-cluster-hint-bar {
+    padding: 6px 10px;
+    border-top: 1px solid var(--border-l2);
+    background: rgba(255, 255, 255, 0.02);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+  .dsh-tg-cluster-hint-bar input {
+    flex: 1;
+    height: 26px;
+    border: 1px solid var(--border-l2);
+    border-radius: 5px;
+    background: var(--bg-layer-1);
+    color: var(--text-1);
+    font-size: 12px;
+    padding: 0 8px;
+    outline: none;
+  }
+  .dsh-tg-cluster-hint-bar input:focus { border-color: var(--brand); }
+
+  /* Proposal C split workbench */
+  .dsh-tg-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 330px;
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 820px) {
+    .dsh-tg-split { grid-template-columns: 1fr; }
+  }
+  .dsh-tg-inspector {
+    position: sticky;
+    top: 96px;
+    border: 1px solid var(--border-l1);
+    border-radius: 9px;
+    background: var(--bg-layer-2);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .dsh-tg-orig-box {
+    border: 1px solid var(--border-l2);
+    border-radius: 6px;
+    background: var(--bg-layer-1);
+    padding: 8px 9px;
+    font-size: 11.5px;
+    color: var(--text-2);
+    max-height: 120px;
+    overflow: auto;
+    line-height: 1.5;
+  }
+
+  /* Catalog preview box */
+  .dsh-tg-preview-box {
+    border: 1px solid var(--border-l1);
+    border-radius: 8px;
+    background: var(--bg-layer-2);
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text-2);
+    white-space: pre-wrap;
+    max-height: 180px;
+    overflow: auto;
+  }
+
+  /* Sticky float save bar */
+  .dsh-tg-float-bar {
+    position: sticky;
+    bottom: 10px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    border-radius: 9px;
+    background: var(--bg-layer-2);
+    border: 1px solid var(--border-l1);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+
+  .dsh-tg-empty {
+    padding: 24px 12px;
+    text-align: center;
+    color: var(--text-3);
+    border: 1px dashed var(--border-l2);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .dsh-tg-toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 90;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: #232323;
+    border: 1px solid var(--brand);
+    color: var(--text-1);
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  }
+  .row-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+  mark.hl {
+    background: rgba(224, 123, 85, 0.3);
+    color: var(--text-1);
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+</style>
+</head>
+<body>
+
+<div class="review-shell">
+  <div class="review-shell-inner">
+    <div class="review-top">
+      <div class="review-title">
+        <span>三视图 UI 统一与搜索工具 · 原型方案评审</span>
+        <span class="review-tag">可交互 Demo</span>
+      </div>
+      <div class="proposal-tabs" role="tablist" aria-label="切换原型方案">
+        <button class="proposal-tab" role="tab" data-proposal="A" aria-selected="true">方案 A · 单行折叠 + 轻配置条（推荐）</button>
+        <button class="proposal-tab" role="tab" data-proposal="B" aria-selected="false">方案 B · 轻量直编 + 设置抽屉</button>
+        <button class="proposal-tab" role="tab" data-proposal="C" aria-selected="false">方案 C · 紧凑列表 + 聚焦编辑抽屉</button>
+      </div>
+    </div>
+    <div class="proposal-desc" id="proposalDesc"></div>
+  </div>
+</div>
+
+<div class="dsh-stage" id="stage">
+  <!-- Subnav header (exact match to screenshot) -->
+  <div class="dsh-tg-subnav">
+    <div class="dsh-tg-subtabs" role="tablist" aria-label="子视图">
+      <button class="dsh-tg-subtab" role="tab" data-tab="policy" aria-selected="true">工具列表</button>
+      <button class="dsh-tg-subtab" role="tab" data-tab="slim" aria-selected="false">精简描述（<span id="slimCount">8</span>）</button>
+      <button class="dsh-tg-subtab" role="tab" data-tab="summaries" aria-selected="false">按需目录（<span id="sumCount">7</span>）</button>
+    </div>
+    <div class="dsh-tg-subnav-metrics">
+      <div class="dsh-tg-subnav-metrics-line">
+        常驻 <strong>1.3 万字</strong> · 节省 <strong>78%</strong>
+        <button class="dsh-tg-linkbtn" type="button" onclick="showToast('跳转至「统计」总览视图')">查看统计 →</button>
+      </div>
+      <div class="dsh-tg-subnav-metrics-sub">
+        常驻 <strong>18 / 58 项</strong>（含精简 7）· 精简省 2169 字 · 按需 <strong>40</strong> · 禁用 <strong>0</strong> · 内置 <strong>18</strong>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active pane container -->
+  <div id="paneRoot"></div>
+</div>
+
+<div id="toastRoot"></div>
+
+<script>
+const PROPOSAL_META = {
+  A: {
+    summary: '<strong>核心思路：</strong>三视图统一采用「工具列表」同款表头 + 紧凑单行 + 按簇折叠；低频参数压成工具栏下方 1 行轻配置条。点击任意行就地展开编辑器（支持一键展开全部）。',
+    tradeoff: '视觉统一性最高 · 长列表扫读最快 · 修改单条需多点 1 次展开'
+  },
+  B: {
+    summary: '<strong>核心思路：</strong>把低频参数收进工具栏最右侧「⚙ 设置」折叠面板（默认首屏直接见列表）；列表保留按簇折叠，簇内每条工具默认轻量直接展开 2 行输入框（去掉外层独立卡片）。',
+    tradeoff: '首屏最干净 · 零点击直接批量改文案 · 同屏展示条数较少'
+  },
+  C: {
+    summary: '<strong>核心思路：</strong>左侧列表与「工具列表」100% 像素级统一，点击任意工具在右侧聚焦面板编辑，可直接对照「原工具描述」撰写文案，并支持「上一条 / 下一条」连续审阅。',
+    tradeoff: '支持原文对照 · 连续审阅不跳动 · 窄屏需自动折回上下布局'
+  }
+};
+
+// Mock dataset reflecting real DSH tools & clusters
+const CLUSTERS = [
+  { id: 'builtin', name: '内置工具', defaultHint: '常用文件读写、终端命令与代码检索能力' },
+  { id: 'browser', name: '浏览器与网页', defaultHint: '需要访问网页、截图或操作页面元素时加载' },
+  { id: 'mcp-feishu', name: 'MCP · 飞书文档', defaultHint: '需要读写飞书云文档、多维表格或发消息时加载' },
+  { id: 'mcp-github', name: 'MCP · GitHub', defaultHint: '需要查询 Issue、PR 或仓库提交历史时加载' }
+];
+
+const TOOLS = [
+  {
+    name: 'read_file', cluster: 'builtin', chars: 1840, rate: 0.92, state: 'slim',
+    slimEligible: true, slimStatus: 'ready', origDescChars: 980,
+    origDesc: '读取本地文件内容。支持指定起始行与结束行分页读取大文件，避免一次性输出过多内容污染上下文。支持文本、图片与 PDF 文件，路径必须为绝对路径。',
+    slimText: '按行范围读取本地文本/图片/PDF 文件（需绝对路径）。',
+    sumText: '读取指定行范围的本地文件。', sumFactory: '读取指定行范围的本地文件。'
+  },
+  {
+    name: 'run_command', cluster: 'builtin', chars: 2680, rate: 0.88, state: 'slim',
+    slimEligible: true, slimStatus: 'missing', pendingSlim: true, origDescChars: 1420,
+    origDesc: '在工作区执行 Shell 命令。每次调用为独立会话，工作目录与环境变量不跨次持久。支持设置超时与后台守护进程模式，适用于编译、运行测试、git 操作与脚本执行。',
+    slimText: '',
+    sumText: '在独立 Shell 中执行终端命令并捕获输出。', sumFactory: '在独立 Shell 中执行终端命令并捕获输出。'
+  },
+  {
+    name: 'edit_file', cluster: 'builtin', chars: 2150, rate: 0.81, state: 'resident',
+    slimEligible: true, slimStatus: 'missing', origDescChars: 1120,
+    origDesc: '基于精确文本匹配替换已有文件的局部内容。支持单处替换或单次调用批量多处替换；若任意一处目标文本未命中则整体不落盘，确保修改原子性。',
+    slimText: '',
+    sumText: '按精确文本匹配局部替换文件内容。', sumFactory: '按精确文本匹配局部替换文件内容。'
+  },
+  {
+    name: 'search_web', cluster: 'browser', chars: 1490, rate: 0.45, state: 'slim',
+    slimEligible: true, slimStatus: 'stale', origDescChars: 760,
+    origDesc: '执行实时网页搜索并返回带来源链接的摘要结果。可选指定优先域名范围，适用于检索最新文档、版本变更、错误排查与外部事实核验。',
+    slimText: '实时搜索网页并返回摘要与引用链接。',
+    sumText: '执行联网搜索并返回带引用的摘要。', sumFactory: '执行联网搜索并返回带引用的摘要。'
+  },
+  {
+    name: 'browser_navigate', cluster: 'browser', chars: 1920, rate: 0.22, state: 'deferred',
+    slimEligible: true, slimStatus: 'missing', origDescChars: 840,
+    origDesc: '在内置浏览器中打开指定 URL 或执行前进、后退、刷新操作，等待页面主文档加载完成后返回当前标题与可视状态。',
+    slimText: '',
+    sumText: '在浏览器中导航到指定 URL 或刷新页面。', sumFactory: '打开指定 URL。'
+  },
+  {
+    name: 'browser_screenshot', cluster: 'browser', chars: 1640, rate: 0.18, state: 'deferred',
+    slimEligible: true, slimStatus: 'missing', origDescChars: 680,
+    origDesc: '截取当前浏览器视口或整页截图，保存为 PNG 文件供视觉核验与界面排障使用。',
+    slimText: '',
+    sumText: '截取当前页面视口或整页 PNG 截图。', sumFactory: '截取当前页面视口或整页 PNG 截图。'
+  },
+  {
+    name: 'feishu_doc_read', cluster: 'mcp-feishu', chars: 2410, rate: 0.15, state: 'deferred',
+    slimEligible: true, slimStatus: 'ready', origDescChars: 1180,
+    origDesc: '根据飞书云文档 URL 或 document_id 读取文档正文、标题层级与基础元信息，返回结构化 Markdown 文本。',
+    slimText: '按文档 ID 或链接读取飞书云文档为 Markdown。',
+    sumText: '读取飞书云文档正文并转为 Markdown。', sumFactory: '读取飞书云文档内容。'
+  },
+  {
+    name: 'feishu_bitable_query', cluster: 'mcp-feishu', chars: 3120, rate: 0.08, state: 'deferred',
+    slimEligible: true, slimStatus: 'missing', origDescChars: 1580,
+    origDesc: '查询飞书多维表格数据表记录，支持按视图、筛选条件表达式与字段排序分页拉取，返回记录列表与字段映射。',
+    slimText: '',
+    sumText: '按条件筛选并分页查询飞书多维表格记录。', sumFactory: '查询飞书多维表格记录。'
+  },
+  {
+    name: 'feishu_send_message', cluster: 'mcp-feishu', chars: 2290, rate: 0.05, state: 'deferred',
+    slimEligible: false, slimStatus: 'missing', origDescChars: 920,
+    origDesc: '向指定飞书群聊或个人发送文本、富文本或卡片消息。',
+    slimText: '',
+    sumText: '向飞书群聊或个人发送文本/卡片消息。', sumFactory: '向飞书群聊或个人发送文本/卡片消息。'
+  },
+  {
+    name: 'github_list_prs', cluster: 'mcp-github', chars: 2050, rate: 0.12, state: 'deferred',
+    slimEligible: true, slimStatus: 'missing', origDescChars: 910,
+    origDesc: '列出指定 GitHub 仓库的 Pull Requests，支持按状态（open/closed/all）、目标分支与标签过滤，返回标题、作者与审查状态。',
+    slimText: '',
+    sumText: '按状态与分支筛选列出 GitHub 仓库 PR。', sumFactory: '列出 GitHub 仓库 Pull Requests。'
+  },
+  {
+    name: 'github_get_issue', cluster: 'mcp-github', chars: 1780, rate: 0.09, state: 'deferred',
+    slimEligible: true, slimStatus: 'ready', origDescChars: 740,
+    origDesc: '获取单个 GitHub Issue 的详细正文、标签、指派人与评论时间线。',
+    slimText: '读取指定 GitHub Issue 正文与评论。',
+    sumText: '获取单个 GitHub Issue 详情与评论。', sumFactory: '获取单个 GitHub Issue 详情与评论。'
+  }
+];
+
+// App state
+const state = {
+  proposal: 'A',
+  tab: 'policy',
+  // Independent search & filter per tab (Decision 2 & 3)
+  search: { policy: '', slim: '', summaries: '' },
+  filter: { policy: 'all', slim: 'all', summaries: 'all' },
+  collapsed: { policy: {}, slim: {}, summaries: {} },
+  // Slim settings & local drafts
+  slimCap: 400,
+  slimDrafts: Object.fromEntries(TOOLS.map(t => [t.name, t.slimText])),
+  slimSaved: Object.fromEntries(TOOLS.map(t => [t.name, t.slimText])),
+  slimExpandedA: { run_command: true },
+  slimSettingsOpen: false,
+  slimSelectedC: 'run_command',
+  // Summary settings & local drafts
+  sumTier: 'standard',
+  sumModel: 'deepseek/deepseek-chat',
+  sumPreviewOpen: false,
+  sumSettingsOpen: false,
+  sumDrafts: Object.fromEntries(TOOLS.map(t => [t.name, t.sumText])),
+  sumSaved: Object.fromEntries(TOOLS.map(t => [t.name, t.sumText])),
+  clusterHints: Object.fromEntries(CLUSTERS.map(c => [c.id, c.defaultHint])),
+  clusterHintsSaved: Object.fromEntries(CLUSTERS.map(c => [c.id, c.defaultHint])),
+  sumExpandedA: { browser_navigate: true },
+  sumSelectedC: 'browser_navigate',
+  // Policy dirty tracking
+  policySaved: Object.fromEntries(TOOLS.map(t => [t.name, t.state])),
+  policyDraft: Object.fromEntries(TOOLS.map(t => [t.name, t.state])),
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function highlight(text, q) {
+  const safe = esc(text);
+  const trimmed = (q || '').trim();
+  if (!trimmed) return safe;
+  const escapedQ = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return safe.replace(new RegExp(`(${escapedQ})`, 'gi'), '<mark class="hl">$1</mark>');
+}
+
+function cpLen(s) { return Array.from(String(s || '').trim()).length; }
+
+function showToast(msg) {
+  const root = document.getElementById('toastRoot');
+  root.innerHTML = `<div class="dsh-tg-toast">${esc(msg)}</div>`;
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => { root.innerHTML = ''; }, 2400);
+}
+
+function isPolicyDirty() {
+  return TOOLS.some(t => state.policyDraft[t.name] !== state.policySaved[t.name]);
+}
+
+function isSumDirty() {
+  const deferred = TOOLS.filter(t => state.policySaved[t.name] === 'deferred');
+  return deferred.some(t => (state.sumDrafts[t.name] || '').trim() !== (state.sumSaved[t.name] || '').trim())
+    || CLUSTERS.some(c => (state.clusterHints[c.id] || '').trim() !== (state.clusterHintsSaved[c.id] || '').trim());
+}
+
+function getPendingSlimTools() {
+  return TOOLS.filter(t => t.slimEligible && state.policyDraft[t.name] === 'slim' && t.slimStatus !== 'ready');
+}
+
+function matchesSearch(tool, clusterName, q, extraText) {
+  const term = (q || '').trim().toLowerCase();
+  if (!term) return true;
+  return tool.name.toLowerCase().includes(term)
+    || clusterName.toLowerCase().includes(term)
+    || (extraText || '').toLowerCase().includes(term)
+    || (tool.origDesc || '').toLowerCase().includes(term);
+}
+
+function renderSearchBox(tab, placeholder) {
+  const val = state.search[tab] || '';
+  return `
+    <div class="dsh-tg-search-wrap">
+      <span class="dsh-tg-search-icon" aria-hidden="true">⌕</span>
+      <input class="dsh-tg-search-input" type="text" data-search="${tab}" value="${esc(val)}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" />
+      ${val ? `<button class="dsh-tg-search-clear" type="button" data-clear-search="${tab}" title="清除搜索">×</button>` : ''}
+    </div>
+  `;
+}
+
+// ==================== POLICY VIEW ====================
+function renderPolicyView() {
+  const q = state.search.policy;
+  const f = state.filter.policy;
+  const groups = CLUSTERS.map(c => {
+    const items = TOOLS.filter(t => {
+      if (t.cluster !== c.id) return false;
+      const st = state.policyDraft[t.name];
+      if (f !== 'all' && f !== 'configured' && st !== f) return false;
+      if (f === 'configured' && st === 'resident') return false;
+      return matchesSearch(t, c.name, q, t.slimText || t.sumText);
+    });
+    return { ...c, items };
+  }).filter(g => g.items.length > 0);
+
+  const dirty = isPolicyDirty();
+
+  return `
+    <div class="dsh-tg-pane">
+      <div class="dsh-tg-toolbar">
+        ${renderSearchBox('policy', '搜索工具名、簇名或描述…')}
+        <select class="dsh-tg-select" data-filter="policy" aria-label="按状态筛选">
+          <option value="all" ${f === 'all' ? 'selected' : ''}>全部</option>
+          <option value="resident" ${f === 'resident' ? 'selected' : ''}>常驻</option>
+          <option value="slim" ${f === 'slim' ? 'selected' : ''}>精简</option>
+          <option value="deferred" ${f === 'deferred' ? 'selected' : ''}>按需</option>
+          <option value="disabled" ${f === 'disabled' ? 'selected' : ''}>禁用</option>
+          <option value="configured" ${f === 'configured' ? 'selected' : ''}>已配置</option>
+        </select>
+        <button class="dsh-tg-btn" type="button" onclick="applyRecommend()">套用推荐</button>
+        <button class="dsh-tg-btn" type="button" onclick="allResident()">全设为常驻</button>
+      </div>
+
+      <div class="dsh-tg-col-bar grid-policy">
+        <span>工具</span>
+        <span style="text-align:right">字符</span>
+        <span style="text-align:right">使用率</span>
+        <span style="text-align:right">状态</span>
+        <span style="text-align:right">加载方式</span>
+      </div>
+
+      <div class="dsh-tg-cluster-list">
+        ${groups.length === 0 ? `<div class="dsh-tg-empty">没有匹配「${esc(q)}」的工具。</div>` : groups.map(g => {
+          const isCollapsed = !q.trim() && state.collapsed.policy[g.id] === true;
+          return `
+            <div class="dsh-tg-cluster">
+              <div class="dsh-tg-cluster-head">
+                <button class="dsh-tg-cluster-toggle" type="button" data-toggle-cluster="policy:${g.id}">
+                  <span>${isCollapsed ? '▸' : '▾'}</span>
+                  <span>${highlight(g.name, q)}</span>
+                  <span class="dsh-tg-dim">${g.items.length} 个</span>
+                </button>
+              </div>
+              ${isCollapsed ? '' : g.items.map(t => {
+                const st = state.policyDraft[t.name];
+                const pending = st === 'slim' && t.slimStatus !== 'ready';
+                return `
+                  <div class="dsh-tg-row grid-policy">
+                    <div class="dsh-tg-ellipsis" style="display:flex;align-items:center;gap:6px">
+                      <span class="dsh-tg-mono dsh-tg-ellipsis">${highlight(t.name, q)}</span>
+                      ${t.slimStatus === 'stale' ? `<span class="dsh-tg-dim" style="color:var(--warn)">精简已陈旧</span>` : ''}
+                    </div>
+                    <span class="dsh-tg-num">${t.chars}</span>
+                    <span class="dsh-tg-num">${Math.round(t.rate * 100)}%</span>
+                    <div style="display:flex;justify-content:flex-end">
+                      ${pending ? `<button class="dsh-tg-badge warn" style="cursor:pointer" type="button" onclick="jumpToPendingSlim('${t.name}')">待补文案 →</button>` : ''}
+                    </div>
+                    <div class="dsh-tg-seg" style="justify-self:end">
+                      ${[['resident','常驻'],['slim','精简'],['deferred','按需'],['disabled','禁用']].map(([k, lbl]) => `
+                        <button class="dsh-tg-seg-btn" type="button" aria-pressed="${st === k}" ${k === 'slim' && !t.slimEligible ? 'disabled' : ''} onclick="setToolPolicy('${t.name}','${k}')">${lbl}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      ${dirty ? `
+        <div class="dsh-tg-float-bar">
+          <span class="dsh-tg-dim"><span class="dsh-tg-dirty-dot"></span> 工具列表有未保存改动</span>
+          <div class="row-actions">
+            <button class="dsh-tg-btn" type="button" onclick="discardPolicy()">放弃</button>
+            <button class="dsh-tg-btn dsh-tg-btn-primary" type="button" onclick="savePolicy()">保存配置</button>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+// ==================== SLIM VIEW ====================
+function getSlimFilteredGroups() {
+  const q = state.search.slim;
+  const f = state.filter.slim;
+  const pendingSet = new Set(getPendingSlimTools().map(t => t.name));
+  return CLUSTERS.map(c => {
+    const items = TOOLS.filter(t => {
+      if (t.cluster !== c.id || !t.slimEligible) return false;
+      if (f === 'pending' && !pendingSet.has(t.name)) return false;
+      if (f === 'recommend' && t.origDescChars < 600) return false;
+      if (f === 'ready' && t.slimStatus !== 'ready') return false;
+      if (f === 'stale' && t.slimStatus !== 'stale') return false;
+      return matchesSearch(t, c.name, q, state.slimDrafts[t.name]);
+    });
+    return { ...c, items };
+  }).filter(g => g.items.length > 0);
+}
+
+function slimBadgeHtml(t) {
+  if (t.slimStatus === 'ready') return `<span class="dsh-tg-badge ok">已就绪</span>`;
+  if (t.slimStatus === 'stale') return `<span class="dsh-tg-badge warn">原文已变更</span>`;
+  return `<span class="dsh-tg-badge">待编写</span>`;
+}
+
+function renderSlimView() {
+  const q = state.search.slim;
+  const f = state.filter.slim;
+  const p = state.proposal;
+  const pendingTools = getPendingSlimTools();
+  const groups = getSlimFilteredGroups();
+  const visibleTools = groups.flatMap(g => g.items);
+  const draftableCount = visibleTools.filter(t => t.slimStatus !== 'ready').length;
+  const savableCount = visibleTools.filter(t => cpLen(state.slimDrafts[t.name]) > 0 && cpLen(state.slimDrafts[t.name]) <= state.slimCap && state.slimDrafts[t.name] !== state.slimSaved[t.name]).length;
+
+  const toolbar = `
+    <div class="dsh-tg-toolbar">
+      ${renderSearchBox('slim', '搜索工具名、簇名或精简文案…')}
+      <select class="dsh-tg-select" data-filter="slim" aria-label="按精简状态筛选">
+        <option value="all" ${f === 'all' ? 'selected' : ''}>全部可遮蔽（${TOOLS.filter(t => t.slimEligible).length}）</option>
+        <option value="pending" ${f === 'pending' ? 'selected' : ''}>待补齐（${pendingTools.length}）</option>
+        <option value="recommend" ${f === 'recommend' ? 'selected' : ''}>可精简（≥600字）</option>
+        <option value="ready" ${f === 'ready' ? 'selected' : ''}>已有文案</option>
+        <option value="stale" ${f === 'stale' ? 'selected' : ''}>已陈旧</option>
+      </select>
+      <button class="dsh-tg-btn" type="button" ${draftableCount === 0 ? 'disabled' : ''} onclick="batchAiSlim()">批量 AI 起草（${draftableCount}）</button>
+      <button class="dsh-tg-btn ${savableCount > 0 ? 'dsh-tg-btn-primary' : ''}" type="button" ${savableCount === 0 ? 'disabled' : ''} onclick="saveAllSlim()">保存全部文案（${savableCount}）</button>
+      ${p !== 'A' ? `
+        <button class="dsh-tg-btn ${state.slimSettingsOpen ? 'dsh-tg-btn-active' : ''}" type="button" onclick="toggleSlimSettings()" title="设置单条精简字数上限">⚙ 上限 ${state.slimCap}</button>
+      ` : ''}
+    </div>
+  `;
+
+  const configStripA = `
+    <div class="dsh-tg-config-strip">
+      <div class="dsh-tg-config-group">
+        <span>单条上限</span>
+        <div class="dsh-tg-seg" role="group" aria-label="精简上限预设">
+          ${[200, 400, 600].map(cap => `
+            <button class="dsh-tg-seg-btn" type="button" aria-pressed="${state.slimCap === cap}" onclick="setSlimCap(${cap})">${cap}</button>
+          `).join('')}
+        </div>
+        <input class="dsh-tg-input-sm" type="number" style="width:62px" value="${state.slimCap}" min="80" max="1200" onchange="setSlimCap(Number(this.value))" aria-label="自定义上限" />
+        <span class="dsh-tg-dim">码点</span>
+      </div>
+      <div class="dsh-tg-config-group">
+        <span class="dsh-tg-dim">仅精简顶层 description，参数 Schema 100% 保持原样</span>
+        <span class="dsh-tg-vsep"></span>
+        <button class="dsh-tg-linkbtn" type="button" onclick="toggleExpandAllSlimA()">${Object.keys(state.slimExpandedA).length > 0 ? '全部收起' : '全部展开'}</button>
+      </div>
+    </div>
+  `;
+
+  const settingsDrawerBC = state.slimSettingsOpen ? `
+    <div class="dsh-tg-drawer-panel">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div class="dsh-tg-config-group">
+          <strong style="color:var(--text-1)">单条上限（码点）</strong>
+          <div class="dsh-tg-seg">
+            ${[200, 400, 600].map(cap => `
+              <button class="dsh-tg-seg-btn" type="button" aria-pressed="${state.slimCap === cap}" onclick="setSlimCap(${cap})">${cap}</button>
+            `).join('')}
+          </div>
+          <input class="dsh-tg-input-sm" type="number" style="width:68px" value="${state.slimCap}" min="80" max="1200" onchange="setSlimCap(Number(this.value))" />
+        </div>
+        <span class="dsh-tg-dim">仅优化顶层 description，参数 JSON Schema 不变</span>
+      </div>
+    </div>
+  ` : '';
+
+  const pendingNotice = pendingTools.length > 0 ? `
+    <div class="dsh-tg-notice">
+      <span>策略草稿中有 <strong>${pendingTools.length}</strong> 个工具已选「精简」但尚缺有效文案（${pendingTools.map(t => t.name).join('、')}）</span>
+      <div class="row-actions">
+        ${f !== 'pending' ? `<button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="setFilter('slim','pending')">仅看待补齐</button>` : ''}
+        <button class="dsh-tg-btn dsh-tg-btn-sm dsh-tg-btn-primary" type="button" onclick="showToast('已保存待补文案并提交策略')">保存文案并生效策略</button>
+      </div>
+    </div>
+  ` : '';
+
+  let bodyHtml = '';
+  if (groups.length === 0) {
+    bodyHtml = `<div class="dsh-tg-empty">当前筛选或搜索条件下没有匹配的精简工具。</div>`;
+  } else if (p === 'A') {
+    bodyHtml = `
+      <div class="dsh-tg-col-bar grid-slim-a">
+        <span>工具</span>
+        <span>精简描述预览（点击行就地编辑）</span>
+        <span style="text-align:right">字数 / 节省</span>
+        <span style="text-align:right">状态</span>
+        <span style="text-align:right">操作</span>
+      </div>
+      <div class="dsh-tg-cluster-list">
+        ${groups.map(g => {
+          const isCollapsed = !q.trim() && state.collapsed.slim[g.id] === true;
+          return `
+            <div class="dsh-tg-cluster">
+              <div class="dsh-tg-cluster-head">
+                <button class="dsh-tg-cluster-toggle" type="button" data-toggle-cluster="slim:${g.id}">
+                  <span>${isCollapsed ? '▸' : '▾'}</span>
+                  <span>${highlight(g.name, q)}</span>
+                  <span class="dsh-tg-dim">${g.items.length} 个</span>
+                </button>
+              </div>
+              ${isCollapsed ? '' : g.items.map(t => {
+                const val = state.slimDrafts[t.name] || '';
+                const len = cpLen(val);
+                const over = len > state.slimCap;
+                const savedPct = len > 0 ? Math.round(Math.max(0, t.origDescChars - len) / t.origDescChars * 100) : 0;
+                const expanded = !!state.slimExpandedA[t.name];
+                return `
+                  <div class="dsh-tg-row grid-slim-a is-clickable ${expanded ? 'is-selected' : ''}" onclick="toggleSlimRowA('${t.name}')">
+                    <span class="dsh-tg-mono dsh-tg-ellipsis">${highlight(t.name, q)}</span>
+                    <span class="dsh-tg-preview-text ${val ? '' : 'empty'}">${val ? highlight(val, q) : '暂无精简文案，点击展开编写或 AI 起草…'}</span>
+                    <span class="dsh-tg-num" style="color:${over ? 'var(--err)' : ''}">${len > 0 ? `${len}字 · 省${savedPct}%` : `原 ${t.origDescChars}字`}</span>
+                    <div style="display:flex;justify-content:flex-end">${slimBadgeHtml(t)}</div>
+                    <div class="row-actions" onclick="event.stopPropagation()">
+                      <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="aiDraftSlimOne('${t.name}')">AI 起草</button>
+                      <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="toggleSlimRowA('${t.name}')">${expanded ? '收起' : '编辑'}</button>
+                    </div>
+                  </div>
+                  ${expanded ? `
+                    <div class="dsh-tg-inline-editor">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span class="dsh-tg-dim">原顶层描述 ${t.origDescChars} 字（上限 ${state.slimCap} 码点）</span>
+                        <span class="dsh-tg-dim" style="color:${over ? 'var(--err)' : ''}">${len} / ${state.slimCap} 码点${len > 0 ? ` · 省 ${Math.max(0, t.origDescChars - len)} 字（${savedPct}%）` : ''}</span>
+                      </div>
+                      <textarea class="dsh-tg-textarea" rows="2" data-slim-input="${t.name}" placeholder="手动输入或点击「AI 起草」生成精简描述…">${esc(val)}</textarea>
+                      <div style="display:flex;justify-content:flex-end;gap:6px">
+                        ${state.slimSaved[t.name] ? `<button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="clearSlimOne('${t.name}')">清空</button>` : ''}
+                        <button class="dsh-tg-btn dsh-tg-btn-sm dsh-tg-btn-primary" type="button" ${len === 0 || over ? 'disabled' : ''} onclick="saveSlimOne('${t.name}')">保存文案</button>
+                      </div>
+                    </div>
+                  ` : ''}
+                `;
+              }).join('')}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (p === 'B') {
+    bodyHtml = `
+      <div class="dsh-tg-cluster-list">
+        ${groups.map(g => {
+          const isCollapsed = !q.trim() && state.collapsed.slim[g.id] === true;
+          return `
+            <div class="dsh-tg-cluster">
+              <div class="dsh-tg-cluster-head">
+                <button class="dsh-tg-cluster-toggle" type="button" data-toggle-cluster="slim:${g.id}">
+                  <span>${isCollapsed ? '▸' : '▾'}</span>
+                  <span>${highlight(g.name, q)}</span>
+                  <span class="dsh-tg-dim">${g.items.length} 个</span>
+                </button>
+              </div>
+              ${isCollapsed ? '' : g.items.map(t => {
+                const val = state.slimDrafts[t.name] || '';
+                const len = cpLen(val);
+                const over = len > state.slimCap;
+                const savedPct = len > 0 ? Math.round(Math.max(0, t.origDescChars - len) / t.origDescChars * 100) : 0;
+                return `
+                  <div class="dsh-tg-b-row">
+                    <div class="dsh-tg-b-head">
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span class="dsh-tg-mono">${highlight(t.name, q)}</span>
+                        ${slimBadgeHtml(t)}
+                        <span class="dsh-tg-dim" style="color:${over ? 'var(--err)' : ''}">原 ${t.origDescChars} 字 → ${len}/${state.slimCap}${len > 0 ? `（省 ${savedPct}%）` : ''}</span>
+                      </div>
+                      <div class="row-actions">
+                        <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="aiDraftSlimOne('${t.name}')">AI 起草</button>
+                        ${state.slimSaved[t.name] ? `<button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="clearSlimOne('${t.name}')">清空</button>` : ''}
+                        <button class="dsh-tg-btn dsh-tg-btn-sm dsh-tg-btn-primary" type="button" ${len === 0 || over ? 'disabled' : ''} onclick="saveSlimOne('${t.name}')">保存文案</button>
+                      </div>
+                    </div>
+                    <textarea class="dsh-tg-textarea" rows="2" data-slim-input="${t.name}" placeholder="手动输入或点击「AI 起草」生成精简描述（上限 ${state.slimCap} 码点）…">${esc(val)}</textarea>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else {
+    // Proposal C: Split workbench
+    const currentTool = visibleTools.find(t => t.name === state.slimSelectedC) || visibleTools[0];
+    state.slimSelectedC = currentTool.name;
+    const idx = visibleTools.findIndex(t => t.name === currentTool.name);
+    const val = state.slimDrafts[currentTool.name] || '';
+    const len = cpLen(val);
+    const over = len > state.slimCap;
+    const savedPct = len > 0 ? Math.round(Math.max(0, currentTool.origDescChars - len) / currentTool.origDescChars * 100) : 0;
+
+    bodyHtml = `
+      <div class="dsh-tg-split">
+        <div class="dsh-tg-cluster-list">
+          <div class="dsh-tg-col-bar grid-slim-c">
+            <span>工具</span>
+            <span style="text-align:right">字数</span>
+            <span style="text-align:right">状态</span>
+          </div>
+          ${groups.map(g => {
+            const isCollapsed = !q.trim() && state.collapsed.slim[g.id] === true;
+            return `
+              <div class="dsh-tg-cluster">
+                <div class="dsh-tg-cluster-head">
+                  <button class="dsh-tg-cluster-toggle" type="button" data-toggle-cluster="slim:${g.id}">
+                    <span>${isCollapsed ? '▸' : '▾'}</span>
+                    <span>${highlight(g.name, q)}</span>
+                    <span class="dsh-tg-dim">${g.items.length} 个</span>
+                  </button>
+                </div>
+                ${isCollapsed ? '' : g.items.map(t => {
+                  const tLen = cpLen(state.slimDrafts[t.name]);
+                  return `
+                    <div class="dsh-tg-row grid-slim-c is-clickable ${t.name === currentTool.name ? 'is-selected' : ''}" onclick="selectSlimC('${t.name}')">
+                      <span class="dsh-tg-mono dsh-tg-ellipsis">${highlight(t.name, q)}</span>
+                      <span class="dsh-tg-num">${tLen > 0 ? `${tLen}字` : `原${t.origDescChars}`}</span>
+                      <div style="display:flex;justify-content:flex-end">${slimBadgeHtml(t)}</div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="dsh-tg-inspector">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <span class="dsh-tg-mono" style="font-weight:600">${esc(currentTool.name)}</span>
+            <div class="row-actions">
+              <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" ${idx <= 0 ? 'disabled' : ''} onclick="stepSlimC(-1)">↑ 上一条</button>
+              <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" ${idx >= visibleTools.length - 1 ? 'disabled' : ''} onclick="stepSlimC(1)">↓ 下一条</button>
+            </div>
+          </div>
+          <div>
+            <div class="dsh-tg-dim" style="margin-bottom:4px">上游原顶层描述（${currentTool.origDescChars} 字，对照参考）</div>
+            <div class="dsh-tg-orig-box">${esc(currentTool.origDesc)}</div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+              <span class="dsh-tg-dim">精简描述</span>
+              <span class="dsh-tg-dim" style="color:${over ? 'var(--err)' : ''}">${len} / ${state.slimCap} 码点${len > 0 ? ` · 省 ${savedPct}%` : ''}</span>
+            </div>
+            <textarea class="dsh-tg-textarea" rows="4" data-slim-input="${currentTool.name}" placeholder="对照上方原文输入精简描述，或点击 AI 起草…">${esc(val)}</textarea>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:6px">
+            <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="aiDraftSlimOne('${currentTool.name}')">AI 起草</button>
+            <div class="row-actions">
+              ${state.slimSaved[currentTool.name] ? `<button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="clearSlimOne('${currentTool.name}')">清空</button>` : ''}
+              <button class="dsh-tg-btn dsh-tg-btn-sm dsh-tg-btn-primary" type="button" ${len === 0 || over ? 'disabled' : ''} onclick="saveSlimOne('${currentTool.name}')">保存文案</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="dsh-tg-pane">
+      ${toolbar}
+      ${p === 'A' ? configStripA : settingsDrawerBC}
+      ${pendingNotice}
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+// ==================== SUMMARIES VIEW ====================
+function getSumFilteredGroups() {
+  const q = state.search.summaries;
+  const f = state.filter.summaries;
+  return CLUSTERS.map(c => {
+    const items = TOOLS.filter(t => {
+      if (t.cluster !== c.id || state.policySaved[t.name] !== 'deferred') return false;
+      const cur = (state.sumDrafts[t.name] || '').trim();
+      const sav = (state.sumSaved[t.name] || '').trim();
+      const isOverridden = cur !== t.sumFactory.trim();
+      const isDirty = cur !== sav;
+      if (f === 'overridden' && !isOverridden) return false;
+      if (f === 'factory' && isOverridden) return false;
+      if (f === 'dirty' && !isDirty) return false;
+      return matchesSearch(t, c.name, q, cur + ' ' + (state.clusterHints[c.id] || ''));
+    });
+    return { ...c, items };
+  }).filter(g => g.items.length > 0);
+}
+
+function renderCatalogPreviewText() {
+  return CLUSTERS.map(c => {
+    const items = TOOLS.filter(t => t.cluster === c.id && state.policySaved[t.name] === 'deferred');
+    if (items.length === 0) return '';
+    return `## ${c.name} (${c.id})\n> ${state.clusterHints[c.id]}\n` + items.map(t => `- \`${t.name}\`: ${state.sumDrafts[t.name]}`).join('\n');
+  }).filter(Boolean).join('\n\n');
+}
+
+function renderSummaryView() {
+  const q = state.search.summaries;
+  const f = state.filter.summaries;
+  const p = state.proposal;
+  const groups = getSumFilteredGroups();
+  const visibleTools = groups.flatMap(g => g.items);
+  const dirty = isSumDirty();
+  const previewText = renderCatalogPreviewText();
+  const tierLabels = { compact: '精炼', standard: '标准', detailed: '详尽' };
+
+  const toolbar = `
+    <div class="dsh-tg-toolbar">
+      ${renderSearchBox('summaries', '搜索工具名、簇名或目录摘要…')}
+      <select class="dsh-tg-select" data-filter="summaries" aria-label="按目录状态筛选">
+        <option value="all" ${f === 'all' ? 'selected' : ''}>全部按需</option>
+        <option value="overridden" ${f === 'overridden' ? 'selected' : ''}>已覆盖</option>
+        <option value="factory" ${f === 'factory' ? 'selected' : ''}>出厂默认</option>
+        <option value="dirty" ${f === 'dirty' ? 'selected' : ''}>未保存改动</option>
+      </select>
+      <button class="dsh-tg-btn" type="button" onclick="draftAllSummaries()">生成草稿</button>
+      <button class="dsh-tg-btn" type="button" onclick="resetAllSummaries()">恢复出厂</button>
+      ${p !== 'A' ? `
+        <button class="dsh-tg-btn ${state.sumSettingsOpen ? 'dsh-tg-btn-active' : ''}" type="button" onclick="toggleSumSettings()">⚙ ${tierLabels[state.sumTier]} · 模型</button>
+      ` : ''}
+    </div>
+  `;
+
+  const configStripA = `
+    <div class="dsh-tg-config-strip">
+      <div class="dsh-tg-config-group">
+        <span>挡位</span>
+        <div class="dsh-tg-seg" role="group" aria-label="摘要挡位">
+          ${[['compact','精炼'],['standard','标准'],['detailed','详尽']].map(([k, lbl]) => `
+            <button class="dsh-tg-seg-btn" type="button" aria-pressed="${state.sumTier === k}" onclick="setSumTier('${k}')">${lbl}</button>
+          `).join('')}
+        </div>
+        <span class="dsh-tg-vsep"></span>
+        <span>起草模型</span>
+        <select class="dsh-tg-select" style="height:24px;font-size:11.5px" onchange="state.sumModel=this.value;showToast('起草模型已切换（立即生效）')">
+          <option value="deepseek/deepseek-chat" ${state.sumModel === 'deepseek/deepseek-chat' ? 'selected' : ''}>跟随默认（deepseek-chat）</option>
+          <option value="anthropic/claude-haiku" ${state.sumModel === 'anthropic/claude-haiku' ? 'selected' : ''}>claude-haiku</option>
+          <option value="openai/gpt-4o-mini" ${state.sumModel === 'openai/gpt-4o-mini' ? 'selected' : ''}>gpt-4o-mini</option>
+        </select>
+      </div>
+      <div class="dsh-tg-config-group">
+        <button class="dsh-tg-linkbtn" type="button" onclick="toggleSumPreview()">${state.sumPreviewOpen ? '收起预览' : `目录预览（${previewText.length} 字）`}</button>
+        <span class="dsh-tg-vsep"></span>
+        <button class="dsh-tg-linkbtn" type="button" onclick="toggleExpandAllSumA()">${Object.keys(state.sumExpandedA).length > 0 ? '全部收起' : '全部展开'}</button>
+      </div>
+    </div>
+  `;
+
+  const settingsDrawerBC = state.sumSettingsOpen ? `
+    <div class="dsh-tg-drawer-panel">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <div class="dsh-tg-config-group">
+          <strong style="color:var(--text-1)">摘要挡位</strong>
+          <div class="dsh-tg-seg">
+            ${[['compact','精炼 40字'],['standard','标准 60字'],['detailed','详尽 100字']].map(([k, lbl]) => `
+              <button class="dsh-tg-seg-btn" type="button" aria-pressed="${state.sumTier === k}" onclick="setSumTier('${k}')">${lbl}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="dsh-tg-config-group">
+          <strong style="color:var(--text-1)">起草模型</strong>
+          <select class="dsh-tg-select" style="height:26px" onchange="state.sumModel=this.value;showToast('起草模型已切换（立即生效）')">
+            <option value="deepseek/deepseek-chat" ${state.sumModel === 'deepseek/deepseek-chat' ? 'selected' : ''}>跟随默认（deepseek-chat）</option>
+            <option value="anthropic/claude-haiku" ${state.sumModel === 'anthropic/claude-haiku' ? 'selected' : ''}>claude-haiku</option>
+            <option value="openai/gpt-4o-mini" ${state.sumModel === 'openai/gpt-4o-mini' ? 'selected' : ''}>gpt-4o-mini</option>
+          </select>
+          <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="toggleSumPreview()">${state.sumPreviewOpen ? '隐藏目录预览' : `目录预览（${previewText.length}字）`}</button>
+        </div>
+      </div>
+    </div>
+  ` : '';
+
+  const previewHtml = state.sumPreviewOpen ? `<div class="dsh-tg-preview-box">${esc(previewText)}</div>` : '';
+
+  let bodyHtml = '';
+  if (groups.length === 0) {
+    bodyHtml = `<div class="dsh-tg-empty">当前筛选或搜索条件下没有匹配的按需目录条目。</div>`;
+  } else if (p === 'A') {
+    bodyHtml = `
+      <div class="dsh-tg-col-bar grid-sum-a">
+        <span>工具</span>
+        <span>目录摘要（点击行就地编辑）</span>
+        <span style="text-align:right">字数/来源</span>
+        <span style="text-align:right">操作</span>
+      </div>
+      <div class="dsh-tg-cluster-list">
+        ${groups.map(g => {
+          const isCollapsed = !q.trim() && state.collapsed.summaries[g.id] === true;
+          const hint = state.clusterHints[g.id] || '';
+          return `
+            <div class="dsh-tg-cluster">
+              <div class="dsh-tg-cluster-head">
+                <button class="dsh-tg-cluster-toggle" type="button" data-toggle-cluster="summaries:${g.id}">
+                  <span>${isCollapsed ? '▸' : '▾'}</span>
+                  <span>${highlight(g.name, q)}</span>
+                  <span class="dsh-tg-dim">${g.items.length} 项</span>
+                </button>
+                <span class="dsh-tg-dim">${hint.trim() !== g.defaultHint.trim() ? '导语已改' : '内置导语'}</span>
+              </div>
+              ${isCollapsed ? '' : `
+                <div class="dsh-tg-cluster-hint-bar">
+                  <span class="dsh-tg-dim" style="white-space:nowrap">簇导语</span>
+                  <input type="text" data-cluster-hint="${g.id}" value="${esc(hint)}" placeholder="填写何时加载该簇…" />
+                  <span class="dsh-tg-num">${cpLen(hint)}/80</span>
+                </div>
+                ${g.items.map(t => {
+                  const val = state.sumDrafts[t.name] || '';
+                  const isMod = val.trim() !== t.sumFactory.trim();
+                  const expanded = !!state.sumExpandedA[t.name];
+                  return `
+                    <div class="dsh-tg-row grid-sum-a is-clickable ${expanded ? 'is-selected' : ''}" onclick="toggleSumRowA('${t.name}')">
+                      <span class="dsh-tg-mono dsh-tg-ellipsis">${highlight(t.name, q)}</span>
+                      <span class="dsh-tg-preview-text">${highlight(val, q)}</span>
+                      <span class="dsh-tg-num">${cpLen(val)}/120 · ${isMod ? '已改' : '出厂'}</span>
+                      <div class="row-actions" onclick="event.stopPropagation()">
+                        <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="redraftSumOne('${t.name}')">重起草</button>
+                        <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="toggleSumRowA('${t.name}')">${expanded ? '收起' : '编辑'}</button>
+                      </div>
+                    </div>
+                    ${expanded ? `
+                      <div class="dsh-tg-inline-editor">
+                        <textarea class="dsh-tg-textarea" rows="2" data-sum-input="${t.name}">${esc(val)}</textarea>
+                        <div style="display:flex;justify-content:space-between;align-items:center">
+                          <span class="dsh-tg-dim">出厂摘要：${esc(t.sumFactory)}</span>
+                          <span class="dsh-tg-dim">${cpLen(val)} / 120 码点</span>
+                        </div>
+                      </div>
+                    ` : ''}
+                  `;
+                }).join('')}
+              `}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (p === 'B') {
+    bodyHtml = `
+      <div class="dsh-tg-cluster-list">
+        ${groups.map(g => {
+          const isCollapsed = !q.trim() && state.collapsed.summaries[g.id] === true;
+          const hint = state.clusterHints[g.id] || '';
+          return `
+            <div class="dsh-tg-cluster">
+              <div class="dsh-tg-cluster-head">
+                <button class="dsh-tg-cluster-toggle" type="button" data-toggle-cluster="summaries:${g.id}">
+                  <span>${isCollapsed ? '▸' : '▾'}</span>
+                  <span>${highlight(g.name, q)}</span>
+                  <span class="dsh-tg-dim">${g.items.length} 项</span>
+                </button>
+                <span class="dsh-tg-dim">${hint.trim() !== g.defaultHint.trim() ? '导语已改' : '内置导语'}</span>
+              </div>
+              ${isCollapsed ? '' : `
+                <div class="dsh-tg-cluster-hint-bar">
+                  <span class="dsh-tg-dim" style="white-space:nowrap">簇导语</span>
+                  <input type="text" data-cluster-hint="${g.id}" value="${esc(hint)}" />
+                  <span class="dsh-tg-num">${cpLen(hint)}/80</span>
+                </div>
+                ${g.items.map(t => {
+                  const val = state.sumDrafts[t.name] || '';
+                  const isMod = val.trim() !== t.sumFactory.trim();
+                  return `
+                    <div class="dsh-tg-b-row">
+                      <div class="dsh-tg-b-head">
+                        <div style="display:flex;align-items:center;gap:8px">
+                          <span class="dsh-tg-mono">${highlight(t.name, q)}</span>
+                          <span class="dsh-tg-badge ${isMod ? 'warn' : ''}">${isMod ? '已改' : '出厂'}</span>
+                          <span class="dsh-tg-dim">${cpLen(val)}/120</span>
+                        </div>
+                        <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="redraftSumOne('${t.name}')">重起草</button>
+                      </div>
+                      <textarea class="dsh-tg-textarea" rows="2" data-sum-input="${t.name}">${esc(val)}</textarea>
+                    </div>
+                  `;
+                }).join('')}
+              `}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else {
+    // Proposal C
+    const currentTool = visibleTools.find(t => t.name === state.sumSelectedC) || visibleTools[0];
+    state.sumSelectedC = currentTool.name;
+    const idx = visibleTools.findIndex(t => t.name === currentTool.name);
+    const val = state.sumDrafts[currentTool.name] || '';
+    const clusterObj = CLUSTERS.find(c => c.id === currentTool.cluster);
+
+    bodyHtml = `
+      <div class="dsh-tg-split">
+        <div class="dsh-tg-cluster-list">
+          <div class="dsh-tg-col-bar grid-sum-c">
+            <span>工具</span>
+            <span style="text-align:right">字数</span>
+            <span style="text-align:right">来源</span>
+          </div>
+          ${groups.map(g => {
+            const isCollapsed = !q.trim() && state.collapsed.summaries[g.id] === true;
+            return `
+              <div class="dsh-tg-cluster">
+                <div class="dsh-tg-cluster-head">
+                  <button class="dsh-tg-cluster-toggle" type="button" data-toggle-cluster="summaries:${g.id}">
+                    <span>${isCollapsed ? '▸' : '▾'}</span>
+                    <span>${highlight(g.name, q)}</span>
+                    <span class="dsh-tg-dim">${g.items.length} 项</span>
+                  </button>
+                </div>
+                ${isCollapsed ? '' : g.items.map(t => {
+                  const tVal = state.sumDrafts[t.name] || '';
+                  const isMod = tVal.trim() !== t.sumFactory.trim();
+                  return `
+                    <div class="dsh-tg-row grid-sum-c is-clickable ${t.name === currentTool.name ? 'is-selected' : ''}" onclick="selectSumC('${t.name}')">
+                      <span class="dsh-tg-mono dsh-tg-ellipsis">${highlight(t.name, q)}</span>
+                      <span class="dsh-tg-num">${cpLen(tVal)}/120</span>
+                      <div style="display:flex;justify-content:flex-end"><span class="dsh-tg-badge ${isMod ? 'warn' : ''}">${isMod ? '已改' : '出厂'}</span></div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="dsh-tg-inspector">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <span class="dsh-tg-mono" style="font-weight:600">${esc(currentTool.name)}</span>
+            <div class="row-actions">
+              <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" ${idx <= 0 ? 'disabled' : ''} onclick="stepSumC(-1)">↑ 上一条</button>
+              <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" ${idx >= visibleTools.length - 1 ? 'disabled' : ''} onclick="stepSumC(1)">↓ 下一条</button>
+            </div>
+          </div>
+          <div>
+            <div class="dsh-tg-dim" style="margin-bottom:4px">所属簇「${esc(clusterObj.name)}」导语</div>
+            <input class="dsh-tg-input-sm" style="width:100%;height:28px" type="text" data-cluster-hint="${clusterObj.id}" value="${esc(state.clusterHints[clusterObj.id] || '')}" />
+          </div>
+          <div>
+            <div class="dsh-tg-dim" style="margin-bottom:4px">原工具描述（对照参考）</div>
+            <div class="dsh-tg-orig-box">${esc(currentTool.origDesc)}</div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+              <span class="dsh-tg-dim">按需目录摘要</span>
+              <span class="dsh-tg-dim">${cpLen(val)} / 120 码点</span>
+            </div>
+            <textarea class="dsh-tg-textarea" rows="3" data-sum-input="${currentTool.name}">${esc(val)}</textarea>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <button class="dsh-tg-btn dsh-tg-btn-sm" type="button" onclick="redraftSumOne('${currentTool.name}')">重起草</button>
+            <button class="dsh-tg-linkbtn" type="button" onclick="toggleSumPreview()">${state.sumPreviewOpen ? '隐藏目录预览' : '查看目录预览'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="dsh-tg-pane">
+      ${toolbar}
+      ${p === 'A' ? configStripA : settingsDrawerBC}
+      ${previewHtml}
+      ${bodyHtml}
+      ${dirty ? `
+        <div class="dsh-tg-float-bar">
+          <span class="dsh-tg-dim"><span class="dsh-tg-dirty-dot"></span> 按需目录有未保存改动（新会话生效）</span>
+          <div class="row-actions">
+            <button class="dsh-tg-btn" type="button" onclick="discardSummaries()">放弃</button>
+            <button class="dsh-tg-btn dsh-tg-btn-primary" type="button" onclick="saveSummaries()">保存目录</button>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+// ==================== ACTIONS ====================
+function setToolPolicy(name, next) { state.policyDraft[name] = next; render(); }
+function applyRecommend() {
+  for (const t of TOOLS) state.policyDraft[t.name] = t.rate < 0.3 ? 'deferred' : 'resident';
+  showToast('已按使用率套用推荐策略');
+  render();
+}
+function allResident() {
+  for (const t of TOOLS) state.policyDraft[t.name] = 'resident';
+  showToast('已将全部工具设为常驻');
+  render();
+}
+function discardPolicy() { state.policyDraft = { ...state.policySaved }; render(); }
+function savePolicy() { state.policySaved = { ...state.policyDraft }; showToast('已保存工具列表策略'); render(); }
+function jumpToPendingSlim(name) {
+  state.tab = 'slim';
+  state.filter.slim = 'pending';
+  state.slimExpandedA[name] = true;
+  state.slimSelectedC = name;
+  render();
+}
+
+function setFilter(tab, val) { state.filter[tab] = val; render(); }
+function setSlimCap(cap) {
+  if (!Number.isFinite(cap) || cap < 80 || cap > 1200) return;
+  state.slimCap = Math.round(cap);
+  showToast(`精简描述单条上限已更新为 ${state.slimCap} 码点`);
+  render();
+}
+function toggleSlimSettings() { state.slimSettingsOpen = !state.slimSettingsOpen; render(); }
+function toggleSlimRowA(name) { state.slimExpandedA[name] = !state.slimExpandedA[name]; render(); }
+function toggleExpandAllSlimA() {
+  if (Object.keys(state.slimExpandedA).length > 0) {
+    state.slimExpandedA = {};
+  } else {
+    for (const t of TOOLS) if (t.slimEligible) state.slimExpandedA[t.name] = true;
+  }
+  render();
+}
+function selectSlimC(name) { state.slimSelectedC = name; render(); }
+function stepSlimC(delta) {
+  const list = getSlimFilteredGroups().flatMap(g => g.items);
+  const idx = list.findIndex(t => t.name === state.slimSelectedC);
+  const next = list[idx + delta];
+  if (next) { state.slimSelectedC = next.name; render(); }
+}
+function aiDraftSlimOne(name) {
+  const t = TOOLS.find(x => x.name === name);
+  state.slimDrafts[name] = `[AI 精简] ${t.origDesc.slice(0, 38)}…`;
+  showToast(`已为 ${name} 起草精简描述`);
+  render();
+}
+function batchAiSlim() {
+  const list = getSlimFilteredGroups().flatMap(g => g.items).filter(t => t.slimStatus !== 'ready');
+  for (const t of list) state.slimDrafts[t.name] = `[AI 精简] ${t.origDesc.slice(0, 38)}…`;
+  showToast(`已批量起草 ${list.length} 条精简描述`);
+  render();
+}
+function saveSlimOne(name) {
+  const t = TOOLS.find(x => x.name === name);
+  state.slimSaved[name] = state.slimDrafts[name];
+  t.slimStatus = 'ready';
+  showToast(`已保存「${name}」精简描述`);
+  render();
+}
+function clearSlimOne(name) {
+  const t = TOOLS.find(x => x.name === name);
+  state.slimDrafts[name] = '';
+  state.slimSaved[name] = '';
+  t.slimStatus = 'missing';
+  showToast(`已清空「${name}」精简描述`);
+  render();
+}
+function saveAllSlim() {
+  let n = 0;
+  for (const t of TOOLS) {
+    if (!t.slimEligible) continue;
+    const v = state.slimDrafts[t.name] || '';
+    if (cpLen(v) > 0 && cpLen(v) <= state.slimCap && v !== state.slimSaved[t.name]) {
+      state.slimSaved[t.name] = v;
+      t.slimStatus = 'ready';
+      n++;
+    }
+  }
+  showToast(`已批量保存 ${n} 条精简描述`);
+  render();
+}
+
+function setSumTier(tier) { state.sumTier = tier; showToast('摘要挡位已更新（下次起草生效）'); render(); }
+function toggleSumPreview() { state.sumPreviewOpen = !state.sumPreviewOpen; render(); }
+function toggleSumSettings() { state.sumSettingsOpen = !state.sumSettingsOpen; render(); }
+function toggleSumRowA(name) { state.sumExpandedA[name] = !state.sumExpandedA[name]; render(); }
+function toggleExpandAllSumA() {
+  if (Object.keys(state.sumExpandedA).length > 0) {
+    state.sumExpandedA = {};
+  } else {
+    for (const t of TOOLS) if (state.policySaved[t.name] === 'deferred') state.sumExpandedA[t.name] = true;
+  }
+  render();
+}
+function selectSumC(name) { state.sumSelectedC = name; render(); }
+function stepSumC(delta) {
+  const list = getSumFilteredGroups().flatMap(g => g.items);
+  const idx = list.findIndex(t => t.name === state.sumSelectedC);
+  const next = list[idx + delta];
+  if (next) { state.sumSelectedC = next.name; render(); }
+}
+function redraftSumOne(name) {
+  const t = TOOLS.find(x => x.name === name);
+  state.sumDrafts[name] = `[AI 摘要] ${t.origDesc.slice(0, 28)}。`;
+  showToast(`已重起草「${name}」目录摘要`);
+  render();
+}
+function draftAllSummaries() {
+  const list = getSumFilteredGroups().flatMap(g => g.items);
+  for (const t of list) state.sumDrafts[t.name] = `[AI 摘要] ${t.origDesc.slice(0, 28)}。`;
+  showToast(`已起草 ${list.length} 条目录摘要，确认后保存`);
+  render();
+}
+function resetAllSummaries() {
+  for (const t of TOOLS) state.sumDrafts[t.name] = t.sumFactory;
+  for (const c of CLUSTERS) state.clusterHints[c.id] = c.defaultHint;
+  showToast('已在草稿中恢复出厂摘要与默认簇导语');
+  render();
+}
+function discardSummaries() {
+  state.sumDrafts = { ...state.sumSaved };
+  state.clusterHints = { ...state.clusterHintsSaved };
+  render();
+}
+function saveSummaries() {
+  state.sumSaved = { ...state.sumDrafts };
+  state.clusterHintsSaved = { ...state.clusterHints };
+  showToast('已保存目录覆盖（新会话生效）');
+  render();
+}
+
+// ==================== RENDER & EVENT BINDING ====================
+function render(focusSelector, caretPos) {
+  const meta = PROPOSAL_META[state.proposal];
+  document.getElementById('proposalDesc').innerHTML = `<span>${meta.summary}</span><span class="dsh-tg-dim">${meta.tradeoff}</span>`;
+  document.getElementById('stage').className = state.proposal === 'C' ? 'dsh-stage wide-c' : 'dsh-stage';
+
+  document.querySelectorAll('.proposal-tab').forEach(btn => {
+    btn.setAttribute('aria-selected', String(btn.dataset.proposal === state.proposal));
+  });
+  document.querySelectorAll('.dsh-tg-subtab').forEach(btn => {
+    btn.setAttribute('aria-selected', String(btn.dataset.tab === state.tab));
+  });
+
+  document.getElementById('slimCount').textContent = TOOLS.filter(t => t.slimEligible).length;
+  document.getElementById('sumCount').textContent = TOOLS.filter(t => state.policySaved[t.name] === 'deferred').length;
+
+  const root = document.getElementById('paneRoot');
+  if (state.tab === 'policy') root.innerHTML = renderPolicyView();
+  else if (state.tab === 'slim') root.innerHTML = renderSlimView();
+  else root.innerHTML = renderSummaryView();
+
+  bindDynamicEvents();
+
+  if (focusSelector) {
+    const el = document.querySelector(focusSelector);
+    if (el) {
+      el.focus();
+      if (typeof caretPos === 'number' && typeof el.setSelectionRange === 'function') {
+        el.setSelectionRange(caretPos, caretPos);
+      }
+    }
+  }
+}
+
+function bindDynamicEvents() {
+  document.querySelectorAll('[data-search]').forEach(input => {
+    input.addEventListener('input', e => {
+      const tab = e.target.dataset.search;
+      const pos = e.target.selectionStart;
+      state.search[tab] = e.target.value;
+      render(`[data-search="${tab}"]`, pos);
+    });
+  });
+  document.querySelectorAll('[data-clear-search]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const tab = e.currentTarget.dataset.clearSearch;
+      state.search[tab] = '';
+      render(`[data-search="${tab}"]`, 0);
+    });
+  });
+  document.querySelectorAll('[data-filter]').forEach(sel => {
+    sel.addEventListener('change', e => {
+      state.filter[e.target.dataset.filter] = e.target.value;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-toggle-cluster]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const [tab, cid] = e.currentTarget.dataset.toggleCluster.split(':');
+      state.collapsed[tab][cid] = !state.collapsed[tab][cid];
+      render();
+    });
+  });
+  document.querySelectorAll('[data-slim-input]').forEach(ta => {
+    ta.addEventListener('input', e => {
+      const name = e.target.dataset.slimInput;
+      const pos = e.target.selectionStart;
+      state.slimDrafts[name] = e.target.value;
+      render(`[data-slim-input="${name}"]`, pos);
+    });
+  });
+  document.querySelectorAll('[data-sum-input]').forEach(ta => {
+    ta.addEventListener('input', e => {
+      const name = e.target.dataset.sumInput;
+      const pos = e.target.selectionStart;
+      state.sumDrafts[name] = e.target.value;
+      render(`[data-sum-input="${name}"]`, pos);
+    });
+  });
+  document.querySelectorAll('[data-cluster-hint]').forEach(inp => {
+    inp.addEventListener('input', e => {
+      const cid = e.target.dataset.clusterHint;
+      const pos = e.target.selectionStart;
+      state.clusterHints[cid] = e.target.value;
+      render(`[data-cluster-hint="${cid}"]`, pos);
+    });
+  });
+}
+
+document.querySelectorAll('.proposal-tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.proposal = btn.dataset.proposal;
+    render();
+  });
+});
+document.querySelectorAll('.dsh-tg-subtab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.tab = btn.dataset.tab;
+    render();
+  });
+});
+
+render();
+</script>
+</body>
+</html>

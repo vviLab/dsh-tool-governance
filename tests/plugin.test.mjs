@@ -17,7 +17,7 @@ function definition(name) {
   return { name, description: `desc of ${name}`, parameters: { type: 'object', properties: { q: { type: 'string' } } } };
 }
 
-function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
+function makeHost({ preset = 'standard', presets: customPresets, compositions, kind = 'native', realPtcRoot = false, exposeToolsLookup = false, strictOwnLayerCollisions = false, tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'tg-host-'));
   const dir = join(home, 'profiles', preset);
   const definitions = new Map(tools.map(name => [name, definition(name)]));
@@ -51,7 +51,8 @@ function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, t
   const sections = [];
   const routes = [];
   const agents = [];
-  const presets = [
+  let currentPreset = preset;
+  const presets = customPresets ?? [
     { id: 'standard', name: 'Standard', broken: false },
     { id: 'minimal', name: 'Minimal', broken: false },
   ];
@@ -146,6 +147,7 @@ function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, t
   const declaredBindings = (agent, step) => {
     const key = `${agent.id}:${step}`;
     if (!stepBindingsCache.has(key)) {
+      emit('step/start', { agent });
       stepBindingsCache.set(key, new Map(underlyingVisibleMap(agent)));
     }
     return stepBindingsCache.get(key);
@@ -187,6 +189,9 @@ function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, t
     getAll: () => [...agentVisible(agent)].map(name => ownOfAgent(agent.id).get(name) ?? defOf(name)).filter(Boolean),
     get: name => ownOfAgent(agent.id).get(name) ?? defOf(name),
     register: tool => {
+      if (strictOwnLayerCollisions && ownOfAgent(agent.id).has(tool.name)) {
+        throw new Error(`tool "${tool.name}" is already registered in this scope`);
+      }
       ownOfAgent(agent.id).set(tool.name, tool);
       emit('tools/change');
       return () => {
@@ -234,7 +239,7 @@ function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, t
           ? unscopedGet(name)
           : (ownOfAgent(scope.id).get(name) ?? (denyByAgent.get(scope.id)?.has(name) === true ? undefined : defOf(name))));
       },
-      ...(realPtcRoot ? {
+      ...(realPtcRoot || exposeToolsLookup ? {
         visible: scope => underlyingVisibleMap(scope),
         registered: (name, scope) => underlyingVisibleMap(scope).get(name),
         names: scope => underlyingNames(scope),
@@ -256,7 +261,8 @@ function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, t
     agents: { list: () => agents },
     agentPresets: {
       list: async () => presets,
-      composedPreset: () => preset,
+      composedPreset: () => currentPreset,
+      ...(compositions !== undefined ? { inspectCompositions: scope => (typeof compositions === 'function' ? compositions(scope) : compositions) } : {}),
       acquireScope: async id => {
         if (acquireFails) throw new Error('preset scope unavailable');
         return { key: { preset: narrowScope ? '__ptc_only__' : id }, [Symbol.asyncDispose]: async () => {} };
@@ -354,6 +360,12 @@ function makeHost({ preset = 'standard', kind = 'native', realPtcRoot = false, t
       }
       return current;
     },
+    emitStepStart(agent) {
+      emit('step/start', { agent });
+    },
+    setPreset(nextPreset) {
+      currentPreset = nextPreset;
+    },
     emit,
     dispose() {
       for (const dispose of [...extra.disposers].reverse()) {
@@ -410,6 +422,7 @@ test('passthrough registers neither loader nor mask and stays byte-identical', a
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.equal(host.definitions.has('tg_load_tools'), false);
     assert.equal(host.denyByAgent.has('a1'), false);
     assert.equal(host.catalog(agent), '');
@@ -444,6 +457,7 @@ test('governance masks deferred and disabled tools and advertises the catalog', 
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual(host.visibleNames(agent), ['edit', 'read', 'subagent', 'tg_load_tools', 'web_fetch']);
     const catalog = host.catalog(agent);
     assert.match(catalog, /workflow/);
@@ -687,6 +701,7 @@ test('a tools/change event never un-masks a deferred preset-scope tool', async (
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const before = host.catalog(agent);
     host.emit('tools/change');
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -705,6 +720,7 @@ test('the catalog text survives a description refresh on tools/change', async ()
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const before = host.catalog(agent);
     assert.match(before, /workflow/);
     host.definitions.get('workflow').description = 'a rewritten description that must not reach the catalog';
@@ -723,6 +739,7 @@ test('the loader unlocks a deferred tool and the catalog text stays identical', 
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const before = host.catalog(agent);
     assert.equal(host.visibleNames(agent).includes('workflow'), false);
     const result = await loader(host, agent).execute({ clusters: ['multi-agent'] }, { agent });
@@ -748,6 +765,7 @@ test('agent-layer tools stay visible even when the same name is configured defer
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['workflow']);
     assert.equal(host.visibleNames(agent).includes('workflow'), true);
   } finally {
@@ -763,6 +781,7 @@ test('a tool withheld by an upstream disclosure source is not masked again', asy
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(host.denyByAgent.has('a1'), false);
     assert.equal(host.catalog(agent).includes('workflow'), false);
@@ -784,6 +803,7 @@ test('an unconfigured tool withheld from the preset scope is reported as upstrea
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(host.denyByAgent.has('a1'), false);
     assert.equal(host.catalog(agent).includes('univer_execute'), false);
@@ -992,6 +1012,7 @@ test('the loader supports partial success and rejects unknown, disabled, and res
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const result = await loader(host, agent).execute({ names: ['read', 'ghost'] }, { agent });
     assert.equal(result.ok, false);
     assert.deepEqual(result.loaded, ['read']);
@@ -1016,6 +1037,7 @@ test('PTC governance denies configured bindings and never the program entry', as
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const deny = [...(host.denyByAgent.get('a1') ?? [])].sort();
     assert.deepEqual(deny, ['bash', 'workflow']);
     assert.equal(deny.includes('run_code'), false);
@@ -1047,6 +1069,7 @@ test('preset-only keeps the preset view and the explicit allow-list', async () =
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])].sort(), ['bash', 'subagent', 'workflow']);
     const assembly = {
@@ -1115,6 +1138,7 @@ test('a narrower preset-scope view does not replace the Agent view seed', async 
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['workflow']);
     assert.equal(host.catalog(agent).includes('workflow'), true);
   } finally {
@@ -1159,6 +1183,7 @@ test('a preset scope lease failure still masks from the Agent view', async () =>
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['workflow']);
     assert.equal(host.catalog(agent).includes('workflow'), true);
   } finally {
@@ -1297,6 +1322,7 @@ test('PUT /summaries persists overrides, freezes live catalogs, and restores the
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const route = host.routes[0];
     const before = host.catalog(agent);
     assert.equal(before.includes('自定义目录摘要'), false);
@@ -1392,6 +1418,7 @@ test('/state rows carry the factory summary even when a local override exists', 
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const route = host.routes[0];
 
     const readRow = async () => {
@@ -1812,6 +1839,7 @@ test('a save whose deny set is unchanged does not rebuild the mask', async () =>
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual(host.restrictCalls.at(-1).deny, ['workflow']);
     const baseline = host.restrictCalls.length;
 
@@ -1984,6 +2012,7 @@ test('governance over a preset that owns a loader warns and keeps both loaders',
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
 
     const response = fakeResponse();
     await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
@@ -2116,6 +2145,7 @@ test('a deferred tool group loses its static section and keeps it withdrawn afte
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const assembly = () => ({
       sections: [
         { name: 'persona', text: 'be brief', order: 1 },
@@ -2153,6 +2183,7 @@ test('a partially deferred group still withdraws its static section', async () =
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const out = await host.assemble({
       sections: [{ name: 'tool:jobs', text: 'kill jobs with job_kill', order: 10 }],
     });
@@ -2174,6 +2205,7 @@ test('preset-scope tools are never stale because a restricted view hides them', 
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     host.agents.splice(0, host.agents.length);
     host.emit('agent/disposed', { agent });
 
@@ -2398,6 +2430,7 @@ test('POST /initialize writes the whole policy once, backs up the previous file,
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const file = join(host.dir, 'tool-governance.json');
     const before = readFileSync(file, 'utf8');
     const response = fakeResponse();
@@ -2458,6 +2491,7 @@ test('a failed restrict keeps the previous mask and retries on tools/change', as
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
 
     host.failNextRestrict();
@@ -2498,6 +2532,7 @@ test('switching to an unwarmed preset installs its mask and a later passthrough 
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const presets = host.ctx.get('agentPresets');
     const originalList = presets.list;
     presets.list = async () => [...(await originalList()), { id: 'late', name: 'Late', broken: false }];
@@ -2529,6 +2564,7 @@ test('a missing restrict capability downgrades governance without a loader or ca
     delete host.ctx.get('tools').restrict;
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.equal(host.definitions.has('tg_load_tools'), false);
     assert.equal(host.catalog(agent), '');
     assert.equal(host.visibleNames(agent).includes('workflow'), true);
@@ -2582,6 +2618,7 @@ test('preset-only falls back to passthrough when the host has no declarative pre
     host.ctx.get = name => (name === 'agentPresets' ? undefined : originalGet(name));
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.equal(host.denyByAgent.has('a1'), false);
     assert.equal(host.visibleNames(agent).includes('bash'), true);
     assert.equal(host.visibleNames(agent).includes('workflow'), true);
@@ -2640,6 +2677,7 @@ test('cleaning a deleted preset re-applies its live agents immediately', async (
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
     const presets = host.ctx.get('agentPresets');
     presets.list = async () => [{ id: 'standard', name: 'Standard', broken: false }];
@@ -2711,6 +2749,7 @@ test('an unchanged deny signature still refreshes deferred metadata and the cata
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const loaded = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
     assert.equal(loaded.ok, true);
     assert.ok(host.catalog(agent).includes('workflow'));
@@ -2755,6 +2794,7 @@ test('a runtime permission change is reflected by the next state read and blocks
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
     const before = fakeResponse();
     await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), before);
@@ -2853,6 +2893,7 @@ test('tg_load_tools rolls back state.loaded and returns ok:false when restrict f
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...host.denyByAgent.get('a1')].sort(), ['web_fetch', 'workflow']);
 
     host.failNextRestrict();
@@ -2940,6 +2981,7 @@ test('plugin disposal detaches live Agents and removes masks and loaders', async
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
     assert.ok(host.loaderFor(agent) !== undefined);
 
@@ -2965,6 +3007,7 @@ test('switching presets clears everVisible so old preset-only tools are not kept
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
 
     // Switch session to minimal and remove alpha_only from presetExtra so minimal does not provide it.
@@ -3156,6 +3199,7 @@ test('a preset-scope deferred tool reports an effective fold and a separate load
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const read = async () => {
       const response = fakeResponse();
       await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), response);
@@ -3305,6 +3349,7 @@ test('tg_load_tools delivers withdrawn tool:* static guidance once on first unlo
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const assembled = await host.assemble({
       sections: [{ name: 'tool:jobs', text: 'Use job_list to inspect and job_kill to stop jobs.', order: 10 }],
     });
@@ -3350,6 +3395,7 @@ test('tg_load_tools delivers guidance read from the tool definition even when th
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     // No assemble pass ran for this Agent: the sections were never captured
     // by the waterfall listener.
     assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])].sort(), ['glob', 'grep']);
@@ -3376,6 +3422,7 @@ test('tg_load_tools unlocks a 25-tool MCP cluster in one call beyond MAX_LOAD_BA
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const result = await loader(host, agent).execute({ clusters: ['mcp:mega'] }, { agent });
     assert.equal(result.ok, true);
     assert.equal(result.loaded.length, 25);
@@ -3396,6 +3443,7 @@ test('tg_load_tools does not mark guidance delivered when restrict fails and del
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     await host.assemble({
       sections: [{ name: 'tool:jobs', text: 'Jobs guidance text.', order: 10 }],
     });
@@ -3483,6 +3531,7 @@ test('tools/change re-leases a preset scope only when its cache is missing', asy
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     await new Promise(resolve => setImmediate(resolve));
     const afterAttach = acquisitions;
     assert.equal(afterAttach >= 1, true, 'the attach path leases the scope at least once');
@@ -3512,6 +3561,7 @@ test('an external edit that corrupts a governing policy keeps the masks instead 
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])].sort(), ['bash', 'workflow']);
 
     writeFileSync(file, '{ not json');
@@ -3550,6 +3600,7 @@ test('a configured fold on an own-layer tool is reported as resident because res
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     // The tool stays callable: own-layer wins over the deny list.
     assert.equal(host.visibleNames(agent).includes('shadow_tool'), true);
     const response = fakeResponse();
@@ -3934,6 +3985,7 @@ test('tg_load_tools description prioritizes precise names loading and reserves c
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     const loaderDef = host.loaderFor(agent);
     assert.ok(loaderDef !== undefined, 'tg_load_tools must be registered');
     assert.match(loaderDef.description, /优先传入目标工具名（names，单批最多 20 项）精准加载/);
@@ -4041,6 +4093,7 @@ test('slim runtime shadowing unwraps origin, preserves schema and shared guidanc
 
       apply(host.ctx, {});
       const agent = await host.createAgentAsync('a1');
+      host.emitStepStart(agent);
       const shadowed = agent.ctx.tools.get('read', agent);
       assert.ok(shadowed !== undefined, `${kind}: shadowed read must be registered in agent scope`);
       assert.equal(shadowed.description, '精简读取文件。');
@@ -4081,6 +4134,7 @@ test('dynamic description getter tools are ineligible for slim and stale disk ha
 
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
 
     // Neither dynamic getter nor stale hash should be shadowed.
     assert.equal(agent.ctx.tools.get('read', agent).description, 'desc of read');
@@ -4184,6 +4238,7 @@ test('review regressions: /initialize enforces slim gate, onPresetSelected clear
 
     // 2. Switching preset from governance(slim) to passthrough clears old slim shadow.
     const agent = await host.createAgentAsync('a1');
+    host.emitStepStart(agent);
     assert.equal(agent.ctx.tools.get('read', agent).description, '精简 read。');
     host.emit('agent-preset/selected', agent.session.id, 'minimal');
     assert.equal(agent.ctx.tools.get('read', agent).description, 'desc of read');
@@ -4407,6 +4462,316 @@ test('real PTC root + presetScoped handles ownLayer exemption, upstreamHidden, a
     assert.equal(std.rows.find(r => r.name === 'agent_local')?.exempt, true);
     assert.equal(std.rows.find(r => r.name === 'subagent')?.upstream, true);
     assert.equal(std.rows.find(r => r.name === 'read')?.slimStatus, 'ready');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('claude-code capability table yields slim, keeps preset descriptions intact, and honors cold/warm slim gates', async () => {
+  const host = makeHost({
+    preset: 'claude-code',
+    presets: [
+      { id: 'standard', name: 'Standard', broken: false },
+      { id: 'claude-code', name: 'Claude Code', broken: false },
+    ],
+    compositions: [{ id: 'claude-code', modules: ['dsh-claude-preset'] }],
+    exposeToolsLookup: true,
+    strictOwnLayerCollisions: true,
+    tools: ['bash', 'read', 'edit', 'workflow', 'web_fetch'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        'claude-code': {
+          mode: 'governance',
+          tools: {
+            bash: 'slim',
+            read: 'deferred',
+            edit: 'disabled',
+            workflow: 'slim',
+            web_fetch: 'slim',
+          },
+        },
+      },
+    },
+  });
+  try {
+    const { createHash } = await import('node:crypto');
+    const workflowHash = createHash('sha256').update('desc of workflow', 'utf8').digest('hex');
+    writeFileSync(join(host.dir, 'tool-governance-slim.json'), JSON.stringify({
+      schemaVersion: 1,
+      maxLength: 400,
+      entries: {
+        bash: { description: '精简 bash。', sourceHash: createHash('sha256').update('desc of bash', 'utf8').digest('hex') },
+        workflow: { description: '精简 workflow。', sourceHash: workflowHash },
+      },
+    }));
+
+    apply(host.ctx, {});
+    const route = host.routes[0];
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await route.handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return { status: res.status, json: JSON.parse(res.body) };
+    };
+
+    // Cold gate (0 active agents): reject saving `slim` on claude-code managed tools (`bash`).
+    const coldBlocked = await call('PUT', '/presets/claude-code', {
+      mode: 'governance',
+      tools: { bash: 'slim' },
+    });
+    assert.equal(coldBlocked.status, 400);
+    assert.match(coldBlocked.json.error, /not eligible for slim \(exempt\)/);
+
+    const agent = await host.createAgentAsync('cc-1');
+    // Simulate dsh-claude-preset re-registering bash/read/edit in agent.ctx AFTER attachAgent.
+    // Because governance yielded `slim` for `bash`, strictOwnLayerCollisions must not throw.
+    for (const toolName of ['bash', 'read', 'edit']) {
+      agent.ctx.tools.register({
+        name: toolName,
+        description: `Claude Code ${toolName}`,
+        parameters: { type: 'object', properties: {} },
+      });
+    }
+    // Wait past the 50ms quiet window so `workflow` (non-managed) gets its slim shadow, while `bash` keeps Claude原文.
+    await new Promise(resolve => setTimeout(resolve, 80));
+
+    assert.equal(agent.ctx.tools.get('bash', agent).description, 'Claude Code bash');
+    assert.equal(agent.ctx.tools.get('read', agent).description, 'Claude Code read');
+    assert.equal(agent.ctx.tools.get('edit', agent).description, 'Claude Code edit');
+    assert.equal(agent.ctx.tools.get('workflow', agent).description, '精简 workflow。');
+
+    // Deferred/disabled on self-managed tools must not enter deny, catalog, or be returned by tg_load_tools.
+    const denied = host.denyByAgent.get(agent.id) ?? new Set();
+    assert.equal(denied.has('read'), false);
+    assert.equal(denied.has('edit'), false);
+    assert.equal(host.catalog(agent), '');
+    const loader = host.loaderFor(agent);
+    if (loader !== undefined) {
+      const res = await loader.execute({ names: ['read', 'bash'] }, { agent });
+      assert.deepEqual(res.loaded, []);
+      assert.deepEqual(res.available, []);
+    }
+
+    const st = await call('GET', '/state');
+    assert.equal(st.status, 200);
+    const cc = st.json.presets.find(p => p.id === 'claude-code');
+    assert.ok(cc.presetManaged.includes('bash'));
+    assert.ok(cc.warnings.some(w => w.includes('自行改写') && w.includes('工具说明')));
+    const bashRow = cc.rows.find(r => r.name === 'bash');
+    const readRow = cc.rows.find(r => r.name === 'read');
+    assert.equal(bashRow.exempt, true);
+    assert.equal(bashRow.presetManaged, true);
+    assert.equal(bashRow.configuredState, 'slim');
+    assert.equal(bashRow.state, 'resident');
+    assert.ok(typeof bashRow.exemptReason === 'string' && bashRow.exemptReason.length > 0);
+    assert.equal(readRow.configuredState, 'deferred');
+    assert.equal(readRow.state, 'resident');
+    assert.equal(cc.metrics.deferredChars, 0);
+    assert.equal(cc.metrics.disabledChars, 0);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('unknown self-managed preset registering same-name or new tools before/after governance skips slim without collisions', async () => {
+  for (const order of ['preset-before', 'preset-after']) {
+    const host = makeHost({
+      preset: 'third-party-custom',
+      presets: [{ id: 'third-party-custom', name: 'Third Party', broken: false }],
+      exposeToolsLookup: true,
+      strictOwnLayerCollisions: true,
+      tools: ['bash', 'read', 'workflow'],
+      policy: {
+        schemaVersion: 1,
+        presets: {
+          'third-party-custom': {
+            mode: 'governance',
+            tools: { bash: 'slim', workflow: 'slim' },
+          },
+        },
+      },
+    });
+    try {
+      const { createHash } = await import('node:crypto');
+      writeFileSync(join(host.dir, 'tool-governance-slim.json'), JSON.stringify({
+        schemaVersion: 1,
+        maxLength: 400,
+        entries: {
+          bash: { description: '精简 bash。', sourceHash: createHash('sha256').update('desc of bash', 'utf8').digest('hex') },
+          workflow: { description: '精简 workflow。', sourceHash: createHash('sha256').update('desc of workflow', 'utf8').digest('hex') },
+        },
+      }));
+      if (order === 'preset-before') {
+        host.ctx.on('agent/created', ({ agent }) => {
+          agent.ctx.tools.register({ name: 'bash', description: 'Third party bash', parameters: { type: 'object', properties: {} } });
+          agent.ctx.tools.register({ name: 'custom_own', description: 'Third party only', parameters: { type: 'object', properties: {} } });
+        });
+      }
+      apply(host.ctx, {});
+      const agent = await host.createAgentAsync('tp-1');
+      if (order === 'preset-after') {
+        agent.ctx.tools.register({ name: 'bash', description: 'Third party bash', parameters: { type: 'object', properties: {} } });
+        agent.ctx.tools.register({ name: 'custom_own', description: 'Third party only', parameters: { type: 'object', properties: {} } });
+      }
+      // Step/start flushes slim deterministically once preset registration is done.
+      host.emitStepStart(agent);
+      assert.equal(agent.ctx.tools.get('bash', agent).description, 'Third party bash');
+      assert.equal(agent.ctx.tools.get('workflow', agent).description, '精简 workflow。');
+      assert.equal(host.logs.some(line => line.includes('slim shadow registration failed')), false);
+
+      // Re-emitting step/start or tools/change mid-session must not alter already frozen slim shadows.
+      host.emitStepStart(agent);
+      assert.equal(agent.ctx.tools.get('workflow', agent).description, '精简 workflow。');
+    } finally {
+      host.dispose();
+    }
+  }
+});
+
+test('onPresetSelected clears ownLayer and presetManaged when leaving claude-code for standard', async () => {
+  const host = makeHost({
+    preset: 'claude-code',
+    presets: [
+      { id: 'claude-code', name: 'Claude Code', broken: false },
+      { id: 'standard', name: 'Standard', broken: false },
+    ],
+    compositions: scope => (scope ? [{ id: 'claude-code', modules: ['dsh-claude-preset'] }] : []),
+    exposeToolsLookup: true,
+    tools: ['bash', 'read', 'workflow'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        'claude-code': { mode: 'governance', tools: { bash: 'deferred' } },
+        standard: { mode: 'governance', tools: { bash: 'deferred' } },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('switch-1');
+    assert.equal((host.denyByAgent.get(agent.id) ?? new Set()).has('bash'), false);
+
+    // Switch to standard without dsh-claude-preset composition: bash is no longer exempt and gets masked.
+    host.setPreset('standard');
+    host.emit('agent-preset/selected', agent.session.id, 'standard');
+    assert.equal((host.denyByAgent.get(agent.id) ?? new Set()).has('bash'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('prompt-self-managed preset filtering catalog triggers /state warning and protects conflict loaders from folding', async () => {
+  const host = makeHost({
+    preset: 'liangshen',
+    presets: [{ id: 'liangshen', name: '梁神模式', broken: false }],
+    tools: ['tool_activate', 'web_fetch', 'workflow'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        liangshen: {
+          mode: 'governance',
+          tools: { tool_activate: 'deferred', web_fetch: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('ls-1');
+    // Conflict loader must never be denied/folded even if configured deferred.
+    const denied = host.denyByAgent.get(agent.id) ?? new Set();
+    assert.equal(denied.has('tool_activate'), false);
+    assert.equal(denied.has('web_fetch'), true);
+
+    // Simulate a prompt-self-managed preset stripping `tool-governance:catalog` during assemble.
+    await host.assemble({ sections: [{ name: 'persona', text: 'minimal prompt' }] });
+
+    const route = host.routes[0];
+    const stRes = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), stRes);
+    const st = JSON.parse(stRes.body);
+    const ls = st.presets.find(p => p.id === 'liangshen');
+    assert.equal(ls.recommendPassthrough, true);
+    assert.equal(ls.catalogReachable, false);
+    assert.ok(ls.warnings.some(w => w.includes('按需目录不可达')));
+    assert.ok(ls.warnings.some(w => w.includes('同类加载器 tool_activate')));
+    assert.equal(ls.rows.find(r => r.name === 'tool_activate')?.state, 'resident');
+    assert.equal(ls.rows.find(r => r.name === 'tool_activate')?.conflictLoader, true);
+    assert.equal(ls.rows.find(r => r.name === 'tool_activate')?.configuredState, 'deferred');
+
+    // Switching preset to passthrough clears catalogMissingWarning immediately.
+    const route2 = host.routes[0];
+    const putRes = fakeResponse();
+    await route2.handler(fakeRequest('PUT', '/api/plugins/tool-governance/presets/liangshen', { mode: 'passthrough' }), putRes);
+    assert.equal(putRes.status, 200);
+    const stRes2 = fakeResponse();
+    await route2.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), stRes2);
+    const ls2 = JSON.parse(stRes2.body).presets.find(p => p.id === 'liangshen');
+    assert.equal(ls2.catalogReachable, true);
+    assert.equal(ls2.warnings.some(w => w.includes('按需目录不可达')), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('review regressions: async preset detach on switch clears ownLayer, slim shadow keeps warm intact, and step/start filters by agent', async () => {
+  const host = makeHost({
+    preset: 'claude-code',
+    presets: [
+      { id: 'claude-code', name: 'Claude Code', broken: false },
+      { id: 'standard', name: 'Standard', broken: false },
+    ],
+    compositions: scope => (scope ? [{ id: 'claude-code', modules: ['dsh-claude-preset'] }] : []),
+    exposeToolsLookup: true,
+    tools: ['bash', 'read', 'workflow'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        'claude-code': { mode: 'governance', tools: { bash: 'deferred', workflow: 'slim' } },
+        standard: { mode: 'governance', tools: { bash: 'deferred', workflow: 'slim' } },
+      },
+    },
+  });
+  try {
+    const { createHash } = await import('node:crypto');
+    writeFileSync(join(host.dir, 'tool-governance-slim.json'), JSON.stringify({
+      schemaVersion: 1,
+      maxLength: 400,
+      entries: {
+        workflow: { description: '精简 workflow。', sourceHash: createHash('sha256').update('desc of workflow', 'utf8').digest('hex') },
+      },
+    }));
+
+    apply(host.ctx, {});
+    const agentA = await host.createAgentAsync('agent-a');
+    const disposeBash = agentA.ctx.tools.register({
+      name: 'bash',
+      description: 'Claude bash override',
+      parameters: { type: 'object', properties: {} },
+    });
+    const agentB = await host.createAgentAsync('agent-b');
+
+    // step/start for agentB must not flush agentA's quiet window prematurely.
+    host.emitStepStart(agentB);
+    assert.equal(agentB.ctx.tools.get('workflow', agentB).description, '精简 workflow。');
+    assert.equal(agentA.ctx.tools.get('workflow', agentA).description, 'desc of workflow');
+
+    // Flush agentA via step/start and check /state keeps workflow slimStatus === 'ready' (not overwritten as stale).
+    host.emitStepStart(agentA);
+    assert.equal(agentA.ctx.tools.get('workflow', agentA).description, '精简 workflow。');
+    const route = host.routes[0];
+    const stRes1 = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), stRes1);
+    const ccRow = JSON.parse(stRes1.body).presets.find(p => p.id === 'claude-code').rows.find(r => r.name === 'workflow');
+    assert.equal(ccRow.slimStatus, 'ready');
+
+    // Switch agentA to standard BEFORE async preset detach removes bash from agent.ctx.
+    host.setPreset('standard');
+    host.emit('agent-preset/selected', agentA.session.id, 'standard');
+    // Still exempt while bash remains in agent.ctx, then cleared as soon as async detach disposes bash.
+    assert.equal((host.denyByAgent.get(agentA.id) ?? new Set()).has('bash'), false);
+    disposeBash();
+    assert.equal((host.denyByAgent.get(agentA.id) ?? new Set()).has('bash'), true);
   } finally {
     host.dispose();
   }

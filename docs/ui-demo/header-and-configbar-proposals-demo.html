@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>顶部统计简报 & 轻配置条 · 3 套候选原型方案评审</title>
+<style>
+  :root {
+    --bg-canvas: #141414;
+    --bg-layer-1: #1c1c1c;
+    --bg-layer-2: #242424;
+    --bg-layer-3: #2d2d2d;
+    --bg-hover: rgba(255, 255, 255, 0.05);
+    --border-l1: #3a3a3a;
+    --border-l2: #2c2c2c;
+    --text-1: #ececec;
+    --text-2: #a0a0a0;
+    --text-3: #757575;
+    --brand: #e07b55;
+    --brand-fill: #c96442;
+    --brand-fg: #ffffff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg-canvas); color: var(--text-1);
+    font-family: var(--sans); font-size: 13px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Top Review Controls */
+  .review-bar {
+    position: sticky; top: 0; z-index: 60;
+    background: #0f0f0f; border-bottom: 1px solid var(--border-l1);
+    padding: 10px 16px;
+  }
+  .review-bar-inner {
+    max-width: 960px; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .review-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .pill-group { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+  .pill-btn {
+    border: 1px solid var(--border-l1); background: var(--bg-layer-1); color: var(--text-2);
+    border-radius: 7px; padding: 5px 11px; font-size: 12px; cursor: pointer;
+  }
+  .pill-btn:hover { color: var(--text-1); border-color: var(--text-3); }
+  .pill-btn[aria-selected="true"] {
+    border-color: var(--brand); background: rgba(224, 123, 85, 0.15); color: var(--text-1); font-weight: 600;
+  }
+  .width-seg {
+    display: inline-flex; border: 1px solid var(--border-l1); border-radius: 6px; overflow: hidden;
+  }
+  .width-seg button {
+    border: none; background: var(--bg-layer-1); color: var(--text-2);
+    font-size: 11px; padding: 4px 9px; cursor: pointer;
+  }
+  .width-seg button[aria-pressed="true"] {
+    background: var(--bg-layer-3); color: var(--text-1); font-weight: 600;
+  }
+  .review-desc { font-size: 12px; color: var(--text-2); }
+  .review-desc strong { color: var(--text-1); }
+
+  /* Simulated DSH Container with visible boundary */
+  .stage-wrap {
+    padding: 22px 16px 60px;
+    display: flex; justify-content: center;
+  }
+  .dsh-frame {
+    width: 580px; max-width: 100%;
+    border: 1px dashed #343434; border-radius: 10px;
+    background: #181818; padding: 14px 16px;
+    transition: width .2s ease;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .frame-ruler {
+    font-size: 10.5px; color: var(--text-3);
+    display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 6px; border-bottom: 1px solid var(--border-l2);
+  }
+
+  /* Common UI atoms */
+  .subtabs {
+    display: inline-flex; gap: 2px; padding: 2px;
+    border: 1px solid var(--border-l1); border-radius: 8px; background: var(--bg-layer-1);
+    flex-shrink: 0;
+  }
+  .subtab {
+    border: 1px solid transparent; border-radius: 6px; background: transparent;
+    color: var(--text-2); padding: 3px 9px; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  }
+  .subtab:hover { color: var(--text-1); }
+  .subtab[aria-selected="true"] {
+    border-color: var(--border-l1); background: var(--bg-layer-2); color: var(--brand); font-weight: 600;
+  }
+  .linkbtn {
+    border: none; background: transparent; color: var(--brand); font-size: 11.5px; cursor: pointer; padding: 1px 2px; white-space: nowrap;
+  }
+  .linkbtn:hover { text-decoration: underline; }
+  .btn {
+    height: 28px; border: 1px solid var(--border-l1); background: var(--bg-layer-1); color: var(--text-1);
+    border-radius: 6px; padding: 0 9px; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { background: var(--bg-layer-2); border-color: var(--brand); }
+  .btn-sm { height: 24px; padding: 0 8px; font-size: 11px; }
+  .btn-active { border-color: var(--brand); background: rgba(224,123,85,.14); color: var(--brand); }
+  .input, .select {
+    height: 28px; border: 1px solid var(--border-l1); border-radius: 6px;
+    background: var(--bg-layer-1); color: var(--text-1); font-size: 12px; padding: 0 8px; outline: none;
+  }
+  .input-sm, .select-sm { height: 24px; font-size: 11.5px; padding: 0 6px; }
+  .seg {
+    display: inline-flex; border: 1px solid var(--border-l1); border-radius: 6px; overflow: hidden; background: var(--bg-layer-1);
+    flex-shrink: 0;
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--text-2); font-size: 11px; padding: 3px 7px; cursor: pointer; white-space: nowrap;
+  }
+  .seg button[aria-pressed="true"] { background: var(--brand-fill); color: var(--brand-fg); font-weight: 600; }
+  .vsep { width: 1px; height: 14px; background: var(--border-l1); flex-shrink: 0; }
+  .dim { font-size: 11px; color: var(--text-3); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+
+  /* Toolbar */
+  .toolbar { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; }
+  .toolbar .search { flex: 1 1 120px; min-width: 100px; }
+
+  /* Header / Subnav variants */
+  .subnav-p1 {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap;
+  }
+  .kpi-compact {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2);
+    white-space: nowrap; position: relative;
+  }
+  .kpi-compact strong { color: var(--text-1); font-variant-numeric: tabular-nums; }
+  .info-dot {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 1px solid var(--border-l1); color: var(--text-3); font-size: 10px; cursor: help;
+    position: relative;
+  }
+  .info-dot:hover { color: var(--text-1); border-color: var(--brand); }
+  .info-pop {
+    display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 40;
+    width: 270px; padding: 8px 10px; border-radius: 8px;
+    background: var(--bg-layer-2); border: 1px solid var(--border-l1);
+    box-shadow: 0 8px 24px rgba(0,0,0,.45); color: var(--text-2); font-size: 11px;
+    white-space: normal; line-height: 1.5;
+  }
+  .info-dot:hover .info-pop, .info-dot:focus-within .info-pop { display: block; }
+
+  /* Proposal 2: Full-width dedicated metric strip */
+  .metric-strip-p2 {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 6px 10px; border-radius: 7px;
+    border: 1px solid var(--border-l2); background: var(--bg-layer-2);
+    font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums;
+  }
+  .metric-strip-p2 strong { color: var(--text-1); }
+
+  /* Proposal 3: Clickable KPI pill + expandable detail row */
+  .kpi-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 26px; padding: 0 9px; border-radius: 999px;
+    border: 1px solid var(--border-l1); background: var(--bg-layer-2);
+    color: var(--text-2); font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .kpi-pill:hover { border-color: var(--brand); color: var(--text-1); }
+  .kpi-pill strong { color: var(--text-1); }
+
+  /* Config strip variants */
+  .config-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; border-radius: 7px;
+    border: 1px solid var(--border-l2); background: var(--bg-layer-2);
+    font-size: 11.5px; color: var(--text-2);
+  }
+  .config-strip.nowrap-p1 { flex-wrap: nowrap; overflow: hidden; }
+  .config-strip.wrap-p2 { flex-wrap: wrap; row-gap: 7px; }
+  /* Atomic field: label + control NEVER split across lines */
+  .field-atom {
+    display: inline-flex; align-items: center; gap: 6px;
+    flex-wrap: nowrap; white-space: nowrap; min-width: 0;
+  }
+  .field-atom select { min-width: 0; max-width: 165px; text-overflow: ellipsis; }
+
+  .settings-drawer {
+    border: 1px solid var(--border-l1); border-radius: 8px;
+    background: var(--bg-layer-2); padding: 10px 12px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 14px;
+    font-size: 12px;
+  }
+  .drawer-cell { display: flex; flex-direction: column; gap: 5px; }
+  .drawer-label { font-size: 11px; color: var(--text-3); display: flex; justify-content: space-between; }
+
+  /* Mock list below to show visual balance */
+  .mock-list {
+    border: 1px solid var(--border-l2); border-radius: 8px; overflow: hidden;
+    background: var(--bg-layer-1);
+  }
+  .mock-head {
+    padding: 6px 10px; background: var(--bg-layer-2); font-size: 11.5px; font-weight: 600;
+    display: flex; justify-content: space-between;
+  }
+  .mock-row {
+    padding: 6px 10px; border-top: 1px solid var(--border-l2);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<div class="review-bar">
+  <div class="review-bar-inner">
+    <div class="review-row">
+      <div class="pill-group" role="tablist" aria-label="选择布局方案">
+        <button class="pill-btn" role="tab" data-p="1" aria-selected="true">方案 1 · 极简一行流（推荐）</button>
+        <button class="pill-btn" role="tab" data-p="2" aria-selected="false">方案 2 · 独立指标条 + 原子组换行</button>
+        <button class="pill-btn" role="tab" data-p="3" aria-selected="false">方案 3 · 胶囊摘要 + 按需展开设置</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="dim">模拟容器宽度</span>
+        <div class="width-seg" role="group" aria-label="模拟容器宽度">
+          <button type="button" data-w="580" aria-pressed="true">580px（截图实宽）</button>
+          <button type="button" data-w="680" aria-pressed="false">680px</button>
+          <button type="button" data-w="820" aria-pressed="false">820px</button>
+        </div>
+      </div>
+    </div>
+    <div class="review-desc" id="descBox"></div>
+  </div>
+</div>
+
+<div class="stage-wrap">
+  <div class="dsh-frame" id="frame"></div>
+</div>
+
+<script>
+const state = {
+  p: '1',
+  w: 580,
+  tab: 'summaries',
+  tier: 'detailed',
+  cap: 400,
+  model: 'DeepSeek-V4.1-Flash',
+  kpiOpenP3: false,
+  cfgOpenP3: false,
+};
+
+const DESC = {
+  '1': '<strong>方案 1（极简一行流 · 推荐）：</strong>① 顶部子 Tab 右侧只保留「常驻 1.3 万字 · 省 78% + ⓘ 明细气泡 + 查看统计 →」，580px 下永不折行；② 轻配置条将每个「标签 + 控件」绑成不可拆分的原子组，去掉冗余字数说明（收进悬停提示），「挡位/上限 + 起草模型 + 预览/展开」稳稳排在一行内。',
+  '2': '<strong>方案 2（独立指标条 + 原子组换行）：</strong>① 如果希望 18/58 项、按需 40 等明细默认直接可见，把统计简报做成独立通栏轻指标条，子 Tab 栏右侧只放「查看统计 →」，彻底消除阶梯错层；② 轻配置条里每个「标签 + 控件」作为原子组，绝不把「起草模型」和下拉框拆成两行。',
+  '3': '<strong>方案 3（胶囊摘要 + 按需展开设置）：</strong>① 子 Tab 右侧放可点击的「常驻 1.3万 · 省 78% ▾」胶囊，点击展开明细行；② 轻配置条默认只显示当前参数摘要 +「⚙ 调整」按钮，点击展开规整两列网格设置面板，任何宽度下都零挤压、零折行。'
+};
+
+function renderSubtabs() {
+  return `
+    <div class="subtabs" role="tablist">
+      <button class="subtab" data-tab="policy" aria-selected="${state.tab==='policy'}">工具列表</button>
+      <button class="subtab" data-tab="slim" aria-selected="${state.tab==='slim'}">精简描述 (28)</button>
+      <button class="subtab" data-tab="summaries" aria-selected="${state.tab==='summaries'}">按需目录 (40)</button>
+    </div>
+  `;
+}
+
+function renderHeader() {
+  if (state.p === '1') {
+    return `
+      <div class="subnav-p1">
+        ${renderSubtabs()}
+        <div class="kpi-compact">
+          <span>常驻 <strong>1.3 万字</strong> · 省 <strong>78%</strong></span>
+          <span class="info-dot" tabindex="0" aria-label="查看工具分布明细">i
+            <span class="info-pop">
+              <strong>当前草稿分布</strong><br/>
+              常驻 18 / 58 项（含精简 7，精简省 2169 字）<br/>
+              按需 40 · 禁用 0 · 内置 18
+            </span>
+          </span>
+          <button class="linkbtn" type="button">统计 →</button>
+        </div>
+      </div>
+    `;
+  }
+  if (state.p === '2') {
+    return `
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="subnav-p1">
+          ${renderSubtabs()}
+          <button class="linkbtn" type="button">查看统计 →</button>
+        </div>
+        <div class="metric-strip-p2">
+          <span>常驻 <strong>1.3 万字</strong> · 节省 <strong>78%</strong></span>
+          <span class="dim">常驻 <strong style="color:var(--text-2)">18/58</strong>（精简 7 · 省 2169 字）· 按需 <strong style="color:var(--text-2)">40</strong> · 禁用 0 · 内置 18</span>
+        </div>
+      </div>
+    `;
+  }
+  // Proposal 3
+  return `
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <div class="subnav-p1">
+        ${renderSubtabs()}
+        <button class="kpi-pill" type="button" onclick="state.kpiOpenP3=!state.kpiOpenP3;render()">
+          <span>常驻 <strong>1.3万</strong> · 省 <strong>78%</strong></span>
+          <span>${state.kpiOpenP3 ? '▴' : '▾'}</span>
+        </button>
+      </div>
+      ${state.kpiOpenP3 ? `
+        <div class="metric-strip-p2">
+          <span>常驻 <strong>18 / 58 项</strong>（含精简 7，省 2169 字）· 按需 <strong>40</strong> · 禁用 <strong>0</strong> · 内置 <strong>18</strong></span>
+          <button class="linkbtn" type="button">查看完整统计 →</button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderToolbar() {
+  if (state.tab === 'policy') {
+    return `
+      <div class="toolbar">
+        <input class="input search" placeholder="搜索工具名、簇名或文案…" />
+        <select class="select"><option>全部</option></select>
+        <button class="btn" type="button">套用推荐</button>
+        <button class="btn" type="button">全设为常驻</button>
+      </div>
+    `;
+  }
+  if (state.tab === 'slim') {
+    return `
+      <div class="toolbar">
+        <input class="input search" placeholder="搜索工具名、簇名或精简文案…" />
+        <select class="select"><option>可精简（≥600字）</option></select>
+        <button class="btn" type="button">批量 AI 起草（12）</button>
+        <button class="btn" type="button">保存全部文案（0）</button>
+      </div>
+    `;
+  }
+  return `
+    <div class="toolbar">
+      <input class="input search" placeholder="搜索工具名、簇名或目录摘要…" />
+      <select class="select"><option>全部按需（40）</option></select>
+      <button class="btn" type="button">批量 AI 起草（40）</button>
+      <button class="btn" type="button">恢复出厂</button>
+    </div>
+  `;
+}
+
+function renderConfigStrip() {
+  if (state.tab === 'policy') return '';
+  const tierLabels = { compact: '紧凑', standard: '标准', detailed: '详细' };
+  const tierHints = { compact: '14 字以内 · 24 条/批', standard: '30 字以内 · 24 条/批', detailed: '90 字以内 · 12 条/批' };
+
+  if (state.p === '1') {
+    if (state.tab === 'summaries') {
+      return `
+        <div class="config-strip nowrap-p1">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+            <span class="field-atom" title="${tierHints[state.tier]}">
+              <span>挡位</span>
+              <span class="seg">
+                ${['compact','standard','detailed'].map(k => `<button type="button" aria-pressed="${state.tier===k}" title="${tierHints[k]}" onclick="state.tier='${k}';render()">${tierLabels[k]}</button>`).join('')}
+              </span>
+            </span>
+            <span class="vsep"></span>
+            <span class="field-atom" style="flex:1 1 120px;min-width:0">
+              <span>模型</span>
+              <select class="select select-sm" style="width:100%;max-width:175px" onchange="state.model=this.value;render()">
+                <option ${state.model==='DeepSeek-V4.1-Flash'?'selected':''}>DeepSeek-V4.1-Flash</option>
+                <option ${state.model==='claude-haiku'?'selected':''}>claude-haiku</option>
+              </select>
+            </span>
+          </div>
+          <div class="field-atom" style="flex-shrink:0">
+            <button class="linkbtn" type="button">预览 (3.1k)</button>
+            <span class="vsep"></span>
+            <button class="linkbtn" type="button">全部展开</button>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="config-strip nowrap-p1">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+          <span class="field-atom">
+            <span>上限</span>
+            <span class="seg">
+              ${[200,400,600].map(c => `<button type="button" aria-pressed="${state.cap===c}" onclick="state.cap=${c};render()">${c}</button>`).join('')}
+            </span>
+            <input class="input input-sm" type="number" style="width:54px" value="${state.cap}" onchange="state.cap=Number(this.value);render()" title="自定义码点上限（失焦或回车生效）" />
+          </span>
+          <span class="vsep"></span>
+          <span class="field-atom" style="flex:1 1 120px;min-width:0">
+            <span>模型</span>
+            <select class="select select-sm" style="width:100%;max-width:175px" onchange="state.model=this.value;render()">
+              <option ${state.model==='DeepSeek-V4.1-Flash'?'selected':''}>DeepSeek-V4.1-Flash</option>
+              <option ${state.model==='claude-haiku'?'selected':''}>claude-haiku</option>
+            </select>
+          </span>
+        </div>
+        <button class="linkbtn" type="button" style="flex-shrink:0">全部展开</button>
+      </div>
+    `;
+  }
+
+  if (state.p === '2') {
+    if (state.tab === 'summaries') {
+      return `
+        <div class="config-strip wrap-p2">
+          <div class="field-atom">
+            <span>摘要挡位</span>
+            <span class="seg">
+              ${['compact','standard','detailed'].map(k => `<button type="button" aria-pressed="${state.tier===k}" onclick="state.tier='${k}';render()">${tierLabels[k]}</button>`).join('')}
+            </span>
+            <span class="dim">${tierHints[state.tier]}</span>
+          </div>
+          <div class="field-atom">
+            <span>起草模型</span>
+            <select class="select select-sm" onchange="state.model=this.value;render()">
+              <option ${state.model==='DeepSeek-V4.1-Flash'?'selected':''}>DeepSeek-V4.1-Flash (DeepSeek)</option>
+              <option ${state.model==='claude-haiku'?'selected':''}>claude-haiku (Anthropic)</option>
+            </select>
+          </div>
+          <div class="field-atom" style="margin-left:auto">
+            <button class="linkbtn" type="button">目录预览（3120 字）</button>
+            <span class="vsep"></span>
+            <button class="linkbtn" type="button">全部展开</button>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="config-strip wrap-p2">
+        <div class="field-atom">
+          <span>单条上限</span>
+          <span class="seg">
+            ${[200,400,600].map(c => `<button type="button" aria-pressed="${state.cap===c}" onclick="state.cap=${c};render()">${c}</button>`).join('')}
+          </span>
+          <input class="input input-sm" type="number" style="width:56px" value="${state.cap}" />
+          <button class="btn btn-sm" type="button">应用</button>
+        </div>
+        <div class="field-atom">
+          <span>起草模型</span>
+          <select class="select select-sm" onchange="state.model=this.value;render()">
+            <option ${state.model==='DeepSeek-V4.1-Flash'?'selected':''}>DeepSeek-V4.1-Flash (DeepSeek)</option>
+            <option ${state.model==='claude-haiku'?'selected':''}>claude-haiku (Anthropic)</option>
+          </select>
+        </div>
+        <button class="linkbtn" type="button" style="margin-left:auto">全部展开</button>
+      </div>
+    `;
+  }
+
+  // Proposal 3: Compact summary strip + expandable grid drawer
+  const summaryText = state.tab === 'summaries'
+    ? `挡位 <strong style="color:var(--text-1)">${tierLabels[state.tier]}</strong>（${tierHints[state.tier]}）· 模型 <strong style="color:var(--text-1)">${state.model}</strong>`
+    : `单条上限 <strong style="color:var(--text-1)">${state.cap} 码点</strong> · 模型 <strong style="color:var(--text-1)">${state.model}</strong>`;
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <div class="config-strip nowrap-p1">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">${summaryText}</span>
+        <div class="field-atom" style="flex-shrink:0">
+          <button class="btn btn-sm ${state.cfgOpenP3 ? 'btn-active' : ''}" type="button" onclick="state.cfgOpenP3=!state.cfgOpenP3;render()">⚙ ${state.cfgOpenP3 ? '收起设置' : '调整'}</button>
+          ${state.tab === 'summaries' ? `<button class="linkbtn" type="button">预览</button>` : ''}
+          <button class="linkbtn" type="button">全部展开</button>
+        </div>
+      </div>
+      ${state.cfgOpenP3 ? `
+        <div class="settings-drawer">
+          <div class="drawer-cell">
+            <span class="drawer-label"><span>${state.tab === 'summaries' ? '摘要挡位' : '单条上限（码点）'}</span><span>${state.tab === 'summaries' ? tierHints[state.tier] : '80–1200'}</span></span>
+            ${state.tab === 'summaries' ? `
+              <div class="seg" style="align-self:flex-start">
+                ${['compact','standard','detailed'].map(k => `<button type="button" aria-pressed="${state.tier===k}" onclick="state.tier='${k}';render()">${tierLabels[k]}</button>`).join('')}
+              </div>
+            ` : `
+              <div class="field-atom">
+                <span class="seg">${[200,400,600].map(c => `<button type="button" aria-pressed="${state.cap===c}" onclick="state.cap=${c};render()">${c}</button>`).join('')}</span>
+                <input class="input input-sm" type="number" style="width:60px" value="${state.cap}" />
+                <button class="btn btn-sm" type="button">应用</button>
+              </div>
+            `}
+          </div>
+          <div class="drawer-cell">
+            <span class="drawer-label"><span>起草模型（精简与目录共用）</span><span>选择即生效</span></span>
+            <select class="select select-sm" style="width:100%" onchange="state.model=this.value;render()">
+              <option ${state.model==='DeepSeek-V4.1-Flash'?'selected':''}>DeepSeek-V4.1-Flash (DeepSeek)</option>
+              <option ${state.model==='claude-haiku'?'selected':''}>claude-haiku (Anthropic)</option>
+            </select>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function render() {
+  document.getElementById('descBox').innerHTML = DESC[state.p];
+  document.querySelectorAll('.pill-btn').forEach(b => b.setAttribute('aria-selected', String(b.dataset.p === state.p)));
+  document.querySelectorAll('.width-seg button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.w) === state.w)));
+
+  const frame = document.getElementById('frame');
+  frame.style.width = state.w + 'px';
+  frame.innerHTML = `
+    <div class="frame-ruler">
+      <span>当前模拟容器宽度：${state.w}px</span>
+      <span>切到「精简描述 / 按需目录」并切换宽度对比折行表现</span>
+    </div>
+    ${renderHeader()}
+    ${renderToolbar()}
+    ${renderConfigStrip()}
+    <div class="mock-list">
+      <div class="mock-head"><span>▾ 浏览器与网页 · 3 项</span><span class="dim">内置导语</span></div>
+      <div class="mock-row"><span class="mono">browser_navigate</span><span class="dim" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">在浏览器中导航到指定 URL 或刷新页面。</span><span class="dim">20/120 · 已改</span></div>
+      <div class="mock-row"><span class="mono">browser_screenshot</span><span class="dim" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">截取当前页面视口或整页 PNG 截图。</span><span class="dim">18/120 · 出厂</span></div>
+    </div>
+  `;
+
+  frame.querySelectorAll('.subtab').forEach(btn => {
+    btn.addEventListener('click', () => { state.tab = btn.dataset.tab; render(); });
+  });
+}
+
+document.querySelectorAll('.pill-btn').forEach(b => b.addEventListener('click', () => { state.p = b.dataset.p; render(); }));
+document.querySelectorAll('.width-seg button').forEach(b => b.addEventListener('click', () => { state.w = Number(b.dataset.w); render(); }));
+render();
+</script>
+</body>
+</html>

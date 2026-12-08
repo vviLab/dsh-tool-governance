@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）。所有条款均与本仓库当前源码（`src/`）及 281 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），该专题不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 309 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -29,6 +29,7 @@
 - **三态定义**：`governance` 模式下每个工具可选 `resident`（常驻，默认不写盘）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L20]。
 - **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L78-L114] [src/index.js#L1365-L1412]；上游自管工具在 `deferred` / `slim` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。Preset 级「自管」判定仅汇总完整预设作用域差集与受治理**主会话 Agent** 的 `upstreamHidden` 交集，不纳入子代理（避免子代理自身 `toolFilter` 裁剪把主会话正常工具误标为「自管」），且与工具是否已配置为 `deferred` 无关 [src/index.js#L2050-L2073]。
 - **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes ∪ 自有层豁免` 的差集施加 `deny`，不注册 `tg_load_tools`；上游自管工具与普通全局工具同属差集，面板「屏蔽」计数包含它们 [src/core/policy.js#L117-L137]。PTC 等不可枚举预设无法枚举自带绑定，面板禁止选择该模式；若手工把文件写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
+- **第三方自管预设边界**：在 `agent.ctx` 重注册同名工具的预设（如 `claude-code`）会让这些工具落入 Agent 自有层；治理对其配置的 `deferred` / `disabled` 只保留配置值，实际仍常驻，面板按「预设自管」展示、内联提示「预设自管，实际常驻」并禁用编辑，`slim` 通过能力表预置与后置调度自动让权，动态检测亦兜底未知预设的同名覆写（详见 `docs/product-specs/agent-preset-compatibility.md`）[src/index.js#L1353-L1403] [src/index.js#L1759-L1855] [src/client.js#L1774-L1827]。提示词自管预设（如 `liangshen`）在 `system-prompt/assemble` 后回读 `tool-governance:catalog` 段，缺失时告警且其同类加载器受防死锁保护保持常驻。
 
 ### 2.2 静态分簇目录、摘要挡位与缓存保护
 
@@ -75,7 +76,9 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 259 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 309 条全绿），作为后续增量迭代的最小回归门禁。
+
+**范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 
 **缺陷修复登记**：
 - A09 原「native 读请求头即记为已装载」会把仅出现在请求头里的工具误记为已装载，并连带点亮面板「已加载」徽标；现已拆分为 `pinned`（保持暴露）与 `loaded`（真实解锁），面板不再显示运行态徽标。实现记录与验收口径见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
@@ -91,6 +94,8 @@
 | 面板状态列看不到某个工具是否已解锁 | 状态列只渲染「豁免」「自管」两枚配置事实徽标，不显示运行态 [src/client.js#L1715-L1722] | 以本会话请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
 | 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1426]） | 属预期；如需旧会话也折叠，只能关闭该会话或重启宿主 |
 | 把工具从常驻改为按需后，存活会话下一轮请求不再带该工具 | 钉住集合在 attach 时冻结：attach 时该工具仍是常驻、不在钉住集合内，配置改为按需后即被折叠 | 属预期：配置变更即时作用于存活会话；请新建会话验证最新策略 |
+| 配置为「按需」或「屏蔽」的工具仍可见、可直接调用 | 工具由第三方预设注册在 Agent 自有层，`restrict()` 只裁剪继承层 [dsh-tools/lib/index.js#L562-L585] | 面板确认该行是否为「豁免」；属平台预期，改用直通或等待上游支持 |
+| Claude Code 会话中 `bash` 描述变成短中文，后续工具描述退回原生 | 治理 `slim` 先于预设注册同名副本，预设注册循环在 `bash` 处抛错中断 [src/index.js#L1630-L1668] [dsh-claude-preset/index.js#L179-L195] | 将自管工具改为「常驻」；确认无 `slim` 注册失败告警；等待兼容设计稿落地 |
 
 ## 附录：测试覆盖索引
 
