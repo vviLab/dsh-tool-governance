@@ -4477,3 +4477,22 @@ test('D1: a locale service that rejects the namespace still leaves the section r
   assert.equal(warnings.length, 1, 'the skipped registration is reported once');
   assert.match(warnings[0], /locale registration skipped/);
 });
+
+test('F4: the stacked budget bar divides by exactly what it draws', () => {
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  // The regression this guards: the bar drew resident + catalog + deferred +
+  // disabled + upstream over a denominator of resident + slimSaved + deferred +
+  // disabled + upstream. Catalog cost was an extra slice (the segments could
+  // exceed 100%), and slim savings had no slice at all.
+  const segCalls = [...source.matchAll(/seg\(stats\.(\w+),/g)].map(match => match[1]);
+  assert.deepEqual(segCalls, ['residentChars', 'slimSavedChars', 'deferredChars', 'disabledChars', 'upstreamChars'],
+    'the bar draws every governed slice once, and no extra charge');
+
+  const body = /function presetStats\([\s\S]*?\n    \}/.exec(source)[0];
+  assert.match(body, /budgetChars: totalChars \+ upstreamChars/, 'the denominator is the governed total plus upstream');
+  assert.match(body, /const totalChars = residentChars \+ slimSavedChars \+ deferredChars \+ disabledChars/,
+    'the governed total is exactly those four slices');
+
+  // Catalog cost is charged to the net saving instead, and the view says so.
+  assert.match(source, /已从「真实净节省」中扣除/, 'the view explains where the catalog cost went');
+});
