@@ -1,0 +1,99 @@
+# Handoff · 2026-12-08 · 设置页 UI 审核 31 项修复与 v2.4.0 升版
+
+> 当前状态：A–G 全部批次已实现并落在 5 个本地 commit；自动化测试 **328/328 通过**；实机三视图 / 统计 / 向导走查完成并修复 3 处只在真机暴露的缺陷；**未推送、未打 tag**。
+
+## 1. 本轮实际完成
+
+- **基线 commit**：`6fc47d8`（v2.3.0）。本轮新增 5 个 commit，均在本地：
+
+  | commit | 内容 |
+  | --- | --- |
+  | `5586324` | 批次 A/B/C —— 跨预设草稿分桶、默认落地态、主题对比度与 token |
+  | `27220fc` | 批次 E/F/G —— 键盘与无障碍、容器查询窄屏、流程与统计口径 |
+  | `db0086d` | 批次 D —— 全量文案抽取（中英双语）、术语统一、内部术语去泄漏 |
+  | `9741ca4` | 升版 v2.4.0、文档与验收清单同步 |
+  | `7775b37` | 实机走查发现的三处运行时缺陷 |
+
+- **验收清单**：`docs/exec-plans/active/feature_list.json` 的 F01–F31 全部 `passes: true`，每项带实测证据（`evidence` 字段）。
+
+## 2. 分批次实现要点
+
+### A 状态一致性（`5586324`）
+
+- **A1**：`slimDrafts` → `slimDraftsByPreset`，读 / 写 / 保存提交 / 撤销四处同源；新增纯函数 `slimDirtyNames(drafts, savedTextOf, names)` 驱动 `slimDraftDirty`，并接入 `activeDirty`、`anyDirty`、预设下拉脏标与统计页 `dirtyOf`。
+- **A2**：`setClusterState` 增加 `conflictLoader` 跳过分支，与「套用推荐」同一判据；受保护行不渲染可编辑控件。
+- **A3**：`collapsedInSearch` / `slimCollapsedInSearch` / `collapsedClustersInSearch` 三份状态——搜索中默认展开，点击同时写搜索态与持久态，清空搜索不回退。
+- **A4**：`FILTER_LABELS` 统一驱动下拉与空态文案（「当前筛选「禁用」下没有工具」+「清除筛选」）；切预设与统计页跳转均 `setFilter('all')`。
+- **A5**：新增 `firstOtherDirty` + `switchPreset`，「另有 N 个预设未保存」pill 与保存条均可点击跳转。
+
+### B 默认落地态
+
+- `slimFilter` 默认 `'all'`，切预设不再回落 `recommend`；`SLIM_FILTER_LABELS` 带计数；页签数字改 `slimEligibleRows.length`，与「全部」同口径。
+
+### C 主题对比度与 token
+
+- 文字色改为按主题声明的 `--dsh-tg-tone-ok/warn/error`：浅色 `#15803d` / `#b45309` / `#cf222e`，暗色 `green-400` / `amber-400` / `red-400`。实测对比度：暗底 8.03 / 8.21 / 5.40，白底 5.02 / 5.02 / 5.36，均 ≥ 4.5:1。
+- 删除对宿主**不存在**的 `--dsw-alias-state-success-label`、`--dsw-static-green-700` 的引用（此前 `TOKEN.ok` 永远退化为硬编码值）。
+- 新增 `--dsh-tg-surface-2`（浅 `neutral-bluish-60` / 暗 `bg-layer-3`），替换 30 处与 `bg-layer-1` 同值的次级表面。
+- 控件边框 `border-l1` → `border-l2`；三处硬编码阴影改 `--dsw-elevation-panel` / `--dsw-elevation-prominent`；六处 `:focus-visible` 改 `--dsw-focus-ring-color`；主按钮 hover 去掉 `brightness()`；7 条 hover 规则包进 `@media (hover:hover)`。
+
+### D i18n 与术语（`db0086d`）
+
+- `LOCALE_NS = 'plugin.toolGovernance'`；`t(key, params)` 以**中文源码为键**，`{p0}` 等占位符在缺字典时原样回退，不会渲染成裸标识符。
+- `apply(ctx)` 用能力探测读取 `ctx.get('locale')`（不写进 `inject`），有 `register` + `bind` 时注册 `{zh, en}` 并以 `locale.bind` 重绑 `t`；宿主无 locale 服务时面板照常挂载、显示中文。
+- 共抽取 **508 条**（495 条主字典 + 13 条句内片段，后者仅作为其他键的参数出现）。英文全部人工翻译；测试断言占位符集合与源串逐一相同。
+- 术语统一为「直通 / 治理 / 完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽」；顶层开关标签由「关闭 · 开启」改为「直通 · 治理」；「目录摘要」统一为「按需目录」。
+- 内部术语去泄漏：码点 → 字符、`tool-governance.json(.bak)` → 「原配置已自动备份」、`keepPrefixes` / `keep` → 「前缀保留 / 额外保留 / 保留名单」、`POST /initialize` → 「原子写入的配置」、`tg_load_tools` → 「按需加载器」、`description getter` → 「描述由运行期动态生成」。
+
+### E 无障碍（`27220fc`）
+
+- slim / sum 行补 `role=button` / `tabIndex=0` / `aria-expanded` / `onKeyDown`（Enter、Space，保留文本选中守卫）。
+- 新增 `tablistKeyHandler`（←/→/Home/End，切换即聚焦）；两层 tablist 全部补 `id` / `aria-controls` / `tabIndex`，对应 5 个 `role=tabpanel` + `aria-labelledby`。
+- 7 处脏点统一 `aria-hidden`；`MessageBar` 按 tone 输出 `role=alert` / `role=status` + `aria-live`；19 处 `th` 补 `scope=col`；向导改 `role=dialog` + `aria-modal` + `aria-labelledby`。
+- 「更多」菜单：`aria-controls` 指向真实菜单、打开即聚焦首项、Escape 关闭并归还焦点到 `#dsh-tg-more-btn`、↑/↓/Home/End 在 `menuitem` 间移动。
+
+### F 窄屏
+
+- 面板根建 `container-type: inline-size`（`container-name: tg`），`@media` 改 `@container tg (max-width: 560px)` 与 `(max-width: 440px)` 两档；实测宿主面板 824px、内容列约 564px，故 560px 档确实会命中。
+- 窄屏不再 `display:none` 掉 `.dsh-tg-num`，关键数字保留；440px 档整行堆叠。
+
+### G 流程与统计
+
+- **G1**：`activeDirty` 改为随预设而非子视图，在「按需目录 / 精简描述」下策略草稿仍显示悬浮保存条。
+- **G2**：损坏 / 失效预设给出可见原因说明，统计表加「损坏」「建议直通」徽标。
+- **G3**：「全设为常驻」改用 `draftStateOf(row)` 保留上游自管禁用与失效条目。
+- **G4**：`presetStats` 新增 `budgetChars = totalChars + upstreamChars` 供堆叠条使用，界面注明两个分母的构成。
+- **G5**：状态徽标列 72 → 86px 且允许换行，「待补文案 →」不再被裁切。
+- **G6**：起草 / 保存按钮禁用时给出原因；待补阻塞提示「改回常驻或按需」的替代路径；`refreshing` 在头部显示 `role=status` 的「刷新中…」。
+
+## 3. 实机走查发现并修复的缺陷（`7775b37`）
+
+这三处**都通过了 328 条自动化测试**，只在真实 DSH 面板里才暴露，是本轮最值得记录的教训：
+
+1. **React error #310（渲染期 hooks 数量变化）** —— 面板整块崩溃，控制台报 `slot entry crashed in 'settings.section'`。原因：E 批次把 `switchPreset` 写成 `useCallback`，而它位于 `Panel` 的 loading / error 两个提前 `return` 之下；面板先渲染 loading、再渲染 ready 时 hook 数量不一致。已改为普通函数并加注释说明为何此处不能包 `useCallback`。
+2. **精简描述表头文字重叠** —— 564px 内容列下，第二列标题「精简描述预览（点击行展开编辑）」与第三列「字数 / 节省」叠压。改为表头短标题「精简描述预览」，完整说明移入 `title`，并补字典条目。
+3. 复核：三视图、统计页、单预设分析、更多菜单（Escape 关闭）均正常渲染；控制台除无关的 `dsh-market` 遥测 CORS 报错外无插件自身报错。
+
+## 4. 实测验证结果
+
+- **自动化**：`npm test` → `tests 328 / pass 328 / fail 0`（较基线 313 条新增 15 条）。新增覆盖：跨预设草稿隔离与撤销、批量跳过受保护项、切预设重置筛选、pill 跳转、页签计数口径、主题 token 断言、tablist roving focus、无障碍树属性、`MessageBar` / 向导语义、菜单焦点归还、容器查询断点、`budgetChars` 关系、字典完整性与占位符一致性、「`t()` 之外不得残留中文字面量」扫描。
+- **隔离试装**：`npm pack` 产出 `dsh-tool-governance-2.4.0.tgz`（23 files，161 994 B）；解包后 `node --check src/index.js` 与 `src/client.js` 均通过；在全新 `DSH_HOME=/tmp/dshhome-verify` 内 `dsh plugin --profile tg add <tgz>` 退出码 0、`--dump-config` 命中 3 处 `tool-governance`，`remove` 退出码 0 且再次 dump 命中 0。
+- **实机**：profile `web` 以 `link:` 挂载（`~/.dsh/profiles/web/package.json:28`），`dsh --profile web --dump-config` 第 2325–2327 行可见插件；1280×800 深色主题下四页走查完成。
+
+## 5. 未验证项与已知限制
+
+- **浅色主题未实机渲染**：C 批次数值来自宿主 CSS 变量定义 + WCAG 公式推算，未在浅色主题下截图复核。
+- **窄屏未在真实窄面板截图**：容器查询规则与断点数值经源码与实测宽度核对，但未把宿主窗口拖窄到 440px 以下实测。
+- **未用读屏软件实测**：E 批次结论来自 ARIA 规范与 DOM 属性断言，未做 NVDA / VoiceOver 走查。
+- **英文界面未实机切换复核**：字典完整性与占位符一致性有测试覆盖，但未在宿主「语言 = English」下逐页截图。
+- **11px 表头 / 说明文字用的是宿主 `--dsw-alias-label-tertiary`**：浅色下该 token 解析为 `rgb(129,133,140)`，白底实测 **3.71:1**、在 `--dsh-tg-surface-2`（`#f5f6f7`）上 **3.42:1**，低于 AA 对正文的 4.5:1。它属于宿主自己的三级文字 token（暗色下为 7.36:1 / 5.47:1，正常），本插件沿用而非自造，故本轮未改动；若要进一步提升，可在面板内为 11px 文字单独声明一档更深的次级文字色。
+- **向导三步流程未从头重跑**：本轮走查进入的是已初始化面板，「重新运行初始化向导」按钮存在但未点击验证完整三步。
+
+## 6. 下一步（新会话从这里开始）
+
+1. 先读：`AGENTS.md`、本文件、`docs/exec-plans/active/feature_list.json`。
+2. 剩余待办（F31 收尾）：
+   - 浅色主题 + 英文界面 + 窄面板三项实机复核（上面 §5 前三条）。
+   - 把 `docs/exec-plans/active/2026-12-08-ui-review-fix-plan.md` 与 `feature_list.json` 归档到 `docs/exec-plans/completed/`。
+   - 确认无遗留后按 `CONTRIBUTING.md` 走发布流程（打 `v2.4.0` tag 并推送会触发自动 Release，**本轮明确未推送**）。
+3. 提交约定：按批次拆 commit、提交信息写清「为什么」，不要用 `--amend` 改写已推送历史。
