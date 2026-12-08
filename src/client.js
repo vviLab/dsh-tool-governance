@@ -2472,14 +2472,33 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
        * during the previous render" error (which only shows up in the real app,
        * where the panel starts loading and then becomes ready).
        */
-      const switchPreset = presetId => {
+      /**
+       * Switch the editor to another preset and reset every per-preset view
+       * state in one place.
+       *
+       * The dropdown, the analytics "configure this preset" link and the
+       * "N other presets have unsaved changes" pill used to each carry their own
+       * copy of this list, and they drifted — the pill forgot `slimFilter`, so
+       * jumping from a pending-only filter landed on an unexplained empty list.
+       * @param presetId - preset to show.
+       * @param options - `{ toConfig: true }` also returns to the policy view.
+       */
+      const switchPreset = (presetId, options = {}) => {
         setActiveId(presetId)
         setQuery('')
         setSlimQuery('')
         setSlimExpanded({})
         setFocusedSlimTool(undefined)
+        // A preset switch starts each view on its full list, matching the
+        // default open state; a narrowed filter would land the new preset on an
+        // unexplained empty list.
+        setSlimFilter('all')
         setFilter('all')
         setMessage(undefined)
+        if (options.toConfig === true) {
+          setSubTab('policy')
+          setTopTab('config')
+        }
       }
 
       const patchDraft = (presetId, patch) => {
@@ -3582,21 +3601,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             // on switch, so block the switch instead of losing that work.
             disabled: summaryBusy || slimBusy || busy,
             title: (summaryBusy || slimBusy || busy) ? t("保存或起草进行中，完成后可切换预设") : undefined,
-            onChange: event => {
-              setActiveId(event.target.value)
-              setQuery('')
-              setSlimQuery('')
-              setSlimExpanded({})
-              setFocusedSlimTool(undefined)
-              // A preset switch starts each view on its full list, matching the
-              // default open state; a pending-only filter would land elsewhere
-              // on an unexplained empty list.
-              setSlimFilter('all')
-              // A status filter is preset-scoped: carrying it across a switch
-              // lands the new preset on an unexplained empty list.
-              setFilter('all')
-              setMessage(undefined)
-            },
+            onChange: event => switchPreset(event.target.value),
           },
             presets.map(item => {
               const itemDirty = policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item)
@@ -3676,21 +3681,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             : h('button', {
                 type: 'button',
                 className: btnClass(),
-                onClick: () => {
-                  setActiveId(scope)
-                  setQuery('')
-                  setSlimQuery('')
-                  setSlimExpanded({})
-                  setFocusedSlimTool(undefined)
-                  // A preset switch starts each view on its full list, matching
-                  // the default open state; a pending-only filter would land
-                  // elsewhere on an unexplained empty list.
-                  setSlimFilter('all')
-                  setFilter('all')
-                  setMessage(undefined)
-                  setSubTab('policy')
-                  setTopTab('config')
-                },
+                onClick: () => switchPreset(scope, { toConfig: true }),
               }, t("配置该预设 →")),
         )
 

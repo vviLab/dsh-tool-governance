@@ -4663,3 +4663,25 @@ test('B3: every text tone clears AA on both surfaces it is drawn on', () => {
   assert.ok(!/--dsw-alias-state-warn-label/.test(source),
     'the KPI delta uses the theme-aware tone instead of the host warn label');
 });
+
+test('S1: every way of switching presets resets the same view state', async () => {
+  // The regression this guards: the dropdown, the analytics deep link and the
+  // unsaved pill each reset a hand-copied list; the pill forgot slimFilter, so
+  // jumping from a pending-only filter landed on an unexplained empty list.
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  // Two direct setters are legitimate: the initial load and the wizard's
+  // landing preset. Every user-initiated switch must go through switchPreset.
+  const direct = [...source.matchAll(/setActiveId\(/g)].map(match => match.index);
+  const shared = [...source.matchAll(/switchPreset = \(presetId/g)].map(match => match.index);
+  assert.equal(direct.length, 3, 'exactly three setActiveId sites remain');
+  assert.equal(shared.length, 1, 'there is one shared switch implementation');
+  // The only setActiveId inside switchPreset is the shared one.
+  assert.equal(direct.filter(index => index > shared[0] && index < shared[0] + 900).length, 1,
+    'switchPreset is the single place that assigns the preset for user switches');
+  assert.match(source, /const switchPreset = \(presetId, options = \{\}\) => \{[\s\S]*?setSlimFilter\('all'\)[\s\S]*?setFilter\('all'\)/,
+    'the shared switch resets both filters');
+  assert.match(source, /onChange: event => switchPreset\(event\.target\.value\)/,
+    'the preset dropdown goes through the shared switch');
+  assert.match(source, /onClick: \(\) => switchPreset\(scope, \{ toConfig: true \}\)/,
+    'the analytics deep link goes through the shared switch');
+});
