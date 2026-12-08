@@ -4535,22 +4535,56 @@ test('D1: a locale service that rejects the namespace still leaves the section r
 
 test('F4: the stacked budget bar divides by exactly what it draws', () => {
   const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  const entry = loadClient();
+  const { presetStats } = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+
   // The regression this guards: the bar drew resident + catalog + deferred +
   // disabled + upstream over a denominator of resident + slimSaved + deferred +
   // disabled + upstream. Catalog cost was an extra slice (the segments could
   // exceed 100%), and slim savings had no slice at all.
   const segCalls = [...source.matchAll(/seg\(stats\.(\w+),/g)].map(match => match[1]);
-  assert.deepEqual(segCalls, ['residentChars', 'slimSavedChars', 'deferredChars', 'disabledChars', 'upstreamChars'],
-    'the bar draws every governed slice once, and no extra charge');
+  assert.deepEqual(segCalls.slice().sort(), ['deferredChars', 'disabledChars', 'residentChars', 'slimSavedChars', 'upstreamChars'],
+    'the bar draws each slice once and charges no extra component');
 
-  const body = /function presetStats\([\s\S]*?\n    \}/.exec(source)[0];
-  assert.match(body, /budgetChars: totalChars \+ upstreamChars/, 'the denominator is the governed total plus upstream');
-  assert.match(body, /const totalChars = residentChars \+ slimSavedChars \+ deferredChars \+ disabledChars/,
-    'the governed total is exactly those four slices');
+  // Sum the drawn segments for realistic presets and compare them with the
+  // denominator the bar actually uses — arithmetic, not a string match.
+  const cases = [
+    { name: 'typical governance', rows: [
+      { name: 'bash', chars: 1000, state: 'resident' },
+      { name: 'pdf', chars: 800, state: 'slim', slimStatus: 'ready', slimSavedChars: 300 },
+      { name: 'rare', chars: 500, state: 'deferred' },
+      { name: 'blocked', chars: 200, state: 'disabled' },
+      { name: 'up', chars: 400, state: 'resident', upstream: true },
+    ], draft: { mode: 'governance', tools: { rare: 'deferred', blocked: 'disabled' } } },
+    { name: 'slim-heavy', rows: [
+      { name: 'a', chars: 5000, state: 'slim', slimStatus: 'ready', slimSavedChars: 4000 },
+      { name: 'b', chars: 1000, state: 'resident' },
+      { name: 'up', chars: 900, state: 'resident', upstream: true },
+    ], draft: { mode: 'governance', tools: {} } },
+    { name: 'everything blocked', rows: [
+      { name: 'a', chars: 700, state: 'disabled' },
+      { name: 'up', chars: 300, state: 'disabled', upstream: true },
+    ], draft: { mode: 'governance', tools: { a: 'disabled', up: 'disabled' } } },
+    { name: 'passthrough', rows: [
+      { name: 'a', chars: 700, state: 'resident' },
+      { name: 'up', chars: 300, state: 'resident', upstream: true },
+    ], draft: { mode: 'passthrough', tools: {} } },
+  ];
+  for (const item of cases) {
+    const stats = presetStats(
+      { mode: item.draft.mode, rows: item.rows, presetOwn: [], keep: [], keepPrefixes: [], catalog: { chars: 120 } },
+      { mode: item.draft.mode, tools: item.draft.tools, keep: [], keepPrefixes: [] },
+    );
+    const drawn = segCalls.reduce((sum, field) => sum + (stats[field] ?? 0), 0);
+    assert.equal(drawn, stats.budgetChars,
+      `${item.name}: the segments drawn (${drawn}) must equal the denominator (${stats.budgetChars})`);
+    assert.ok(drawn > 0, `${item.name}: the bar is not empty`);
+  }
 
   // Catalog cost is charged to the net saving instead, and the view says so.
   assert.match(source, /已从「真实净节省」中扣除/, 'the view explains where the catalog cost went');
 });
+
 
 test('D1: label tables re-translate after apply rebinds t', () => {
   // The regression this guards: MODE_LABELS & co. used to be object literals
