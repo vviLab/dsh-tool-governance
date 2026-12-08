@@ -4414,33 +4414,55 @@ test('D1: every t() call site has a dictionary entry', () => {
   assert.deepEqual(untranslated.map(item => item.text), [], 'no Chinese literal escapes the translator');
 });
 
-test('F4: the default grid gives the preview column at least as much room as the narrow tier', () => {
+test('F4: the preview column stays usable at the widths each grid tier actually serves', () => {
   const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
-  // The regression this guards: the base grid reserved 168+90+78+112px of fixed
-  // columns while the 560px tier reserved 120+64+56+88, so the preview column
-  // was WIDER on a narrow panel than on the default one and collapsed to about
-  // two characters per line at 564px.
-  const columns = selector => {
-    const match = new RegExp(`\\${selector}\\{[^}]*grid-template-columns:([^;}]+)`).exec(source);
+  // The regression this guards: the base grid reserved 168+90+78+112 = 448px of
+  // fixed columns inside a 564px content column, leaving ~64px for the preview
+  // text — about two characters, so every slim description wrapped to two or
+  // three lines. Comparing "fixed width of base" against a hardcoded list is
+  // vacuous (minmax() tokens are not plain px, so the sum silently undercounts);
+  // this measures the preview column the way the browser lays it out.
+  const gridOf = (selector, scope) => {
+    const match = new RegExp(`\\${selector}\\{[^}]*grid-template-columns:([^;}]+)`).exec(scope);
     assert.ok(match !== null, `grid definition for ${selector} exists`);
-    return match[1].trim().split(/\s+/);
+    const tokens = match[1].trim().split(/\s+(?![^(]*\))/);
+    return {
+      columns: tokens.length,
+      // A flexible track contributes its minimum to the reserved width.
+      fixed: tokens
+        .map(token => /^minmax\(\s*(\d+)px/.exec(token)?.[1] ?? /^(\d+)px$/.exec(token)?.[1])
+        .filter(Boolean)
+        .map(Number)
+        .reduce((sum, value) => sum + value, 0),
+    };
   };
-  const fixedWidths = tokens => tokens
-    .filter(token => /^\d+px$/.test(token))
-    .map(token => Number.parseInt(token, 10))
-    .reduce((sum, value) => sum + value, 0);
 
-  // The last four columns of each row are fixed; the rest is the flexible preview.
-  assert.ok(fixedWidths(columns('.dsh-tg-slim-row')) <= fixedWidths(['120px', '64px', '56px', '88px']),
-    'the default slim grid reserves no more fixed width than the narrow tier');
-  assert.ok(fixedWidths(columns('.dsh-tg-sum-row')) <= fixedWidths(['120px', '72px', '92px']),
-    'the default summary grid reserves no more fixed width than the narrow tier');
+  const narrowBlock = /@container tg \(max-width:560px\)\{[\s\S]*?\n\}/.exec(source);
+  assert.ok(narrowBlock !== null, 'the 560px container tier exists');
+
+  // The panel's measured content column, and the tier boundary itself.
+  const cases = [
+    { label: 'default tier at the measured 564px column', selector: '.dsh-tg-slim-row', scope: source, width: 564 },
+    { label: 'narrow tier at its 560px boundary', selector: '.dsh-tg-slim-row', scope: narrowBlock[0], width: 560 },
+    { label: 'default summary row at 564px', selector: '.dsh-tg-sum-row', scope: source, width: 564 },
+    { label: 'narrow summary row at 560px', selector: '.dsh-tg-sum-row', scope: narrowBlock[0], width: 560 },
+  ];
+  for (const item of cases) {
+    const grid = gridOf(item.selector, item.scope);
+    // 20px horizontal padding and 8px between each pair of columns, per PANEL_CSS.
+    const preview = item.width - 20 - (grid.columns - 1) * 8 - grid.fixed;
+    assert.ok(preview >= 150,
+      `${item.label}: the flexible preview column gets ${preview.toFixed(0)}px, needs 150px`);
+    // A track that collapses to nothing means the row cannot describe a tool.
+    assert.ok(grid.fixed < item.width - 20, `${item.label}: the fixed columns leave room for the preview`);
+  }
 
   // Below 440px the header becomes one wrapping line instead of a 2-column grid,
   // otherwise its labels alternate across lines.
   assert.match(source, /\.dsh-tg-tool-head\{display:flex;flex-wrap:wrap/,
     'the stacked header collapses into a single wrapping line');
 });
+
 
 test('D2: no hook may be declared after Panel\'s early returns (React #310 guard)', () => {
   // The harness above simulates hooks through a shared cursor, but it does not
