@@ -93,6 +93,39 @@ window.__ModuleLoader__.load({
       return { display: subTab === pane ? 'flex' : 'none' }
     }
 
+    /**
+     * Roving keyboard navigation for a tablist (ARIA Authoring Practices).
+     *
+     * Home/End jump to the ends and the arrow keys wrap; selecting a tab also
+     * moves focus to it, so a keyboard user's focus never stays on a tab that
+     * is no longer the active one.
+     * @param {string[]} ids - tab ids in visual order.
+     * @param {string} activeId - the currently selected tab id.
+     * @param {(id: string) => void} onSelect - selects one tab id.
+     * @returns {(event: KeyboardEvent) => void} keydown handler for the tablist.
+     */
+    function tablistKeyHandler(ids, activeId, onSelect) {
+      return event => {
+        const key = event?.key
+        if (key !== 'ArrowRight' && key !== 'ArrowLeft' && key !== 'Home' && key !== 'End') return
+        event.preventDefault?.()
+        const current = Math.max(0, ids.indexOf(activeId))
+        const next = key === 'Home'
+          ? 0
+          : key === 'End'
+            ? ids.length - 1
+            : key === 'ArrowRight'
+              ? (current + 1) % ids.length
+              : (current - 1 + ids.length) % ids.length
+        const nextId = ids[next]
+        if (nextId === undefined) return
+        onSelect(nextId)
+        if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+          document.getElementById(`dsh-tg-tab-${nextId}`)?.focus?.()
+        }
+      }
+    }
+
     /** Whether the editor holds a change the host has not stored yet. */
     function summaryDirty(names, drafts, overrides, saved, factoryText) {
       const plan = summarySavePlan(names, drafts, overrides, saved, factoryText)
@@ -222,6 +255,10 @@ window.__ModuleLoader__.load({
         slimSavedChars,
         activeTotalCount,
         totalChars,
+        // draftMetrics covers already-resident rows only, so the governed budget
+        // and the whole budget coincide here; the field exists so both callers
+        // can read one name.
+        budgetChars: totalChars,
         deferredCount,
         disabledCount,
         upstreamCount,
@@ -335,6 +372,11 @@ window.__ModuleLoader__.load({
       const catalogChars = mode === 'governance' && deferredCount > 0 ? (preset?.catalog?.chars ?? 0) : 0
       const totalChars = residentChars + slimSavedChars + deferredChars + disabledChars
       const netSaving = totalChars > 0 ? Math.max(0, 1 - residentChars / totalChars) : 0
+      // `totalChars` is the governed budget (it excludes upstream-managed tools
+      // this layer cannot crop), which is the same basis as `netSaving`. The
+      // stacked bar used to divide by a wider total, so the two percentages
+      // described different populations; the bar now reports `budgetChars` and
+      // names the upstream part separately.
       const trueSaving = totalChars > 0 ? Math.max(0, 1 - (residentChars + catalogChars) / totalChars) : 0
       return {
         mode,
@@ -348,6 +390,10 @@ window.__ModuleLoader__.load({
         disabledChars,
         upstreamChars,
         totalChars,
+        // The stacked bar divides by the whole sampled budget; the KPI divides
+        // by the governed part. Both numbers are published so neither view has
+        // to guess a denominator.
+        budgetChars: totalChars + upstreamChars,
         deferredCount,
         disabledCount,
         upstreamCount,
@@ -579,6 +625,10 @@ window.__ModuleLoader__.load({
      * Slim-view filter options. The empty state quotes these exact labels, so a
      * user is never sent looking for an option the dropdown does not offer.
      */
+    /** Tab ids in visual order, shared by the ARIA wiring and the key handler. */
+    const TOP_TAB_IDS = ['config', 'stats']
+    const SUB_TAB_IDS = ['policy', 'slim', 'summaries']
+
     const SLIM_FILTER_LABELS = {
       all: '全部',
       pending: '待补齐',
@@ -620,7 +670,10 @@ window.__ModuleLoader__.load({
 /* Theme-scoped text tones (see TOKEN.*). The host has no success text token and
    its warn text token fails AA on the light surface, so both themes get an
    explicit value here; scoped to the panel root so nothing leaks outward. */
-[data-tg-scope]{--dsh-tg-tone-ok:#15803d;--dsh-tg-tone-warn:#b45309;--dsh-tg-tone-error:#cf222e}
+/* The panel is a fixed-width column inside the host settings page (824px panel,
+   ~564px of usable content), so viewport media queries never fired. Width
+   decisions therefore key off this element's own inline size. */
+[data-tg-scope]{container-type:inline-size;container-name:tg;--dsh-tg-tone-ok:#15803d;--dsh-tg-tone-warn:#b45309;--dsh-tg-tone-error:#cf222e}
 body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-tone-ok:var(--dsw-static-green-400,#4ed17e);--dsh-tg-tone-warn:var(--dsw-static-amber-400,#f7ad31);--dsh-tg-tone-error:var(--dsw-static-red-400,#ff6363)}
 /* Secondary surface: the host sets bg-layer-1 and bg-layer-2 to the same white in
    the light theme, so headers, strips and hover states had no visible layer. The
@@ -652,7 +705,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0}
 .dsh-tg-toolbar .dsh-tg-btn{padding:4px 8px;flex-shrink:0;white-space:nowrap}
 .dsh-tg-toolbar .dsh-tg-select{flex-shrink:0;max-width:128px;padding:4px 6px}
-@media (max-width:480px){.dsh-tg-toolbar{flex-wrap:wrap}}
+
 .dsh-tg-search-wrap{position:relative;flex:1 1 100px;min-width:96px;display:flex;align-items:center}
 .dsh-tg-search-input{width:100%;padding-right:24px}
 .dsh-tg-search-clear{position:absolute;right:4px;border:none;background:transparent;color:var(--dsw-alias-label-tertiary,#6e7781);cursor:pointer;font-size:14px;line-height:1;padding:2px 5px;border-radius:4px}
@@ -678,14 +731,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));flex-wrap:wrap}
 .dsh-tg-cluster-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:2px 4px;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
 .dsh-tg-cluster-toggle:hover{color:var(--dsw-alias-brand-primary,#0969da)}
-.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 56px 72px 164px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
+.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 56px 86px 164px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
 .dsh-tg-tool:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-tool-head{position:sticky;top:6px;z-index:16;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding-top:6px;padding-bottom:6px;border-radius:8px;box-shadow:var(--dsw-elevation-panel,0 6px 18px rgba(0,0,0,.18))}
 .dsh-tg-tool-head:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-col-head{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);white-space:nowrap;cursor:help}
 .dsh-tg-tool-name-cell{display:flex;align-items:center;gap:6px;min-width:0}
 .dsh-tg-tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0}
-.dsh-tg-tool-badges{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-end;gap:4px;min-width:0;overflow:hidden}
+.dsh-tg-tool-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px;min-width:0;overflow:visible}
 .dsh-tg-num{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-tg-seg{display:inline-flex;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;overflow:hidden;justify-self:end}
 .dsh-tg-seg-btn{border:none;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;padding:3px 7px;cursor:pointer;white-space:nowrap}
@@ -809,8 +862,27 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-wiz-modes{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .dsh-tg-wiz-strategy{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 .dsh-tg-wiz-fixed{font-size:11px;color:var(--dsw-alias-label-secondary,#57606a)}
-@media (max-width:520px){.dsh-tg-wiz-scan{grid-template-columns:minmax(0,1fr) 52px} .dsh-tg-wiz-scan > .dsh-tg-hide-narrow{display:none}}
-@media (max-width:520px){.dsh-tg-tool{grid-template-columns:minmax(0,1fr) auto}.dsh-tg-num{display:none}.dsh-tg-stats-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Narrow tiers, keyed off the panel width. The first tier only tightens the
+   fixed columns so the preview keeps a readable run of text (it used to get
+   ~122px). The second tier stacks each row and keeps every number visible:
+   dropping 字符/使用率 was what left users unable to judge the budget. */
+@container tg (max-width:560px){
+  .dsh-tg-toolbar{flex-wrap:wrap;overflow-x:visible}
+  .dsh-tg-slim-row{grid-template-columns:minmax(88px,120px) minmax(0,1fr) 64px 56px 88px}
+  .dsh-tg-sum-row{grid-template-columns:minmax(88px,120px) minmax(0,1fr) 72px 92px}
+  .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 48px 48px 64px 148px}
+  .dsh-tg-stats-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dsh-tg-wiz-scan{grid-template-columns:minmax(0,1fr) 52px}
+  .dsh-tg-wiz-scan > .dsh-tg-hide-narrow{display:none}
+}
+@container tg (max-width:440px){
+  .dsh-tg-tool,.dsh-tg-slim-row,.dsh-tg-sum-row{grid-template-columns:minmax(0,1fr) auto;row-gap:5px;align-items:start}
+  .dsh-tg-tool > .dsh-tg-tool-name-cell,.dsh-tg-slim-row > .dsh-tg-tool-name,.dsh-tg-sum-row > .dsh-tg-tool-name{grid-column:1 / -1}
+  .dsh-tg-tool > .dsh-tg-num,.dsh-tg-slim-row > .dsh-tg-num,.dsh-tg-sum-row > .dsh-tg-num{justify-self:start;text-align:left}
+  .dsh-tg-tool > .dsh-tg-tool-badges{justify-content:flex-start;flex-wrap:wrap}
+  .dsh-tg-tool > *:last-child,.dsh-tg-slim-row > *:last-child,.dsh-tg-sum-row > *:last-child{grid-column:1 / -1;justify-self:start}
+  .dsh-tg-stats-kpis{grid-template-columns:minmax(0,1fr)}
+}
 `
 
     const styles = {
@@ -1026,7 +1098,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
     // tone only changes the frame colour; the close affordance is constant.
     function MessageBar({ message, onClose }) {
       const tone = message.tone === 'ok' ? TOKEN.ok : message.tone === 'warn' ? TOKEN.warn : TOKEN.error
-      return h('div', { style: { ...styles.alert(tone), display: 'flex', alignItems: 'flex-start', gap: '8px' } },
+      // An error must reach assistive technology when it appears, without the
+      // user having to go looking for it.
+      const isError = message.tone !== 'ok' && message.tone !== 'warn'
+      return h('div', {
+        style: { ...styles.alert(tone), display: 'flex', alignItems: 'flex-start', gap: '8px' },
+        role: isError ? 'alert' : 'status',
+        'aria-live': isError ? 'assertive' : 'polite',
+      },
         h('span', { style: { flex: '1 1 auto', minWidth: 0, lineHeight: 1.5 } }, message.text),
         h('button', {
           type: 'button',
@@ -1214,12 +1293,39 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       useEffect(() => () => { alive.current = false }, [])
       useEffect(() => {
         if (!moreOpen || typeof document === 'undefined') return undefined
+        // Opening the menu moves focus into it, and Up/Down walk the items so a
+        // keyboard user never has to Tab through the panel to reach them.
+        const menu = document.getElementById('dsh-tg-more-menu')
+        const items = () => {
+          const all = menu === null ? [] : [...menu.querySelectorAll('[role="menuitem"]:not([disabled])')]
+          return all
+        }
         const onMouseDown = event => {
           if (moreRef.current && typeof moreRef.current.contains === 'function' && moreRef.current.contains(event.target)) return
           setMoreOpen(false)
         }
+        items()[0]?.focus?.()
         const onKeyDown = event => {
-          if (event.key === 'Escape') setMoreOpen(false)
+          if (event.key === 'Escape') {
+            setMoreOpen(false)
+            // Focus must land back on the control that opened the menu, or the
+            // next Tab continues from a detached node.
+            document.getElementById('dsh-tg-more-btn')?.focus?.()
+            return
+          }
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
+          const list = items()
+          if (list.length === 0) return
+          event.preventDefault()
+          const at = list.indexOf(document.activeElement)
+          const next = event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? list.length - 1
+              : event.key === 'ArrowDown'
+                ? (at + 1) % list.length
+                : (at - 1 + list.length) % list.length
+          list[next]?.focus?.()
         }
         document.addEventListener('mousedown', onMouseDown)
         document.addEventListener('keydown', onKeyDown)
@@ -1694,7 +1800,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         return h('div', { style: styles.root, 'data-tg-scope': '' },
           h('style', null, PANEL_CSS),
           h('p', { style: styles.title }, '工具治理'),
-          h('div', { style: styles.alert(TOKEN.error) }, `无法读取状态：${state.error}`),
+          h('div', { style: styles.alert(TOKEN.error), role: 'alert' }, `无法读取状态：${state.error}`),
           h('div', { style: styles.row },
             h('button', { type: 'button', className: btnClass(), onClick: () => void load() }, '重试'),
             close ? h('button', { type: 'button', className: btnClass(), onClick: close }, '关闭') : null,
@@ -1754,7 +1860,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       // A slim draft is an unsaved change of a different layer (the description
       // store, not the policy record), so it stays visible on every sub-view
       // instead of disappearing with the policy editor.
-      const activeDirty = inSummaryView ? (activeSummaryDirty || slimDraftDirty) : (dirty || slimDraftDirty)
+      // The floating bar follows the *preset*, not the sub-view: a policy edit
+      // made on 工具列表 must stay reachable from 按需目录 and 精简描述 where
+      // the user may realise a description is missing. Only the summary view's
+      // own dirty state is added on top of it.
+      const activeDirty = inSummaryView
+        ? (activeSummaryDirty || slimDraftDirty || dirty)
+        : (dirty || slimDraftDirty)
       const policyPath = data?.profile?.policyPath ?? '未知'
 
       const deltaResident = liveMetrics.residentChars - savedMetrics.residentChars
@@ -1906,7 +2018,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       }
 
       const policyView = draft?.mode === 'governance'
-        ? h('div', { className: 'dsh-tg-pane', 'data-pane': 'policy', style: paneStyle('policy', subTab) },
+        ? h('div', {
+            className: 'dsh-tg-pane',
+            'data-pane': 'policy',
+            id: 'dsh-tg-panel-policy',
+            role: 'tabpanel',
+            'aria-labelledby': 'dsh-tg-tab-policy',
+            style: paneStyle('policy', subTab),
+          },
             h('div', { className: 'dsh-tg-toolbar' },
               renderSearchBox({
                 value: query,
@@ -1949,7 +2068,21 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               h('button', {
                 type: 'button',
                 className: btnClass(),
-                onClick: () => updateDraft({ mode: 'governance', tools: {} }),
+                // Q6: mirror 套用推荐's preservation rule. Clearing the table
+                // would silently drop a saved upstream 禁用 and every stale
+                // entry, so those rows keep their stored state here too.
+                title: '把普通工具全部设为常驻；上游自管的屏蔽与失效配置保持原样',
+                onClick: () => {
+                  const tools = {}
+                  for (const row of rows) {
+                    // Only the rows that carry a stored choice outside the
+                    // four-state draft need preserving.
+                    if (!row.upstream && !row.stale) continue
+                    const currentState = draftStateOf(row)
+                    if (currentState !== 'resident') tools[row.name] = currentState
+                  }
+                  updateDraft({ mode: 'governance', tools })
+                },
               }, '全设为常驻'),
               staleCount > 0
                 ? h('button', { type: 'button', className: btnClass(), disabled: busy, onClick: () => void cleanStale() }, `清理失效（${staleCount}）`)
@@ -2457,6 +2590,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const slimView = h('div', {
         className: 'dsh-tg-pane',
         'data-pane': 'slim',
+        id: 'dsh-tg-panel-slim',
+        role: 'tabpanel',
+        'aria-labelledby': 'dsh-tg-tab-slim',
         style: paneStyle('slim', subTab),
       },
         h('div', { className: 'dsh-tg-toolbar' },
@@ -2486,13 +2622,26 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             type: 'button',
             className: btnClass(),
             disabled: slimBusy || draftRouting || slimDraftableRows.length === 0,
+            // A disabled button with no explanation reads as a bug; name the
+            // exact reason it cannot be used right now.
+            title: slimBusy
+              ? '正在起草，请等待本批返回'
+              : draftRouting
+                ? '正在切换起草模型，切换完成后即可起草'
+                : slimDraftableRows.length === 0
+                  ? '当前筛选下没有需要起草的工具（已有文案的无需重写）'
+                  : `为当前筛选下 ${slimDraftableRows.length} 个尚无文案的工具起草精简描述`,
             onClick: () => void draftSlimTools(slimDraftableRows.map(r => r.name)),
           }, slimBusy && slimProgress ? slimProgress : `批量 AI 起草（${slimDraftableRows.length}）`),
           h('button', {
             type: 'button',
             className: btnClass(slimSavableVisibleRows.length > 0 ? 'primary' : undefined),
+            // Drafting must not silently block an unrelated action: only the
+            // batch-draft button depends on a settled model route.
             disabled: slimBusy || slimSavableVisibleRows.length === 0,
-            title: '保存当前可见的未保存精简文案',
+            title: slimSavableVisibleRows.length === 0
+              ? '当前筛选下没有可保存的文案（改动需与已保存内容不同）'
+              : `保存当前可见的 ${slimSavableVisibleRows.length} 条未保存精简文案；与起草模型是否就绪无关`,
             onClick: () => void saveSlimEntries(slimSavableVisibleRows),
           }, `保存全部（${slimSavableVisibleRows.length}）`),
         ),
@@ -2647,13 +2796,23 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     },
                       h('div', {
                         className: `dsh-tg-slim-row${expanded ? ' is-expanded' : ''}`,
+                        // The whole row is a click target, so it must also be a
+                        // keyboard target: role/tabIndex plus Enter and Space.
+                        role: 'button',
+                        tabIndex: 0,
+                        'aria-expanded': expanded,
                         onClick: () => {
+                          if (!hasActiveTextSelection()) toggleSlimRow(row.name)
+                        },
+                        onKeyDown: event => {
+                          if (event.key !== 'Enter' && event.key !== ' ') return
+                          event.preventDefault()
                           if (!hasActiveTextSelection()) toggleSlimRow(row.name)
                         },
                       },
                         h('div', { className: 'dsh-tg-tool-name-cell' },
                           h('span', { className: 'dsh-tg-tool-name', title: row.name }, row.name),
-                          isPending ? h('span', { className: 'dsh-tg-dirty-dot', title: '策略草稿待精简' }) : null,
+                          isPending ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '策略草稿待精简' }) : null,
                         ),
                         h('span', {
                           className: `dsh-tg-preview-line${val.trim().length === 0 ? ' is-empty' : ''}`,
@@ -2736,6 +2895,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const summaryView = h('div', {
         className: 'dsh-tg-pane',
         'data-pane': 'summaries',
+        id: 'dsh-tg-panel-summaries',
+        role: 'tabpanel',
+        'aria-labelledby': 'dsh-tg-tab-summaries',
         style: paneStyle('summaries', subTab),
       },
         inSummaryView && dirty
@@ -2934,10 +3096,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                   setSlimQuery('')
                   setSlimExpanded({})
                   setFocusedSlimTool(undefined)
-                  // A preset switch starts each view on its full list, matching the
-              // default open state; a pending-only filter would land elsewhere
-              // on an unexplained empty list.
-              setSlimFilter('all')
+                  // A preset switch starts each view on its full list, matching
+                  // the default open state; a pending-only filter would land
+                  // elsewhere on an unexplained empty list.
+                  setSlimFilter('all')
                   setFilter('all')
                   setMessage(undefined)
                   setSubTab('policy')
@@ -2980,7 +3142,21 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                       return h('tr', { key: entry.preset.id },
                         h('td', null,
                           h('strong', null, presetLabel(entry.preset)),
-                          entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '含未保存草稿', style: { marginLeft: '5px' } }) : null),
+                          entry.preset.broken === true
+                            ? h('span', {
+                                className: 'dsh-tg-badge warn',
+                                style: { marginLeft: '6px' },
+                                title: '该预设的注册记录损坏，宿主不会加载它；下面的数字仅按保存的配置推算',
+                              }, '损坏')
+                            : null,
+                          entry.preset.recommendPassthrough === true && entry.preset.broken !== true
+                            ? h('span', {
+                                className: 'dsh-tg-badge',
+                                style: { marginLeft: '6px' },
+                                title: '与其它插件存在工具定义冲突，推荐保持直通',
+                              }, '建议直通')
+                            : null,
+                          entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '含未保存草稿', style: { marginLeft: '5px' } }) : null),
                         h('td', null, h('span', { className: 'dsh-tg-pill' }, MODE_LABELS[entry.stats.mode] ?? entry.stats.mode)),
                         h('td', { className: 'num' }, `${entry.stats.residentCount} / ${entry.stats.activeTotalCount}`),
                         h('td', { className: 'num' }, formatChars(entry.stats.residentChars)),
@@ -3051,7 +3227,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           }
           const clusterRows = [...clusterMap.values()].sort((a, b) => b.total - a.total)
 
-          const totalRaw = stats.residentChars + stats.catalogChars + stats.deferredChars + stats.disabledChars + stats.upstreamChars
+          // Two denominators are on purpose, and both are labelled: the stacked
+          // bar shows the whole sampled budget (governed + upstream-managed),
+          // while 真实净节省 is computed against the governed part only.
+          const totalRaw = stats.budgetChars
           const totalAll = Math.max(1, totalRaw)
           const seg = (value, color, title) => h('div', {
             className: 'dsh-tg-stack-seg',
@@ -3122,13 +3301,17 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 h('span', { className: 'dsh-tg-stat-label' }, '目录摘要开销')),
               h('div', { className: 'dsh-tg-stat accent' },
                 h('span', { className: 'dsh-tg-stat-val brand' }, `${Math.round(stats.trueSaving * 100)}%`),
-                h('span', { className: 'dsh-tg-stat-label' }, '真实净节省（扣目录）')),
+                h('span', {
+                  className: 'dsh-tg-stat-label',
+                  title: '分母为可治理字符（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪',
+                }, '真实净节省（扣目录，不含内置自管）')),
               h('div', { className: 'dsh-tg-stat' },
                 h('span', { className: 'dsh-tg-stat-val' }, `${stats.upstreamCount} 项`),
                 h('span', { className: 'dsh-tg-stat-label' }, `内置自管 · ${formatChars(stats.upstreamChars)}`)),
             ),
             h('div', { style: styles.card },
-              h('strong', { style: { fontSize: '12px' } }, `字符预算构成（全量 ${formatChars(totalRaw)} 字符）`),
+              h('strong', { style: { fontSize: '12px' } },
+                `字符预算构成（全量 ${formatChars(totalRaw)} 字符 = 可治理 ${formatChars(stats.totalChars)} + 内置自管 ${formatChars(stats.upstreamChars)}）`),
               h('div', {
                 className: 'dsh-tg-stack',
                 role: 'img',
@@ -3453,12 +3636,20 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           onClick: () => setWizardStep(number),
         }, h('span', { 'aria-hidden': true }, done ? '✓' : String(number)), h('span', null, label))
 
-        return h('div', { style: styles.root, 'data-tg-scope': '' },
+        return h('div', {
+          style: styles.root,
+          'data-tg-scope': '',
+          // The wizard takes over the settings pane, so it announces itself as a
+          // labelled, modal dialog instead of an unmarked stack of cards.
+          role: 'dialog',
+          'aria-modal': true,
+          'aria-labelledby': 'dsh-tg-wiz-title',
+        },
           h('style', null, PANEL_CSS),
           message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
           h('div', { className: 'dsh-tg-wiz-head' },
             h('div', null,
-              h('h3', { className: 'dsh-tg-wiz-title' }, reentry ? '工具治理 · 重新运行初始化向导' : '工具治理 · 初始化向导'),
+              h('h3', { className: 'dsh-tg-wiz-title', id: 'dsh-tg-wiz-title' }, reentry ? '工具治理 · 重新运行初始化向导' : '工具治理 · 初始化向导'),
               h('p', { className: 'dsh-tg-wiz-sub' }, reentry
                 ? '已按当前保存策略预填；取消不会改动现有配置。'
                 : '安装后默认零干预，完成以下 3 步盘点与选择后才会写入配置并生效。'),
@@ -3511,6 +3702,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
               style: styles.dim,
               title: `采样自最近 ${data?.scan?.sessions ?? 0} 个会话`,
             }, `${data?.scan?.toolCount ?? 0} 工具 · ${formatChars(data?.scan?.totalChars ?? 0)}字`),
+            // A refresh that only disables a menu item is invisible; the header
+            // states what is happening without stealing focus.
+            state.status === 'refreshing'
+              ? h('span', { className: 'dsh-tg-badge', role: 'status', 'aria-live': 'polite' }, '刷新中…')
+              : null,
           ),
           h('div', { style: styles.row },
             h('button', { type: 'button', className: btnClass(), disabled: busy, onClick: () => void rescan() }, '扫描工具'),
@@ -3519,12 +3715,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 type: 'button',
                 className: btnClass(),
                 'aria-label': '更多操作',
+                id: 'dsh-tg-more-btn',
                 'aria-haspopup': 'menu',
+                'aria-controls': 'dsh-tg-more-menu',
                 'aria-expanded': moreOpen,
                 onClick: () => setMoreOpen(previous => !previous),
               }, '⋯'),
               moreOpen
-                ? h('div', { className: 'dsh-tg-more-menu', role: 'menu' },
+                ? h('div', { className: 'dsh-tg-more-menu', role: 'menu', id: 'dsh-tg-more-menu' },
                     h('button', {
                       type: 'button',
                       role: 'menuitem',
@@ -3573,31 +3771,43 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           : null,
         message !== undefined ? h(MessageBar, { message, onClose: () => setMessage(undefined) }) : null,
 
-        h('div', { className: 'dsh-tg-top-tabs', role: 'tablist', 'aria-label': '主视图' },
+        h('div', {
+          className: 'dsh-tg-top-tabs',
+          role: 'tablist',
+          'aria-label': '主视图',
+          onKeyDown: tablistKeyHandler(TOP_TAB_IDS, topTab, setTopTab),
+        },
           h('button', {
             type: 'button',
             role: 'tab',
+            id: 'dsh-tg-tab-config',
+            'aria-controls': 'dsh-tg-panel-config',
             'data-top-tab': 'config',
             'aria-selected': topTab === 'config',
+            tabIndex: topTab === 'config' ? 0 : -1,
             className: 'dsh-tg-top-tab',
             onClick: () => setTopTab('config'),
           },
             '策略',
-            anyDirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '存在未保存改动', 'aria-label': '存在未保存改动' }) : null,
+            anyDirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '存在未保存改动' }) : null,
           ),
           h('button', {
             type: 'button',
             role: 'tab',
+            id: 'dsh-tg-tab-stats',
+            'aria-controls': 'dsh-tg-panel-stats',
             'data-top-tab': 'stats',
             'aria-selected': topTab === 'stats',
+            tabIndex: topTab === 'stats' ? 0 : -1,
             className: 'dsh-tg-top-tab',
             onClick: () => setTopTab('stats'),
           }, '统计'),
         ),
 
         topTab === 'stats'
-          ? renderStats()
-          : h(React.Fragment, null,
+          ? h('div', { role: 'tabpanel', id: 'dsh-tg-panel-stats', 'aria-labelledby': 'dsh-tg-tab-stats' }, renderStats())
+          : h('div', { role: 'tabpanel', id: 'dsh-tg-panel-config', 'aria-labelledby': 'dsh-tg-tab-config' },
+              h(React.Fragment, null,
         scopeBar,
         preset === undefined
           ? h('div', { style: styles.alert(TOKEN.warn) }, '没有可用的预设。')
@@ -3614,25 +3824,48 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 ),
               )
             : h(React.Fragment, null,
+            // A broken preset still renders its editor — the saved record is
+            // editable and may be repaired — but the user is told the host will
+            // not load it and that the statistics are a projection.
+            preset.broken === true
+              ? h('div', { style: styles.alert(TOKEN.warn), role: 'status' },
+                  h('div', null, `预设「${presetLabel(preset)}」的注册记录已损坏，宿主不会加载它。`),
+                  h('div', { style: styles.dim }, '下方策略仍可编辑与保存，但只有在预设恢复后才会生效；统计页该行的数字为推算值，不代表实际生效。'),
+                )
+              : null,
             draft.mode === 'governance'
               ? h(React.Fragment, null,
                   h('div', { className: 'dsh-tg-subnav' },
                     h('div', { className: 'dsh-tg-subnav-row' },
-                      h('div', { className: 'dsh-tg-subtabs', role: 'tablist', 'aria-label': '治理子视图' },
+                      h('div', {
+                        className: 'dsh-tg-subtabs',
+                        role: 'tablist',
+                        'aria-label': '治理子视图',
+                        onKeyDown: tablistKeyHandler(SUB_TAB_IDS, subTab, id => {
+                          setSubTab(id)
+                          if (id === 'slim' && pendingSlimRows.length > 0) setSlimFilter('pending')
+                        }),
+                      },
                         h('button', {
                           type: 'button',
                           role: 'tab',
+                          id: 'dsh-tg-tab-policy',
+                          'aria-controls': 'dsh-tg-panel-policy',
                           'aria-selected': subTab === 'policy',
+                          tabIndex: subTab === 'policy' ? 0 : -1,
                           className: 'dsh-tg-subtab',
                           onClick: () => setSubTab('policy'),
                         },
                           '工具列表',
-                          dirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '策略未保存' }) : null,
+                          dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '策略未保存' }) : null,
                         ),
                         h('button', {
                           type: 'button',
                           role: 'tab',
+                          id: 'dsh-tg-tab-slim',
+                          'aria-controls': 'dsh-tg-panel-slim',
                           'aria-selected': subTab === 'slim',
+                          tabIndex: subTab === 'slim' ? 0 : -1,
                           className: 'dsh-tg-subtab',
                           onClick: () => {
                             setSubTab('slim')
@@ -3647,12 +3880,15 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                         h('button', {
                           type: 'button',
                           role: 'tab',
+                          id: 'dsh-tg-tab-summaries',
+                          'aria-controls': 'dsh-tg-panel-summaries',
                           'aria-selected': subTab === 'summaries',
+                          tabIndex: subTab === 'summaries' ? 0 : -1,
                           className: 'dsh-tg-subtab',
                           onClick: () => setSubTab('summaries'),
                         },
                           `按需目录（${deferredSaved.length}）`,
-                          activeSummaryDirty ? h('span', { className: 'dsh-tg-dirty-dot', title: '摘要未保存' }) : null,
+                          activeSummaryDirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: '摘要未保存' }) : null,
                         ),
                       ),
                       h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, '查看统计 →'),
@@ -3820,6 +4056,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                               type: 'button',
                               className: btnClass('primary'),
                               disabled: busy || slimBusy,
+                              // The block has an alternative the user may not
+                              // know about: undoing those rows needs no copy.
+                              title: '补齐这些工具的精简文案后即可保存策略；也可以把对应工具改回「常驻」或「按需」，同样能解除阻塞',
                               onClick: () => openPendingSlim(),
                             }, `去补齐 ${pendingSlimRows.length} 条精简文案 →`))
                       : null,
@@ -3839,6 +4078,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 )
               : null,
           ),
+            ),
       ),
       )
     }
@@ -4654,7 +4894,16 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                           return h('div', { key: item.name, 'data-summary-row': item.name },
                             h('div', {
                               className: `dsh-tg-sum-row${expanded ? ' is-expanded' : ''}`,
+                              // Same keyboard contract as the slim row.
+                              role: 'button',
+                              tabIndex: 0,
+                              'aria-expanded': expanded,
                               onClick: () => {
+                                if (!hasActiveTextSelection()) setExpandedRows(previous => ({ ...previous, [item.name]: !expanded }))
+                              },
+                              onKeyDown: event => {
+                                if (event.key !== 'Enter' && event.key !== ' ') return
+                                event.preventDefault()
                                 if (!hasActiveTextSelection()) setExpandedRows(previous => ({ ...previous, [item.name]: !expanded }))
                               },
                             },
@@ -4762,6 +5011,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         SPARSE_MODEL_RESIDENT_SOFT_CAP,
         slimDirtyNames,
         FILTER_LABELS,
+        SLIM_FILTER_LABELS,
+        tablistKeyHandler,
+        TOP_TAB_IDS,
+        SUB_TAB_IDS,
+        MessageBar,
         MODE_LABELS,
         TOP_MODE_LABELS,
         STRATEGY_LABELS,

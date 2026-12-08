@@ -408,10 +408,12 @@ test('an exempt row keeps the five-column layout with a disabled tri-state contr
   assert.deepEqual(shapeOf(rowNodes[0]), expectedShape);
   assert.deepEqual(shapeOf(rowNodes[1]), expectedShape);
   // The strategy column is a fixed track: with `auto` the header label and a
-  // missing control would each shrink it and shift every preceding column.
+  // missing control would each shrink it and shift every preceding column. The
+  // badge track is 86px (was 72px) so two badges wrap instead of clipping the
+  // clickable 「待补文案」 marker.
   assert.match(
     source,
-    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 56px 56px 72px 164px/,
+    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 56px 56px 86px 164px/,
   );
 
   const [normalControl, exemptControl] = rowNodes.map(node => node.props.children[4]);
@@ -1230,7 +1232,8 @@ test('v3 single-preset analytics shows budget, diagnostics, clusters and Top 10'
   const text = textOf(element).replace(/\s+/g, ' ');
   assert.ok(text.includes('常驻定义字符'));
   assert.ok(text.includes('目录摘要开销'));
-  assert.ok(text.includes('真实净节省（扣目录）'));
+  assert.ok(text.includes('真实净节省（扣目录，不含内置自管）'), 'the KPI names its denominator');
+  assert.ok(text.includes('可治理') && text.includes('内置自管'), 'the stacked bar splits the two populations');
   assert.ok(text.includes('内置自管 · 200'));
   const stack = collect(element, node => node.props?.role === 'img'
     && String(node.props?.['aria-label'] ?? '').includes('占比条'))[0];
@@ -4076,4 +4079,204 @@ test('theme tones and surfaces are declared per theme and no longer lean on host
     assert.ok(line.startsWith('@media (hover:hover){'), `hover rule is guarded: ${line.slice(0, 40)}`);
   }
   assert.equal(typeof exported.__test.slimDirtyNames, 'function');
+});
+
+test('both tab strips support roving focus with the arrow keys, Home and End', () => {
+  const entry = loadClient();
+  const { tablistKeyHandler, TOP_TAB_IDS, SUB_TAB_IDS } = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+
+  // The panel runs inside a vm realm, so compare copies rather than prototypes.
+  assert.deepEqual(Array.from(TOP_TAB_IDS), ['config', 'stats']);
+  assert.deepEqual(Array.from(SUB_TAB_IDS), ['policy', 'slim', 'summaries']);
+
+  const press = (ids, active, keys) => {
+    const picked = [];
+    const handler = tablistKeyHandler(ids, active, id => picked.push(id));
+    for (const key of keys) handler({ key, preventDefault() {} });
+    return picked;
+  };
+
+  assert.deepEqual(press(SUB_TAB_IDS, 'slim', ['ArrowRight']), ['summaries'], 'right wraps forward');
+  assert.deepEqual(press(SUB_TAB_IDS, 'summaries', ['ArrowRight']), ['policy'], 'right wraps past the end');
+  assert.deepEqual(press(SUB_TAB_IDS, 'policy', ['ArrowLeft']), ['summaries'], 'left wraps backwards');
+  assert.deepEqual(press(SUB_TAB_IDS, 'slim', ['Home']), ['policy']);
+  assert.deepEqual(press(SUB_TAB_IDS, 'slim', ['End']), ['summaries']);
+  assert.deepEqual(press(TOP_TAB_IDS, 'config', ['ArrowLeft']), ['stats'], 'two-tab strip wraps both ways');
+  assert.deepEqual(press(SUB_TAB_IDS, 'slim', ['Tab', 'Enter', 'Escape']), [], 'other keys are left to the browser');
+});
+
+test('E batch: accessible names and roles on rows, dots, alerts, tabs and the wizard dialog', async () => {
+  const rows = [
+    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'deferred', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true, summary: '读取文件' },
+    { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false, summary: '读取飞书文档' },
+  ];
+  const statePayload = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-08T00:00:00Z' },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: { read_file: { description: '按行读取', sourceHash: 'a'.repeat(64) } }, staleNames: [], warnings: [] },
+    scan: { scanned: true, toolCount: 2, totalChars: 4000, sessions: 5 },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心工具', builtin: true, tools: rows }],
+      metrics: { toolCount: 2, totalChars: 4000, residentChars: 2140, slimCount: 1, slimSavedChars: 860, deferredChars: 1800, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0.5 },
+    }],
+  };
+
+  // Editing a state makes the panel dirty, which is the only moment the
+  // decorative dirty dots are rendered at all.
+  const element = await renderPanel(statePayload, [
+    tree => {
+      const seg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'feishu_doc 策略')[0];
+      if (seg === undefined) return false;
+      seg.props.onChange('deferred');
+      return true;
+    },
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.['role'] === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const row = collect(slimPane, node => node.props?.['data-slim-row'] === 'read_file')[0];
+      const head = collect(row, node => node.props?.role === 'button')[0];
+      head?.props?.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      return true;
+    },
+  ]);
+
+  const panels = collect(element, node => node.props?.['role'] === 'tabpanel');
+  assert.ok(panels.length >= 2, 'the visible pane and the outer config panel are both tabpanels');
+  for (const panel of panels) {
+    assert.ok(panel.props['aria-labelledby'] !== undefined || panel.props['aria-label'] !== undefined, 'every tabpanel has an accessible name');
+  }
+  const tabs = collect(element, node => node.props?.['role'] === 'tab');
+  assert.ok(tabs.length >= 5);
+  for (const tab of tabs) {
+    assert.equal(typeof tab.props.id, 'string', 'every tab is addressable for roving focus');
+    assert.equal(typeof tab.props['aria-controls'], 'string');
+    assert.ok(tab.props.tabIndex === 0 || tab.props.tabIndex === -1, 'only the active tab is in the tab order');
+  }
+  const dots = collect(element, node => node.props?.className === 'dsh-tg-dirty-dot');
+  assert.ok(dots.length > 0, 'a dirty panel renders its markers');
+  for (const dot of dots) {
+    assert.equal(dot.props['aria-hidden'], true);
+    assert.equal(dot.props['aria-label'], undefined, 'a decorative dot carries no name of its own');
+  }
+  const slimHead = collect(element, node => node.props?.role === 'button' && node.props?.tabIndex === 0 && typeof node.props?.onKeyDown === 'function')[0];
+  assert.ok(slimHead !== undefined, 'row heads are operable by keyboard, not only by mouse');
+});
+
+test('the message bar announces errors assertively and successes politely, and the wizard is a labelled modal dialog', async () => {
+  const entry = loadClient();
+  // createElement must keep type and props so the returned tree is inspectable.
+  const fakeReact = {
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
+    useState() { return [undefined, () => {}] },
+    useEffect() {},
+    useMemo(fn) { return fn() },
+  };
+  const { MessageBar } = entry.factory(() => fakeReact).__test;
+
+  const errorBar = MessageBar({ message: { tone: 'error', text: '保存失败' }, onClose: () => {} });
+  assert.equal(errorBar.props.role, 'alert', 'an error interrupts the reader');
+  assert.equal(errorBar.props['aria-live'], 'assertive');
+  const okBar = MessageBar({ message: { tone: 'ok', text: '已保存' }, onClose: () => {} });
+  assert.equal(okBar.props.role, 'status', 'a success waits its turn');
+  assert.equal(okBar.props['aria-live'], 'polite');
+
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  // The wizard is a modal surface: it must be labelled, modal, and escapable.
+  assert.ok(/role: 'dialog'/.test(source), 'the wizard declares itself a dialog');
+  assert.ok(/['"]aria-modal['"]: true/.test(source), 'and states that it is modal');
+  const dialog = /role: 'dialog'[\s\S]{0,600}?['"]aria-labelledby['"]: '([^']+)'/.exec(source);
+  assert.ok(dialog !== null, 'the dialog is labelled by its own title');
+  assert.ok(source.includes(`id: '${dialog[1]}'`), 'the referenced title element carries that id');
+  assert.ok(source.includes('onKeyDown') && source.includes('Escape'), 'Escape closes the wizard');
+  // Every table header names its column for screen readers.
+  const ths = source.match(/h\('th'/g) ?? [];
+  const scoped = source.match(/h\('th', \{[^}]*scope: 'col'/g) ?? [];
+  assert.equal(scoped.length, ths.length, 'each table header declares its scope');
+});
+
+test('E4: the more menu trap returns focus to its trigger and remains reachable from the header', async () => {
+  const entry = loadClient();
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  // The trigger is addressable and announces the menu it owns.
+  assert.ok(source.includes("id: 'dsh-tg-more-btn'"), 'the trigger has an id so focus can return to it');
+  assert.ok(source.includes("'aria-controls': 'dsh-tg-more-menu'"));
+  assert.ok(source.includes("role: 'menu', id: 'dsh-tg-more-menu'"));
+  // Escape closes the menu and restores focus instead of orphaning it.
+  const escapeBlock = /event\.key === 'Escape'[\s\S]{0,400}?\}/.exec(source);
+  assert.ok(escapeBlock !== null);
+  assert.ok(escapeBlock[0].includes("getElementById('dsh-tg-more-btn')"), 'Escape returns focus to the trigger');
+  // The items are real menu items, and disabled ones are skipped by the walker.
+  assert.ok(source.includes("querySelectorAll('[role=\"menuitem\"]:not([disabled])')"));
+  assert.equal(typeof entry, 'object', 'the module still registers cleanly');
+});
+
+test('F batch groundwork: the panel declares container-query breakpoints instead of viewport ones', () => {
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  const css = source.slice(source.indexOf('const PANEL_CSS = `'), source.indexOf('`\n\n    const TOKEN'));
+  assert.ok(css.includes('container-type:inline-size'), 'the root establishes a size container');
+  const viewportQueries = css.match(/@media[^{]*max-width[^{]*\{/g) ?? [];
+  for (const query of viewportQueries) {
+    assert.ok(/min-width|hover|pointer/.test(query), `no viewport max-width rule remains: ${query}`);
+  }
+  const containerQueries = css.match(/@container[^{]*\(max-width:[^)]*\)/g) ?? [];
+  assert.ok(containerQueries.length > 0, 'narrow layouts key off the panel width, not the window');
+  // The host panel is 824px wide but the content column measured 564px, so the
+  // first breakpoint must sit below that, not at a desktop-viewport guess.
+  for (const query of containerQueries) {
+    const value = Number(/(\d+)px/.exec(query)?.[1] ?? NaN);
+    assert.ok(Number.isFinite(value) && value <= 564, `breakpoint ${value}px is within the measured content width`);
+  }
+});
+
+test('G batch: bulk resident keeps upstream 禁用, stats split the two denominators, and every dead end explains itself', async () => {
+  const entry = loadClient();
+  const { presetStats } = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+
+  // G4: the stacked bar and the KPI must describe the same governed budget.
+  const rows = [
+    { name: 'bash', chars: 1000, state: 'resident', configured: true },
+    { name: 'big', chars: 500, state: 'deferred', configured: true },
+    { name: 'up', chars: 300, state: 'resident', upstream: true, configured: true },
+  ];
+  const stats = presetStats(
+    { mode: 'governance', rows, presetOwn: [], keep: [], keepPrefixes: [], catalog: { chars: 50 } },
+    { mode: 'governance', tools: { big: 'deferred' }, keep: [], keepPrefixes: [] },
+  );
+  assert.equal(stats.totalChars, stats.residentChars + stats.slimSavedChars + stats.deferredChars + stats.disabledChars);
+  assert.equal(typeof stats.upstreamChars, 'number');
+  assert.equal(stats.budgetChars, stats.totalChars + (stats.upstreamChars ?? 0), 'the bar denominator adds the upstream part explicitly');
+  assert.ok(stats.trueSaving >= 0 && stats.trueSaving <= 1);
+
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  // G1: a policy draft stays reachable from every sub-view.
+  assert.ok(source.includes('activeSummaryDirty || slimDraftDirty || dirty'), 'the summary view also surfaces a policy draft');
+  // G2: a broken preset is named in both views.
+  assert.ok(source.includes('的注册记录已损坏，宿主不会加载它'), 'the config view explains a broken preset');
+  assert.ok(source.includes("}, '损坏')"), 'the stats table badges it');
+  // G3/Q6: the bulk action no longer wipes a stored upstream 禁用.
+  const bulk = /}, '全设为常驻'\)/.exec(source);
+  assert.ok(bulk !== null);
+  const bulkBody = source.slice(source.lastIndexOf('onClick:', bulk.index), bulk.index);
+  assert.ok(bulkBody.includes('row.upstream') && bulkBody.includes('row.stale'), 'bulk resident preserves upstream and stale entries');
+  // G6: the three dead ends name their reason.
+  assert.ok(source.includes('正在切换起草模型，切换完成后即可起草'));
+  assert.ok(source.includes('也可以把对应工具改回「常驻」或「按需」'));
+  assert.ok(source.includes('刷新中…'));
 });
