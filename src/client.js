@@ -61,7 +61,7 @@ window.__ModuleLoader__.load({
       "极简模式": "Minimal",
       "创造模式": "Create",
       "已直通：全量加载所有工具，不做任何裁剪。": "Passthrough: every tool loads in full, nothing is cropped.",
-      "按需披露：完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态；按需工具只增不减，作用范围由子代理选项决定。": "On-demand disclosure: full resident / slim resident / on-demand / blocked. Tools unlocked on demand only accumulate, and the subagent scope decides who shares this policy.",
+      "按需披露：完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态；按需工具只增不减，作用范围由子代理选项决定。": "On-demand disclosure with four states — full resident, slim resident, on demand and blocked; tools unlocked on demand only accumulate, and the subagent scope decides who shares this policy.",
       "仅保留预设自带工具与白名单，其余扩展工具对主会话与子代理一律禁用。": "Only the preset's own tools and the allow list stay; every other extension tool is blocked for the main session and subagents.",
       "常驻": "Resident",
       "精简": "Slim",
