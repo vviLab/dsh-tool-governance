@@ -4291,11 +4291,14 @@ test('G batch: bulk resident keeps upstream 禁用, stats split the two denomina
   // G2: a broken preset is named in both views.
   assert.ok(source.includes('的注册记录已损坏，宿主不会加载它'), 'the config view explains a broken preset');
   assert.ok(source.includes("t(\"损坏\"))"), 'the stats table badges it');
-  // G3/Q6: the bulk action no longer wipes a stored upstream 禁用.
+  // G3/Q6: the bulk action no longer wipes a stored upstream 禁用, and it
+  // reports what it preserved (a title written before the click cannot).
   const bulk = /\}, t\("全设为常驻"\)\)/.exec(source);
   assert.ok(bulk !== null);
   const bulkBody = source.slice(source.lastIndexOf('onClick:', bulk.index), bulk.index);
   assert.ok(bulkBody.includes('row.upstream') && bulkBody.includes('row.stale'), 'bulk resident preserves upstream and stale entries');
+  assert.ok(bulkBody.includes('preserved += 1'), 'the handler counts the entries it preserved');
+  assert.ok(bulkBody.includes('setMessage('), 'and reports the count afterwards');
   // G6: the three dead ends name their reason.
   assert.ok(source.includes('正在切换起草模型，切换完成后即可起草'));
   assert.ok(source.includes('也可以把对应工具改回「常驻」或「按需」'));

@@ -133,6 +133,8 @@ window.__ModuleLoader__.load({
       "套用推荐": "Apply recommendation",
       "把普通工具全部设为常驻；上游自管的屏蔽与失效配置保持原样": "Set every ordinary tool to resident; upstream blocking and stale entries stay as they are",
       "全设为常驻": "Make all resident",
+      "已把普通工具全部设为常驻，并保留 {p0} 项受保护设置。": "Every ordinary tool is now resident; {p0} protected settings were kept.",
+      "已把普通工具全部设为常驻。": "Every ordinary tool is now resident.",
       "清理失效（{p0}）": "Clean up stale ({p0})",
       "工具名；右侧标签标注豁免 / 自管": "Tool name; the badges to the right mark exempt / preset-managed tools",
       "工具": "Tool",
@@ -2679,14 +2681,25 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                 title: t("把普通工具全部设为常驻；上游自管的屏蔽与失效配置保持原样"),
                 onClick: () => {
                   const tools = {}
+                  let preserved = 0
                   for (const row of rows) {
                     // Only the rows that carry a stored choice outside the
                     // four-state draft need preserving.
                     if (!row.upstream && !row.stale) continue
                     const currentState = draftStateOf(row)
-                    if (currentState !== 'resident') tools[row.name] = currentState
+                    if (currentState === 'resident') continue
+                    tools[row.name] = currentState
+                    preserved += 1
                   }
                   updateDraft({ mode: 'governance', tools })
+                  // Q6 asks for the count afterwards: a tooltip before the click
+                  // says what *will* happen, not what did.
+                  setMessage({
+                    tone: 'ok',
+                    text: preserved > 0
+                      ? t("已把普通工具全部设为常驻，并保留 {p0} 项受保护设置。", { p0: preserved })
+                      : t("已把普通工具全部设为常驻。"),
+                  })
                 },
               }, t("全设为常驻")),
               staleCount > 0
