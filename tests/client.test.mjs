@@ -5047,3 +5047,156 @@ test('the analytics badges follow the same preset-only population as the KPI', a
   assert.ok(text.includes('常驻定义字符'), 'the KPI label is missing');
   assert.ok(text.includes('内置自管 · 1100'), 'the upstream band must hold both upstream rows (400 + 700)');
 });
+
+test('apply binds locale asynchronously via ctx.inject and subscribes to language changes', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const api = exported.__test;
+  let sectionLabel;
+  let injectCallback;
+  const registered = new Map();
+  const listeners = new Set();
+  let activeLang = 'en';
+
+  const localeService = {
+    register(ns, dicts) {
+      registered.set(ns, dicts);
+      return () => registered.delete(ns);
+    },
+    bind(ns) {
+      return (key, params) => {
+        const template = registered.get(ns)?.[activeLang]?.[key] ?? key;
+        if (params === undefined) return template;
+        return template.replace(/\{(\w+)\}/g, (_match, slot) => String(params[slot]));
+      };
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+
+  exported.apply({
+    slots: {
+      inject: (_name, run) => run(),
+      register: (meta) => { sectionLabel = meta.label; },
+    },
+    effect: fn => fn(),
+    // Mimics real DSH: `locale` is not ready synchronously when `slots` mounts.
+    get: () => undefined,
+    inject(deps, cb) {
+      if (Array.isArray(deps) && deps.includes('locale')) injectCallback = cb;
+    },
+  });
+
+  assert.equal(typeof injectCallback, 'function', 'must register an optional ctx.inject(["locale"]) callback');
+  assert.equal(sectionLabel(), '工具治理', 'degrades cleanly to Chinese before locale arrives');
+
+  // Host provides `locale` asynchronously after `dsh-client-locale` finishes booting.
+  injectCallback({
+    locale: localeService,
+    effect: fn => fn(),
+  });
+
+  assert.ok(registered.has(api.LOCALE_NS), 'async locale attach registers the plugin dictionaries');
+  assert.equal(sectionLabel(), 'Tool Governance', 'sidebar section label switches to English');
+  assert.equal(api.presetLabel({ id: 'standard', name: 'standard' }), 'Standard');
+  assert.equal(listeners.size, 1, 'subscribes to host locale changes for live re-renders');
+
+  activeLang = 'zh';
+  for (const fn of listeners) fn();
+  assert.equal(sectionLabel(), '工具治理', 'follows live locale switch back to Chinese');
+});
+
+test('attachLocale tolerates null and resets state on disposal even without subscribe', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const api = exported.__test;
+  let sectionLabel;
+  let injectCallback;
+  let registerCalls = 0;
+  const disposers = [];
+
+  const minimalLocale = {
+    register(_ns, dicts) {
+      registerCalls += 1;
+      return () => { dicts._disposed = true; };
+    },
+    bind() {
+      return key => api.DICTIONARY_EN[key] ?? key;
+    },
+  };
+
+  exported.apply({
+    slots: {
+      inject: (_name, run) => run(),
+      register: meta => { sectionLabel = meta.label; },
+    },
+    effect: fn => {
+      const dispose = fn();
+      if (typeof dispose === 'function') disposers.push(dispose);
+    },
+    get: () => null,
+    inject(deps, cb) {
+      if (Array.isArray(deps) && deps.includes('locale')) injectCallback = cb;
+    },
+  });
+
+  assert.equal(sectionLabel(), '工具治理', 'null locale degrades cleanly without throwing');
+
+  // First mount without `subscribe`.
+  const childDisposers = [];
+  injectCallback({
+    locale: minimalLocale,
+    effect: fn => {
+      const dispose = fn();
+      if (typeof dispose === 'function') childDisposers.push(dispose);
+    },
+  });
+  assert.equal(registerCalls, 1);
+  assert.equal(sectionLabel(), 'Tool Governance');
+
+  // Dispose child scope -> must reset activeLocaleService and t back to Chinese fallback.
+  for (const dispose of childDisposers.splice(0)) dispose();
+  assert.equal(sectionLabel(), '工具治理', 'disposal restores Chinese fallback');
+
+  // Remount with the same locale instance -> must re-register instead of skipping.
+  injectCallback({
+    locale: minimalLocale,
+    effect: fn => {
+      const dispose = fn();
+      if (typeof dispose === 'function') childDisposers.push(dispose);
+    },
+  });
+  assert.equal(registerCalls, 2, 'remount with same locale instance re-registers dictionaries');
+  assert.equal(sectionLabel(), 'Tool Governance');
+});
+
+test('pill badges stay single-line and narrow scope bar wraps without overlap', () => {
+  assert.match(source, /\.dsh-tg-pill\{[^}]*white-space:nowrap/,
+    'mode pills in the analytics table must not wrap vertically');
+  const narrowBlock = source.slice(source.indexOf('@container tg (max-width:560px)'));
+  assert.match(narrowBlock, /\.dsh-tg-scope-inline,\.dsh-tg-scope-inline-left\{flex-wrap:wrap\}/,
+    'narrow container widths must allow the top control row to wrap');
+});
+
+test('wizard dialog is focusable and stops Escape propagation to outer Settings dialog', async () => {
+  const base = v3State();
+  const element = await renderPanel({
+    ...base,
+    config: { ...base.config, exists: false },
+  });
+  const dialog = collect(element, node => node.props?.role === 'dialog')[0];
+  assert.ok(dialog !== undefined, 'wizard dialog did not render');
+  assert.equal(dialog.props.tabIndex, -1, 'wizard dialog must be programmatically focusable');
+
+  let prevented = false;
+  let stopped = false;
+  dialog.props.onKeyDown({
+    key: 'Escape',
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
+  });
+  assert.equal(prevented, true, 'Escape must call preventDefault');
+  assert.equal(stopped, true, 'Escape must stopPropagation so outer Settings dialog stays open');
+});

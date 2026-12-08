@@ -26,9 +26,19 @@ window.__ModuleLoader__.load({
      * Chinese rather than to a raw identifier. `apply` rebinds this to the
      * host's namespace-bound translator once the service is available.
      */
-    let t = (key, params) => (params === undefined
+    const fallbackT = (key, params) => (params === undefined
       ? key
       : key.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match)))
+    let t = fallbackT
+    let activeLocaleService = undefined
+    let localeRevision = 0
+    const localeListeners = new Set()
+    const notifyLocaleChange = () => {
+      localeRevision += 1
+      for (const listener of [...localeListeners]) {
+        try { listener(localeRevision) } catch {}
+      }
+    }
 
     /**
      * English dictionary for {@link LOCALE_NS}.
@@ -1417,7 +1427,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-subnav-metrics-line{font-size:11.5px;color:var(--dsw-alias-label-secondary,#57606a);white-space:nowrap}
 .dsh-tg-subnav-metrics-line strong,.dsh-tg-subnav-metrics-sub strong{color:var(--dsw-alias-label-primary,#1f2328);font-variant-numeric:tabular-nums}
 .dsh-tg-subnav-metrics-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781);font-variant-numeric:tabular-nums}
-.dsh-tg-pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsw-alias-bg-layer-1,#fff)}
+.dsh-tg-pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsw-alias-bg-layer-1,#fff);white-space:nowrap}
 .dsh-tg-pill-action{font:inherit;font-size:11px;color:inherit;cursor:pointer}
 @media (hover:hover){.dsh-tg-pill-action:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary,#0969da)}}
 .dsh-tg-pill-action:disabled{cursor:not-allowed;opacity:.6}
@@ -1475,6 +1485,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
    ~122px). The second tier stacks each row and keeps every number visible:
    dropping 字符/使用率 was what left users unable to judge the budget. */
 @container tg (max-width:560px){
+  .dsh-tg-scope-inline,.dsh-tg-scope-inline-left{flex-wrap:wrap}
   .dsh-tg-toolbar{flex-wrap:wrap;overflow-x:visible}
   .dsh-tg-slim-row{grid-template-columns:minmax(88px,120px) minmax(0,1fr) 64px 56px 88px}
   .dsh-tg-sum-row{grid-template-columns:minmax(88px,120px) minmax(0,1fr) 72px 92px}
@@ -1852,6 +1863,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 
     function Panel(props) {
       const close = typeof props?.close === 'function' ? props.close : undefined
+      const [, setLocaleRev] = useState(localeRevision)
       const [state, setState] = useState({ status: 'loading' })
       const [activeId, setActiveId] = useState(undefined)
       const [drafts, setDrafts] = useState({})
@@ -1909,12 +1921,33 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const [jumpSummary, setJumpSummary] = useState(false)
       const [moreOpen, setMoreOpen] = useState(false)
       const moreRef = useRef(null)
+      const wizardRef = useRef(null)
+      const wizardReturnFocusRef = useRef(false)
       const summaryActions = useRef(null)
       const alive = useRef(true)
       const dataRef = useRef(undefined)
       const loadSeq = useRef(0)
 
       useEffect(() => () => { alive.current = false }, [])
+      useEffect(() => {
+        const onLocale = rev => setLocaleRev(rev)
+        localeListeners.add(onLocale)
+        setLocaleRev(localeRevision)
+        return () => { localeListeners.delete(onLocale) }
+      }, [])
+      const wizardActive = state.data !== undefined && (wizardOpen === true || (wizardOpen === undefined && state.data.config?.exists === false))
+      useEffect(() => {
+        if (wizardActive) {
+          wizardRef.current?.focus?.()
+          return
+        }
+        if (wizardReturnFocusRef.current) {
+          wizardReturnFocusRef.current = false
+          if (typeof document !== 'undefined') {
+            document.getElementById('dsh-tg-more-btn')?.focus?.()
+          }
+        }
+      }, [wizardActive])
       useEffect(() => {
         if (!moreOpen || typeof document === 'undefined') return undefined
         // Opening the menu moves focus into it, and Up/Down walk the items so a
@@ -4280,7 +4313,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         }, h('span', { 'aria-hidden': true }, done ? '✓' : String(number)), h('span', null, label))
 
         return h('div', {
-          style: styles.root,
+          ref: wizardRef,
+          tabIndex: -1,
+          style: { ...styles.root, outline: 'none' },
           'data-tg-scope': '',
           // The wizard takes over the settings pane, so it announces itself as a
           // labelled, modal dialog instead of an unmarked stack of cards. A
@@ -4292,7 +4327,9 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           onKeyDown: event => {
             if (event.key !== 'Escape') return
             event.preventDefault()
+            event.stopPropagation?.()
             if (initBusy) return
+            wizardReturnFocusRef.current = true
             setWizardOpen(false)
             setInitDrafts({})
             setInitLastGov({})
@@ -5625,15 +5662,22 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
     return {
       inject: ['slots'],
       apply(ctx) {
-        // Locale is optional: probing the service instead of injecting it keeps
-        // the panel mountable on a host build without it, where the Chinese
-        // source text renders as-is.
-        const locale = typeof ctx.get === 'function' ? ctx.get('locale') : undefined
-        if (locale !== undefined
-          && typeof locale.register === 'function'
-          && typeof locale.bind === 'function') {
+        // Locale is optional and provided asynchronously by `dsh-client-locale`
+        // (which waits for `slots`, `remote`, and `configForms`). Using an
+        // optional child scope via `ctx.inject(['locale'], ...)` attaches as
+        // soon as the host provides `locale`, while keeping the panel mountable
+        // (in Chinese) on host builds that do not ship the locale service.
+        const attachLocale = (scope, locale) => {
+          if (locale == null
+            || typeof locale.register !== 'function'
+            || typeof locale.bind !== 'function'
+            || activeLocaleService === locale) {
+            return
+          }
+          activeLocaleService = locale
+          const effectHost = typeof scope?.effect === 'function' ? scope : ctx
           try {
-            ctx.effect(() => locale.register(LOCALE_NS, { zh: DICTIONARY_ZH, en: DICTIONARY_EN }), 'tool-governance: dictionaries')
+            effectHost.effect(() => locale.register(LOCALE_NS, { zh: DICTIONARY_ZH, en: DICTIONARY_EN }), 'tool-governance: dictionaries')
           } catch (error) {
             // The host rejects a namespace/locale it already holds. That only
             // happens for this plugin's own namespace (a remount raced the
@@ -5645,6 +5689,32 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             }
           }
           t = locale.bind(LOCALE_NS)
+          // Unconditionally clean up module-level bindings on scope disposal
+          // even when the host locale service omits `subscribe`, so a remount
+          // with the same service instance re-registers cleanly.
+          effectHost.effect(() => {
+            const unsubscribe = typeof locale.subscribe === 'function'
+              ? locale.subscribe(() => notifyLocaleChange())
+              : undefined
+            return () => {
+              if (typeof unsubscribe === 'function') unsubscribe()
+              if (activeLocaleService === locale) {
+                activeLocaleService = undefined
+                t = fallbackT
+                notifyLocaleChange()
+              }
+            }
+          }, 'tool-governance: locale subscription')
+          notifyLocaleChange()
+        }
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['locale'], child => {
+            const svc = child?.locale ?? (typeof child?.get === 'function' ? child.get('locale') : undefined)
+            attachLocale(child, svc)
+          })
+        }
+        if (activeLocaleService === undefined && typeof ctx.get === 'function') {
+          attachLocale(ctx, ctx.get('locale'))
         }
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register({
