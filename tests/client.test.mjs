@@ -154,7 +154,7 @@ test('summarySavePlan submits only this preset\'s differences against the saved 
  * is produced; child components stay inert elements, which is enough to check
  * the controls a row offers.
  */
-async function renderPanel(stateData, steps = [], summariesData = {}, requests = [], panelProps = {}) {
+async function renderPanel(stateData, steps = [], summariesData = {}, requests = [], panelProps = {}, localeService = undefined) {
   // Each step receives the latest render tree and returns true once it acted;
   // the next render happens before the following step is offered.
   const pendingSteps = typeof steps === 'function' ? [steps] : [...steps];
@@ -237,6 +237,10 @@ async function renderPanel(stateData, steps = [], summariesData = {}, requests =
         return () => {};
       },
     },
+    // Without a locale service the panel renders its Chinese source text; a
+    // test may pass one to render the English UI instead.
+    get: name => (name === 'locale' ? localeService : undefined),
+    effect: fn => fn(),
   });
   let element;
   for (let round = 0; round < 12; round += 1) {
@@ -4782,3 +4786,78 @@ test('D1/O5: no Chinese punctuation is concatenated outside the translator', () 
     .filter(text => /（\$\{|\}\）/.test(text));
   assert.deepEqual(offending, [], 'full-width punctuation belongs inside t(), not around an interpolation');
 });
+
+test('B1: the rendered panel is actually English when the host locale is English', async () => {
+  // The string-level test above proves the tables call the translator. This one
+  // proves the *rendered tree* is translated: it drives the real component
+  // through the real state fixture with an English locale installed, which is
+  // what a user switching the host language actually sees.
+  //
+  // It asserts positively — the English strings must be present — because a
+  // "no CJK anywhere" scan is easy to satisfy by accident: the dictionary holds
+  // 500+ entries, so almost any Chinese fragment appears as a key and can be
+  // waved through by the filter instead of being flagged.
+  const entry = loadClient();
+  const dict = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test.DICTIONARY_EN;
+  const translated = (key, params) => {
+    const template = dict[key] ?? key;
+    return params === undefined
+      ? template
+      : template.replace(/\{(\w+)\}/g, (_match, slot) => String(params[slot]));
+  };
+  const localeService = { register: () => () => {}, bind: () => translated };
+
+  const row = {
+    name: 'read_file', chars: 1200, descriptionChars: 800, description: 'Read a file',
+    state: 'resident', slimEligible: true, slimStatus: 'ready', slimChars: 100, slimSavedChars: 400,
+    upstream: false, reserved: false, exempt: false, stale: false, configured: true,
+    rate: 0.5, samples: 4,
+  };
+  const fixture = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    scan: { toolCount: 1, totalChars: 1200, sessions: 4 },
+    presets: [{
+      id: 'standard', name: 'Standard', broken: false, configured: true, stalePreset: false,
+      mode: 'governance', keep: [], keepPrefixes: [], presetOwn: [], warnings: [], activeAgents: 0,
+      rows: [row],
+      tools: [{ id: 'auto:univer', name: '自动归簇 · univer', builtin: false, tools: [row] }],
+      metrics: { toolCount: 1, totalChars: 1200, residentChars: 800, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 1 },
+    }],
+  };
+  const english = await renderPanel(fixture, [], {}, [], {}, localeService);
+  const chinese = await renderPanel(fixture);
+
+  const tabs = tree => collect(tree, node => node.props?.role === 'tab').map(node => textOf(node).trim());
+  const englishTabs = tabs(english);
+  const chineseTabs = tabs(chinese);
+
+  // The sub-view tabs are drawn from t() at render time; before the fix they were
+  // frozen Chinese even with an English locale installed.
+  assert.notDeepEqual(englishTabs, chineseTabs, 'switching the locale changes the rendered tabs');
+  for (const label of englishTabs) {
+    assert.match(label, /^[\x20-\x7e]+$/, `tab "${label}" is ASCII, not Chinese`);
+  }
+  assert.ok(englishTabs.some(label => /Tool list/i.test(label)),
+    `the policy tab reads "Tool list" (got ${JSON.stringify(englishTabs)})`);
+
+  // The mode pill, the four-state control and the scope hint all come from
+  // tables that used to be frozen.
+  const englishText = textOf(english).replace(/\s+/g, ' ');
+  assert.ok(/Governance|On demand/i.test(englishText), 'the governance mode label is translated');
+  // Segmented resolves its labels inside the component body; call the element
+  // the panel produced and inspect the buttons it renders.
+  const segments = collect(english, node => typeof node.type === 'function'
+    && Array.isArray(node.props?.options) && node.props.options.includes('resident'));
+  assert.ok(segments.length > 0, 'the panel renders a four-state control');
+  const rendered = segments.flatMap(node => {
+    const tree = node.type(node.props);
+    return collect(tree, inner => inner.type === 'button').map(button => textOf(button).trim());
+  });
+  assert.ok(rendered.includes('Resident'), `the four-state control reads English (got ${JSON.stringify(rendered.slice(0, 6))})`);
+  assert.ok(!rendered.includes('常驻'), 'and no longer reads Chinese');
+
+  // Host data (tool and cluster names) stays as the host sent it.
+  assert.ok(englishText.includes('read_file') || collect(english, node => textOf(node) === 'read_file').length > 0,
+    'host-provided tool names are not translated');
+});
+
