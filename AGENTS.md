@@ -69,7 +69,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
 | 核对本地 `link:` 安装、`<commit-sha>` 取值与 pnpm `allowBuilds` 处理 | `CONTRIBUTING.md` |
 | 核对开发命令、目录结构、提交约定、发布流程（含升版文档检查项）与运行期配置文件落盘位置 | `CONTRIBUTING.md` |
 | 核对自动 Release 触发规则、门禁与打包内容 | `.github/workflows/release.yml` |
-| 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/unified-three-views-final-demo.html`（三视图统一最终版）、`docs/ui-demo/settings-panel-demo.html`、`docs/ui-demo/slim-ux-proposals-demo.html`（评审稿：`docs/ui-demo/unified-views-proposals-demo.html`、`docs/ui-demo/header-and-configbar-proposals-demo.html`） |
+| 预览最终版 Web 设置面板交互原型 | `docs/ui-demo/unified-three-views-final-demo.html`（三视图统一最终版）、`docs/ui-demo/settings-panel-demo.html` |
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
@@ -77,9 +77,6 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
 | 更早的交接记录（v1.0.1–v2.4.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |
-| v1.0.1 实现与补验细节交接 | `docs/handoffs/2026-12-06-panel-loaded-semantics.md` |
-| 上一轮自动 Release 与安装文档交接 | `docs/handoffs/2026-12-06-release-automation.md` |
-| 更早一轮独立审核修复交接 | `docs/handoffs/2026-12-06-independent-review-fixes.md` |
 
 ## 后续文档存放约定（按需生长，不建空目录）
 

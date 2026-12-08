@@ -176,4 +176,4 @@
   3. **440px 极窄屏顶栏 `(i)` 与下拉重叠（低）**：`@container tg (max-width:560px)` 放开 `.dsh-tg-scope-inline,.dsh-tg-scope-inline-left{flex-wrap:wrap}`。
   4. **向导打开后首按 `Esc` 穿透关闭外层设置弹窗（低）**：向导根节点补 `tabIndex: -1` + `wizardRef` 打开自动聚焦 + `Escape` 调 `stopPropagation()` 并在 `useEffect([wizardActive])` 提交后归还焦点至 `#dsh-tg-more-btn`。
 - **独立只读 Review 闭环**：零历史只读子代理审查 `src/client.js` 与 `tests/client.test.mjs` diff，定位 2 中（向导关闭后同步归焦早于挂载、无 `subscribe` 卸载未复位）+ 2 低（`null` 防御、单测补强），全部修复并补齐 4 条回归用例；最终 `npm test` **347/347 通过**，`npm run check:counts` 零差异。
-- **剩余可选观察项**：系统读屏软件（VoiceOver / NVDA）人工走查与浅色主题 11px 宿主三级文字 token 对比度增强均属可选后续优化。
+- **剩余可选观察项**：系统读屏软件（VoiceOver / NVDA）人工走查属可选后续优化。浅色主题 11px 三级文字对比度已于同日通过面板内 `--dsh-tg-label-tertiary`（浅色 `#57606a`，白底 6.37:1 / 次级底 5.89:1；暗色沿用宿主 token）提升至 AA 4.5:1 以上，`.dsh-tg-badge` 已补 `white-space:nowrap` 与表列紧凑内边距，`AGENTS.md` 冗余历史交接指针与 `docs/ui-demo/` 三份过程评审稿已清理。
