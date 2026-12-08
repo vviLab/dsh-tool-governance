@@ -3826,7 +3826,11 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             if (mode === 'passthrough') return row.upstream ? 'upstream' : 'resident'
             if (mode === 'preset-only') {
               if (row.reserved || row.exempt) return 'resident'
-              return row.blocked ? 'disabled' : 'resident'
+              if (row.blocked) return 'disabled'
+              // A kept upstream row is not resident text: the counters book it
+              // to the upstream band, so the badge has to say the same thing
+              // or the row's own state would contradict the KPI again.
+              return row.upstream ? 'upstream' : 'resident'
             }
             if (row.upstream) {
               return effectiveState(row, targetDraft.tools) === 'disabled'
