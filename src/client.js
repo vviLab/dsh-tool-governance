@@ -3825,8 +3825,8 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const stats = presetStats(target, targetDraft)
           const mode = stats.mode
           // `preset-only` rows carry a `blocked` flag computed by the same
-          // helper the counters use, so a row badged 「彻底屏蔽」 is a row the
-          // KPI charged to `disabledChars` — no third copy of the keep rules.
+          // helper the counters use, so a row badged 「禁用」 is a row the KPI
+          // charged to `disabledChars` — no third copy of the keep rules.
           const projection = mode === 'preset-only' ? presetOnlyProjection(target, targetDraft) : undefined
           const rows = projection !== undefined
             ? projection.rows
