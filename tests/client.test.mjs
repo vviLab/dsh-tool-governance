@@ -5175,6 +5175,12 @@ test('attachLocale tolerates null and resets state on disposal even without subs
 test('pill badges stay single-line and narrow scope bar wraps without overlap', () => {
   assert.match(source, /\.dsh-tg-pill\{[^}]*white-space:nowrap/,
     'mode pills in the analytics table must not wrap vertically');
+  assert.match(source, /\.dsh-tg-badge\{[^}]*white-space:nowrap/,
+    'inline status badges in analytics and header must stay single-line');
+  assert.match(source, /\[data-tg-scope\]\{[^}]*--dsh-tg-label-tertiary:#57606a/,
+    'light theme tertiary text must use an AA-compliant scoped token');
+  assert.match(source, /body\[data-ds-dark-theme\] \[data-tg-scope\]\{[^}]*--dsh-tg-label-tertiary:var\(--dsw-alias-label-tertiary/,
+    'dark theme tertiary text keeps the host token');
   const narrowBlock = source.slice(source.indexOf('@container tg (max-width:560px)'));
   assert.match(narrowBlock, /\.dsh-tg-scope-inline,\.dsh-tg-scope-inline-left\{flex-wrap:wrap\}/,
     'narrow container widths must allow the top control row to wrap');
