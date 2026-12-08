@@ -4586,3 +4586,65 @@ test('D1/B2: the 万 unit keeps its magnitude when translated to thousands', () 
       `${value}: zh ${zh}万 and en ${en}k must agree (got ${zh * 10000} vs ${en * 1000})`);
   }
 });
+
+test('B3: every text tone clears AA on both surfaces it is drawn on', () => {
+  // The regression this guards: dark error used red-400, which is 4.77:1 on
+  // layer-1 but only 3.68:1 on the surface-2 used by hovered and expanded rows
+  // — and the docs claimed both themes cleared 4.5:1 everywhere.
+  const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
+  const luminance = hex => {
+    const channels = [1, 3, 5].map(offset => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
+      .map(value => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const contrast = (a, b) => {
+    const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (light + 0.05) / (dark + 0.05);
+  };
+
+  const declared = (pattern) => {
+    const match = new RegExp(pattern).exec(source);
+    assert.ok(match !== null, `declaration ${pattern} exists`);
+    return match[1];
+  };
+  // Light theme literals come straight from the panel's own declaration; the
+  // dark ok/warn reuse host tokens whose literal values are pinned here so a
+  // host palette change shows up as a test failure rather than a silent drop.
+  const light = {
+    ok: declared(/--dsh-tg-tone-ok:(#[0-9a-f]{6})/),
+    warn: declared(/--dsh-tg-tone-warn:(#[0-9a-f]{6})/),
+    error: declared(/--dsh-tg-tone-error:(#[0-9a-f]{6})/),
+  };
+  const darkBlock = /body\[data-ds-dark-theme\] \[data-tg-scope\]\{([^}]*)\}/.exec(source);
+  assert.ok(darkBlock !== null, 'the dark tone block exists');
+  const darkError = /--dsh-tg-tone-error:(#[0-9a-f]{6})/.exec(darkBlock[1]);
+  assert.ok(darkError !== null, 'dark error is a literal this test can check');
+  const dark = { ok: '#4ed17e', warn: '#f7ad31', error: darkError[1] };
+  assert.equal(dark.error, '#ff8a8a', 'dark error is the AA-safe value, not host red-400');
+  assert.ok(!darkBlock[1].includes('red-400'), 'dark error no longer leans on red-400');
+
+  const surfaces = {
+    ok: ['#ffffff', '#f5f6f7'],
+    warn: ['#ffffff', '#f5f6f7'],
+    error: ['#ffffff', '#f5f6f7'],
+  };
+  const darkSurfaces = {
+    ok: ['#232324', '#353638'],
+    warn: ['#232324', '#353638'],
+    error: ['#232324', '#353638'],
+  };
+  for (const tone of ['ok', 'warn', 'error']) {
+    for (const background of surfaces[tone]) {
+      const value = contrast(light[tone], background);
+      assert.ok(value >= 4.5, `light ${tone} on ${background} is ${value.toFixed(2)}:1, needs 4.5`);
+    }
+    for (const background of darkSurfaces[tone]) {
+      const value = contrast(dark[tone], background);
+      assert.ok(value >= 4.5, `dark ${tone} on ${background} is ${value.toFixed(2)}:1, needs 4.5`);
+    }
+  }
+
+  // The KPI delta line used to bypass the tone system entirely.
+  assert.ok(!/--dsw-alias-state-warn-label/.test(source),
+    'the KPI delta uses the theme-aware tone instead of the host warn label');
+});

@@ -1198,10 +1198,12 @@ window.__ModuleLoader__.load({
       // `state-warn-label` as amber-600 (2.79:1 on white, 5.62:1 on the dark
       // panel) and publishes no success text token at all. Each tone is a
       // theme-scoped custom property declared in PANEL_CSS, and both theme
-      // values clear WCAG AA 4.5:1:
-      //   ok    light #15803d 5.02:1 on white / dark green-400 8.03:1
-      //   warn  light #b45309 5.02:1 on white / dark amber-400 8.21:1
-      //   error light #cf222e 5.36:1 on white / dark red-400   5.40:1
+      // values clear WCAG AA 4.5:1 **on both surfaces the panel uses** — layer-1
+      // and surface-2 (hover / expanded rows), which is why dark error is not
+      // red-400 (3.68:1 on surface-2):
+      //   ok    light #15803d 5.02 / 4.64 · dark green-400 8.03 / 6.19
+      //   warn  light #b45309 5.02 / 4.64 · dark amber-400 8.21 / 6.32
+      //   error light #cf222e 5.36 / 4.95 · dark #ff8a8a    6.92 / 5.33
       // Host `*-primary` fills stay reserved for dots, bars and swatches.
       warn: 'var(--dsh-tg-tone-warn, #b45309)',
       error: 'var(--dsh-tg-tone-error, #cf222e)',
@@ -1222,7 +1224,7 @@ window.__ModuleLoader__.load({
    ~564px of usable content), so viewport media queries never fired. Width
    decisions therefore key off this element's own inline size. */
 [data-tg-scope]{container-type:inline-size;container-name:tg;--dsh-tg-tone-ok:#15803d;--dsh-tg-tone-warn:#b45309;--dsh-tg-tone-error:#cf222e}
-body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-tone-ok:var(--dsw-static-green-400,#4ed17e);--dsh-tg-tone-warn:var(--dsw-static-amber-400,#f7ad31);--dsh-tg-tone-error:var(--dsw-static-red-400,#ff6363)}
+body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-tone-ok:var(--dsw-static-green-400,#4ed17e);--dsh-tg-tone-warn:var(--dsw-static-amber-400,#f7ad31);--dsh-tg-tone-error:#ff8a8a}
 /* Secondary surface: the host sets bg-layer-1 and bg-layer-2 to the same white in
    the light theme, so headers, strips and hover states had no visible layer. The
    light value takes the first tinted neutral; the dark value takes layer-3, which
@@ -1246,7 +1248,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-alert-close:focus-visible{outline:1px solid currentColor;outline-offset:1px}
 .dsh-tg-dirty-dot{width:7px;height:7px;border-radius:999px;background:var(--dsw-alias-state-warn-primary,#9a6700);display:inline-block;flex-shrink:0}
 .dsh-tg-pane{flex-direction:column;gap:14px;min-width:0}
-.dsh-tg-kpi-delta{font-size:10px;color:var(--dsw-alias-state-warn-label,#b45309);font-variant-numeric:tabular-nums}
+.dsh-tg-kpi-delta{font-size:10px;color:var(--dsh-tg-tone-warn,#b45309);font-variant-numeric:tabular-nums}
 .dsh-tg-input,.dsh-tg-select,.dsh-tg-textarea{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;padding:4px 8px;min-width:0}
 .dsh-tg-input:focus-visible,.dsh-tg-select:focus-visible,.dsh-tg-textarea:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:0}
 .dsh-tg-textarea{width:100%;resize:vertical;line-height:1.45;min-height:46px;font-family:inherit}
