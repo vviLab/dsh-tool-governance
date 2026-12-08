@@ -879,29 +879,29 @@ window.__ModuleLoader__.load({
           }
         }
       } else if (mode === 'preset-only') {
-        const kept = new Set(preset?.presetOwn ?? [])
-        for (const name of draft?.keep ?? preset?.keep ?? []) kept.add(name)
-        const prefixes = (draft?.keepPrefixes ?? preset?.keepPrefixes ?? [])
-          .filter(prefix => typeof prefix === 'string' && prefix.length > 0)
-        for (const row of rows) {
-          if (row.stale) continue
+        // The blocked set comes from the same function the policy path uses,
+        // so the characters and the item counts describe one population: a
+        // tool that is blocked is counted once, its characters charged once,
+        // and a tool that stays visible is counted as resident exactly when
+        // the row list would show it as 常驻 (Q2/O2). The previous version
+        // counted blocked upstream rows in `disabledCount` but left every
+        // upstream row out of `activeTotalCount`, so 「常驻字符（N / M 项）」
+        // put characters and items on different denominators.
+        const projection = presetOnlyProjection(preset, draft)
+        for (const row of projection.rows) {
           if (!row.upstream) activeTotalCount += 1
-          // Reserved and Agent-own-layer tools cannot be blocked by this layer;
-          // count them as resident, never as a successful disable.
-          if (row.reserved || row.exempt) {
-            if (!row.upstream) residentCount += 1
-            residentChars += row.chars
-            continue
-          }
-          // Upstream-managed rows follow the host: `presetOnlySets` denies them
-          // like any other global name outside the preset view and keep-list.
-          const isKept = kept.has(row.name) || prefixes.some(prefix => row.name.startsWith(prefix))
-          if (isKept) {
-            if (!row.upstream) residentCount += 1
-            residentChars += row.chars
-          } else {
+          if (row.blocked) {
             disabledCount += 1
             disabledChars += row.chars
+          } else if (row.upstream) {
+            // A kept upstream row is one this layer chooses not to crop; its
+            // characters belong to the same band as in `governance` so
+            // `residentChars` never contains characters its item count skips.
+            upstreamCount += 1
+            upstreamChars += row.chars
+          } else {
+            residentCount += 1
+            residentChars += row.chars
           }
         }
       } else {
@@ -993,6 +993,39 @@ window.__ModuleLoader__.load({
       }
       const blocked = restrictable.filter(row => !kept.has(row.name))
       return { total: restrictable.length, keptCount: restrictable.length - blocked.length, blocked }
+    }
+
+    /**
+     * One row-by-row projection of `preset-only` for both the counters and the
+     * analytics table.
+     *
+     * The two consumers used to run their own copies of the keep rules and
+     * disagreed: the counters charged an upstream row to `disabledChars` while
+     * leaving it out of `activeTotalCount`, and the table marked every upstream
+     * row 「内置自管」 even though `presetOnlySets()` blocks it. Returning
+     * `blocked` per row keeps the characters, the item counts and the badge on
+     * one definition.
+     * @param {object} preset - one `/state` preset entry.
+     * @param {{mode: string, keep: string[], keepPrefixes: string[]}} [draft] - edited draft.
+     * @returns {{rows: Array<object>, total: number, keptCount: number, blockedCount: number}} projection.
+     */
+    function presetOnlyProjection(preset, draft) {
+      // A draft that omits `keep` means "unchanged", not "keep nothing".
+      const effectiveDraft = {
+        keep: draft?.keep ?? preset?.keep ?? [],
+        keepPrefixes: draft?.keepPrefixes ?? preset?.keepPrefixes ?? [],
+      }
+      const live = (preset?.rows ?? []).filter(row => !row.stale)
+      const blockedNames = new Set(presetOnlyBlocked(live, preset?.presetOwn, effectiveDraft).blocked.map(row => row.name))
+      const rows = live.map(row => ({ ...row, blocked: blockedNames.has(row.name) }))
+      return {
+        rows,
+        // `total` counts every row this layer may crop; reserved and own-layer
+        // rows stay outside it because disabling them cannot succeed.
+        total: rows.filter(row => !row.reserved && !row.exempt).length,
+        keptCount: rows.filter(row => !row.blocked).length,
+        blockedCount: blockedNames.size,
+      }
     }
 
     /** Tools the summary editor renders: saved deferred set, no upstream rows. */
@@ -3782,18 +3815,18 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           const targetDraft = draftOf(target)
           const stats = presetStats(target, targetDraft)
           const mode = stats.mode
-          const rows = (target.rows ?? []).filter(row => !row.stale)
-          const keptNames = new Set(target.presetOwn ?? [])
-          for (const name of targetDraft.keep ?? []) keptNames.add(name)
-          const keptPrefixes = (targetDraft.keepPrefixes ?? []).filter(prefix => typeof prefix === 'string' && prefix.length > 0)
+          // `preset-only` rows carry a `blocked` flag computed by the same
+          // helper the counters use, so a row badged 「彻底屏蔽」 is a row the
+          // KPI charged to `disabledChars` — no third copy of the keep rules.
+          const projection = mode === 'preset-only' ? presetOnlyProjection(target, targetDraft) : undefined
+          const rows = projection !== undefined
+            ? projection.rows
+            : (target.rows ?? []).filter(row => !row.stale)
           const stateOf = row => {
             if (mode === 'passthrough') return row.upstream ? 'upstream' : 'resident'
             if (mode === 'preset-only') {
-              if (row.upstream) return 'upstream'
               if (row.reserved || row.exempt) return 'resident'
-              return keptNames.has(row.name) || keptPrefixes.some(prefix => row.name.startsWith(prefix))
-                ? 'resident'
-                : 'disabled'
+              return row.blocked ? 'disabled' : 'resident'
             }
             if (row.upstream) {
               return effectiveState(row, targetDraft.tools) === 'disabled'
@@ -5626,6 +5659,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         draftMetrics,
         presetStats,
         presetOnlyBlocked,
+        presetOnlyProjection,
         renderMarkdown,
         CatalogPreview,
         deferredRowsOf,

@@ -842,6 +842,58 @@ test('presetStats covers governance, preset-only and passthrough and charges the
   assert.ok(Math.abs(guarded.netSaving - (1 - 130 / 630)) < 1e-9);
 });
 
+test('preset-only keeps characters, item counts and row badges on one population', () => {
+  const entry = loadClient();
+  const api = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+  const { presetStats, presetOnlyProjection } = api;
+  // One kept upstream row is the case Review O2 missed: it used to add its
+  // characters to `residentChars` while staying out of `residentCount`, so the
+  // KPI numerator and its item count described different tool sets.
+  const preset = {
+    mode: 'preset-only',
+    presetOwn: ['bash'],
+    keep: ['kept_upstream'],
+    keepPrefixes: [],
+    rows: [
+      { name: 'bash', chars: 1000, state: 'resident' },
+      { name: 'kept_upstream', chars: 400, upstream: true, state: 'resident' },
+      { name: 'read_pdf', chars: 300, state: 'resident' },
+      { name: 'workflow', chars: 200, state: 'resident' },
+    ],
+    catalog: { chars: 0 },
+  };
+  const draft = { mode: 'preset-only', tools: {}, keep: ['kept_upstream'], keepPrefixes: [] };
+  const stats = presetStats(preset, draft);
+  const projection = presetOnlyProjection(preset, draft);
+
+  assert.equal(projection.blockedCount, 2, 'read_pdf and workflow are cropped');
+  assert.equal(projection.keptCount, 2, 'bash and the kept upstream row stay visible');
+  // The projection is the single source of truth for the badge.
+  assert.deepEqual(
+    projection.rows.filter(row => row.blocked).map(row => row.name).sort(),
+    ['read_pdf', 'workflow'],
+  );
+
+  // Characters and items now describe the same rows.
+  assert.equal(stats.residentChars, 1000, 'a kept upstream row is not resident text');
+  assert.equal(stats.residentCount, 1);
+  assert.equal(stats.upstreamChars, 400, 'the kept upstream row keeps its own band');
+  assert.equal(stats.upstreamCount, 1);
+  assert.equal(stats.disabledChars, 500);
+  assert.equal(stats.disabledCount, 2);
+  // Every row this layer sees lands in exactly one band, so the stacked bar
+  // adds up to the budget it divides by.
+  assert.equal(
+    stats.residentChars + stats.slimSavedChars + stats.deferredChars + stats.disabledChars + stats.upstreamChars,
+    stats.budgetChars,
+  );
+
+  // Without a draft the saved keep-list must be used, not an empty one.
+  const saved = presetStats(preset);
+  assert.equal(saved.upstreamChars, 400, 'a draft that omits keep means "unchanged"');
+  assert.equal(saved.disabledChars, 500);
+});
+
 test('v3 config view uses a preset dropdown, a mode segmented control and one summary strip', async () => {
   const element = await renderPanel(v3State());
   const topTabs = collect(element, node => node.props?.['data-top-tab'] !== undefined);
