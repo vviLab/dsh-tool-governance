@@ -775,6 +775,7 @@ window.__ModuleLoader__.load({
       let upstreamCount = 0
       let upstreamChars = 0
       let disabledChars = 0
+      let deferredChars = 0
       for (const row of rows) {
         if (row.stale) continue
         const state = effectiveState(row, tools)
@@ -795,8 +796,10 @@ window.__ModuleLoader__.load({
         }
         activeTotalCount += 1
         totalChars += row.chars
-        if (state === 'deferred') deferredCount += 1
-        else if (state === 'disabled') {
+        if (state === 'deferred') {
+          deferredCount += 1
+          deferredChars += row.chars
+        } else if (state === 'disabled') {
           disabledCount += 1
           disabledChars += row.chars
         } else {
@@ -823,6 +826,7 @@ window.__ModuleLoader__.load({
         // aggregators interchangeable.
         budgetChars: totalChars + upstreamChars,
         deferredCount,
+        deferredChars,
         disabledCount,
         disabledChars,
         upstreamCount,

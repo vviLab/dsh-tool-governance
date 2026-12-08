@@ -4861,3 +4861,42 @@ test('B1: the rendered panel is actually English when the host locale is English
     'host-provided tool names are not translated');
 });
 
+
+test('B4: both aggregators agree on every field they publish', () => {
+  // The unification above changed the upstream rule; this pins *all* shared
+  // counters so the two functions cannot drift again one field at a time.
+  // (draftMetrics used to omit deferredChars entirely and draftMetrics reports
+  // only already-resident rows, so the comparison is on a governance draft.)
+  const entry = loadClient();
+  const { draftMetrics, presetStats } = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+  const rows = [
+    { name: 'a', chars: 1000, state: 'resident' },
+    { name: 's', chars: 800, state: 'slim', slimStatus: 'ready', slimSavedChars: 300 },
+    { name: 'd', chars: 500, state: 'deferred' },
+    { name: 'x', chars: 200, state: 'disabled' },
+    { name: 'u1', chars: 400, state: 'resident', upstream: true },
+    { name: 'u2', chars: 100, state: 'disabled', upstream: true },
+    { name: 'st', chars: 999, state: 'deferred', stale: true },
+  ];
+  const drafts = [
+    ['saved state', {}],
+    ['deferred and blocked', { d: 'deferred', x: 'disabled', u2: 'disabled' }],
+    ['slim applied', { s: 'slim' }],
+    ['upstream blocked', { u1: 'disabled' }],
+  ];
+  for (const [label, tools] of drafts) {
+    const draft = draftMetrics(rows, tools);
+    const stats = presetStats(
+      { mode: 'governance', rows, presetOwn: [], keep: [], keepPrefixes: [], catalog: { chars: 120 } },
+      { mode: 'governance', tools, keep: [], keepPrefixes: [] },
+    );
+    for (const field of ['residentChars', 'deferredChars', 'disabledChars', 'upstreamChars', 'slimSavedChars', 'totalChars']) {
+      assert.equal(draft[field], stats[field], `${label}: ${field} must agree`);
+    }
+    assert.ok(Math.abs(draft.netSaving - stats.netSaving) < 1e-9, `${label}: netSaving must agree`);
+    // And the governed total must be exactly the sum of its slices.
+    assert.equal(draft.totalChars,
+      draft.residentChars + draft.slimSavedChars + draft.deferredChars + draft.disabledChars,
+      `${label}: totalChars is the sum of the slices`);
+  }
+});
