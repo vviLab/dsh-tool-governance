@@ -43,8 +43,8 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 环境要求：Node.js `>= 22.15.0`，DSH `>= 0.2.3-alpha.3 < 0.3.0`。
 
 ```bash
-# 1. 安装当前最新正式版（v2.4.1）；如使用其他 profile，将 web 替换即可
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.4.1/dsh-tool-governance-2.4.1.tgz
+# 1. 安装当前最新正式版（v2.5.0）；如使用其他 profile，将 web 替换即可
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.0/dsh-tool-governance-2.5.0.tgz
 
 # 2. （可选）检查挂载：输出中看到 id: tool-governance 即就绪
 dsh --profile web --dump-config
@@ -80,7 +80,7 @@ dsh --profile web --dump-config
 打开 **设置 → 工具治理**，无需手改任何配置文件：
 
 - **初始化向导**：根据你的历史使用频率自动推荐常驻与按需清单，可一键应用或跳过。
-- **策略与文案配置**：「工具列表」「精简描述」「按需目录」三个子页采用统一的单行搜索栏与按分组折叠视图——均支持按工具名、分组名或文案内容即时搜索与状态筛选，点开任意行即可就地编辑；「精简描述」与「按需目录」共用同一套起草模型选择，均支持「批量 AI 起草」，且「按需目录」支持为单个分组单独重起草导语，所有改动实时预览，点「保存」才生效。
+- **策略与文案配置**：「工具列表」「精简描述」「按需目录」三个子页采用统一的单行搜索栏与按分组折叠视图——均支持按工具名、分组名或文案内容即时搜索与状态筛选，点开任意行即可就地编辑；「精简描述」与「按需目录」共用同一套起草模型与**生成语言**设置（默认「跟随原文」，也可指定英文或中文），均支持「批量 AI 起草」，且「按需目录」支持为单个分组单独重起草导语，所有改动实时预览并并列展示估算 Token，点「保存」才生效。
 - **数据统计**：横向对比各角色的模式、常驻工具数与净节省比例，查看占用 Top 10 工具；常驻工具偏多时会给出温和提醒。
 - **跟随界面语言**：面板支持中文与英文，跟随 DSH 的「语言」设置自动切换；未安装语言服务的环境照常显示中文。
 - **窄窗口与键盘可用**：设置窗口调窄时工具栏自动换行、列表改为两行布局，字符数等关键数字不会被隐藏；页签、折叠行与「更多」菜单都可用键盘操作。
@@ -100,10 +100,10 @@ dsh --profile web --dump-config
 
 ```bash
 # 方式一：安装正式版安装包（推荐，速度快、版本固定）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.4.1/dsh-tool-governance-2.4.1.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.0/dsh-tool-governance-2.5.0.tgz
 
 # 方式二：从 GitHub 版本标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.4.1
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.0
 
 # 升级：将上方版本号替换为 Releases 页最新版，直接再次执行 add 覆盖即可
 # 卸载：移除插件挂载，重启 DSH 后恢复原状
@@ -131,6 +131,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/design.md](docs/design.md) — 架构设计、native/PTC 机制、缓存保护与排障
 - [docs/spec.md](docs/spec.md) — v1.0.0 产品与技术规格
 - [docs/product-specs/v2.0-sparse-model-performance.md](docs/product-specs/v2.0-sparse-model-performance.md) — v2.0.0 稀疏模型性能治理规格
+- [docs/product-specs/v2.5-draft-language-option.md](docs/product-specs/v2.5-draft-language-option.md) — v2.5.0 AI 生成语言选项与双语目录框架规格
 - [docs/product-specs/v2.1-slim-resident-tools.md](docs/product-specs/v2.1-slim-resident-tools.md) — v2.1.0 精简常驻工具定义规格
 - [docs/product-specs/agent-preset-compatibility.md](docs/product-specs/agent-preset-compatibility.md) — 第三方自管预设兼容规格与验收状态
 - [docs/product-specs/deferred-tool-loading-investigation.md](docs/product-specs/deferred-tool-loading-investigation.md) — 缓存断点根因、原生延迟加载机制与 provider 支持差异调研
