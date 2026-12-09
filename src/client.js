@@ -87,7 +87,7 @@ window.__ModuleLoader__.load({
       // "1.8 万", en reads "18.0k". Both numbers are pre-scaled by the caller.
       "{p0} 万": "{p1}k",
       "（当前没有可预览的目录文本）": "(no catalog text to preview)",
-      "无样本": "No samples",
+      "无样本": "N/A",
       "关闭提示": "Dismiss message",
       "起草模型": "Drafting model",
       "选择即生效（精简描述与按需目录共用）": "Applies immediately (shared by slim descriptions and the on-demand catalog)",
@@ -517,7 +517,7 @@ window.__ModuleLoader__.load({
       "目录预览（新会话中模型收到的文本，{p0} 字符）": "Catalog preview (the text the model receives in a new session, {p0} chars)",
       "目录预览显示方式": "Catalog preview format",
       "原文": "Raw text",
-      "按需目录摘要（点击行展开编辑）": "On-demand catalog summaries (click a row to edit)",
+      "按需目录摘要（点击行展开编辑）": "Catalog summary",
       "字数 / 来源": "Chars / source",
       "没有匹配当前搜索词的按需目录条目。": "No on-demand catalog entry matches the search.",
       "当前筛选下没有按需目录条目。": "No on-demand catalog entry matches this filter.",
@@ -556,7 +556,7 @@ window.__ModuleLoader__.load({
     // English sentence.
     Object.assign(DICTIONARY_EN, {
       "保护常驻": "Protected residency",
-      " · 省{p0}%": " · saves {p0}%",
+      " · 省{p0}%": " · -{p0}%",
       "（损坏）": " (broken)",
       "（已失效）": " (stale)",
       "（无）": " (none)",
@@ -617,9 +617,12 @@ window.__ModuleLoader__.load({
 
     /** Resolve the tier table, the active tier and its numbers from a draft plan. */
     function summaryTierPlan(plan) {
-      const tiers = Array.isArray(plan?.tiers) && plan.tiers.length > 0 ? plan.tiers : fallbackTiers()
+      const fallbacks = fallbackTiers()
+      const labelById = new Map(fallbacks.map(item => [item.id, item.label]))
+      const rawTiers = Array.isArray(plan?.tiers) && plan.tiers.length > 0 ? plan.tiers : fallbacks
+      const tiers = rawTiers.map(item => ({ ...item, label: labelById.get(item.id) ?? item.label }))
       const active = tiers.some(spec => spec.id === plan?.lengthTier) ? plan.lengthTier : 'standard'
-      const spec = tiers.find(item => item.id === active) ?? fallbackTiers()[1]
+      const spec = tiers.find(item => item.id === active) ?? fallbacks[1]
       return { tiers, active, spec }
     }
 
@@ -1291,6 +1294,7 @@ window.__ModuleLoader__.load({
 /* The panel is a fixed-width column inside the host settings page (824px panel,
    ~564px of usable content), so viewport media queries never fired. Width
    decisions therefore key off this element's own inline size. */
+[data-tg-scope],[data-tg-scope] *{box-sizing:border-box}
 [data-tg-scope]{container-type:inline-size;container-name:tg;--dsh-tg-tone-ok:#15803d;--dsh-tg-tone-warn:#b45309;--dsh-tg-tone-error:#cf222e}
 body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-tone-ok:var(--dsw-static-green-400,#4ed17e);--dsh-tg-tone-warn:var(--dsw-static-amber-400,#f7ad31);--dsh-tg-tone-error:#ff8a8a}
 /* Secondary surface & light tertiary text: the host sets bg-layer-1 and bg-layer-2
@@ -1316,33 +1320,41 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 @media (hover:hover){.dsh-tg-alert-close:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}}
 .dsh-tg-alert-close:focus-visible{outline:1px solid currentColor;outline-offset:1px}
 .dsh-tg-dirty-dot{width:7px;height:7px;border-radius:999px;background:var(--dsw-alias-state-warn-primary,#9a6700);display:inline-block;flex-shrink:0}
-.dsh-tg-pane{flex-direction:column;gap:14px;min-width:0}
+.dsh-tg-tabpanel{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dsh-tg-pane{flex-direction:column;gap:10px;min-width:0}
 .dsh-tg-kpi-delta{font-size:10px;color:var(--dsh-tg-tone-warn,#b45309);font-variant-numeric:tabular-nums}
 .dsh-tg-input,.dsh-tg-select,.dsh-tg-textarea{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-size:12px;padding:4px 8px;min-width:0}
 .dsh-tg-input:focus-visible,.dsh-tg-select:focus-visible,.dsh-tg-textarea:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:0}
 .dsh-tg-textarea{width:100%;resize:vertical;line-height:1.45;min-height:46px;font-family:inherit}
 .dsh-tg-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0}
 .dsh-tg-toolbar .dsh-tg-btn{padding:4px 8px;flex-shrink:0;white-space:nowrap}
-.dsh-tg-toolbar .dsh-tg-select{flex-shrink:0;max-width:128px;padding:4px 6px}
+.dsh-tg-toolbar .dsh-tg-select{flex-shrink:0;max-width:168px;height:26px;padding:3px 6px;white-space:nowrap}
 
 .dsh-tg-search-wrap{position:relative;flex:1 1 100px;min-width:96px;display:flex;align-items:center}
 .dsh-tg-search-input{width:100%;padding-right:24px}
 .dsh-tg-search-clear{position:absolute;right:4px;border:none;background:transparent;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));cursor:pointer;font-size:14px;line-height:1;padding:2px 5px;border-radius:4px}
 @media (hover:hover){.dsh-tg-search-clear:hover{color:var(--dsw-alias-label-primary,#1f2328);background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}}
 .dsh-tg-search-clear:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:0}
-.dsh-tg-config-strip{display:flex;align-items:center;justify-content:space-between;gap:7px 12px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:11px;color:var(--dsw-alias-label-secondary,#57606a)}
+.dsh-tg-config-strip{display:flex;flex-direction:column;gap:6px;padding:7px 10px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:11px;color:var(--dsw-alias-label-secondary,#57606a)}
+.dsh-tg-config-row{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;min-width:0}
+.dsh-tg-config-strip .dsh-tg-input{height:24px;padding:2px 6px;font-size:11px}
+.dsh-tg-config-strip .dsh-tg-btn{height:24px;padding:0 8px;font-size:11px;line-height:1;display:inline-flex;align-items:center}
+.dsh-tg-model-select{flex:0 1 240px;max-width:240px;height:24px;line-height:18px;padding:2px 6px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-tg-field-atom{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;white-space:nowrap;min-width:0;max-width:100%}
-.dsh-tg-slim-row{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) 76px 70px 96px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
+.dsh-tg-slim-row{display:grid;grid-template-columns:minmax(104px,136px) minmax(0,1fr) 90px 64px 96px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
 @media (hover:hover){.dsh-tg-slim-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
 .dsh-tg-slim-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
-.dsh-tg-sum-row{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) 88px 100px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
+.dsh-tg-sum-row{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) 90px 104px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
 @media (hover:hover){.dsh-tg-sum-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
 .dsh-tg-sum-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
-.dsh-tg-slim-row.dsh-tg-tool-head,.dsh-tg-sum-row.dsh-tg-tool-head{cursor:default;border-top:1px solid var(--dsw-alias-border-l1,#d0d7de)}
+.dsh-tg-slim-row.dsh-tg-tool-head,.dsh-tg-sum-row.dsh-tg-tool-head{cursor:default;border-top:none}
+.dsh-tg-slim-row > .dsh-tg-num,.dsh-tg-sum-row > .dsh-tg-num{white-space:normal;line-height:1.25}
 .dsh-tg-preview-line{font-size:12px;color:var(--dsw-alias-label-secondary,#57606a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .dsh-tg-preview-line.is-empty{color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));font-style:italic}
 .dsh-tg-inline-editor{padding:8px 12px 10px 18px;border-top:1px dashed var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;flex-direction:column;gap:6px}
 .dsh-tg-row-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;white-space:nowrap}
+.dsh-tg-slim-row .dsh-tg-row-actions .dsh-tg-btn:not(.dsh-tg-btn-primary),.dsh-tg-sum-row .dsh-tg-row-actions .dsh-tg-btn:not(.dsh-tg-btn-primary){border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);padding:3px 6px}
+@media (hover:hover){.dsh-tg-slim-row .dsh-tg-row-actions .dsh-tg-btn:not(.dsh-tg-btn-primary):hover:not(:disabled),.dsh-tg-sum-row .dsh-tg-row-actions .dsh-tg-btn:not(.dsh-tg-btn-primary):hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08));border-color:transparent;color:var(--dsw-alias-label-primary,#1f2328)}}
 .dsh-tg-cluster-hint-inline{padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;align-items:center;gap:8px;font-size:11px;flex-wrap:wrap}
 .dsh-tg-cluster-hint-inline .dsh-tg-input{flex:1 1 180px;height:26px;padding:2px 8px}
 .dsh-tg-cluster-list{display:flex;flex-direction:column;gap:8px}
@@ -1350,19 +1362,23 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));flex-wrap:wrap}
 .dsh-tg-cluster-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:2px 4px;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
 @media (hover:hover){.dsh-tg-cluster-toggle:hover{color:var(--dsw-alias-brand-primary,#0969da)}}
-.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 56px 86px 164px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
+.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 48px 46px 76px 206px;align-items:center;gap:6px 6px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
 @media (hover:hover){.dsh-tg-tool:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
-.dsh-tg-tool-head{position:sticky;top:6px;z-index:16;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding-top:6px;padding-bottom:6px;border-radius:8px;box-shadow:var(--dsw-elevation-panel,0 6px 18px rgba(0,0,0,.18))}
-@media (hover:hover){.dsh-tg-tool-head:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
-.dsh-tg-col-head{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));white-space:nowrap;cursor:help}
+.dsh-tg-tool-head{position:sticky;top:0;z-index:16;border:none;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-1,#fff);padding-top:4px;padding-bottom:6px;border-radius:0;box-shadow:none}
+@media (hover:hover){.dsh-tg-tool-head:hover{background:var(--dsw-alias-bg-layer-1,#fff)}}
+.dsh-tg-col-head{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));white-space:nowrap;cursor:help;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .dsh-tg-tool-name-cell{display:flex;align-items:center;gap:6px;min-width:0}
 .dsh-tg-tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0}
-.dsh-tg-tool-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px;min-width:0;overflow:visible}
+.dsh-tg-tool-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:3px;min-width:0;overflow:hidden}
+.dsh-tg-tool-badges > *{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-tg-tool > .dsh-tg-num{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .dsh-tg-num{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-tg-seg{display:inline-flex;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;overflow:hidden;justify-self:end}
-.dsh-tg-seg-btn{border:none;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;padding:3px 7px;cursor:pointer;white-space:nowrap}
+.dsh-tg-seg-btn{border:none;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;padding:3px 5px;cursor:pointer;white-space:nowrap}
 @media (hover:hover){.dsh-tg-seg-btn:hover:not(:disabled){background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));color:var(--dsw-alias-label-primary,#1f2328)}}
 .dsh-tg-seg-btn[aria-pressed="true"]{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#0969da));color:var(--dsw-alias-label-primary-foreground,#fff);font-weight:600}
+.dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],.dsh-tg-cluster-head .dsh-tg-seg-btn[aria-pressed="true"]{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#0969da) 15%,transparent);color:var(--dsw-alias-brand-primary,#0969da);font-weight:600}
+body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[data-ds-dark-theme] .dsh-tg-cluster-head .dsh-tg-seg-btn[aria-pressed="true"]{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#e07a5f) 18%,transparent);color:var(--dsw-alias-brand-primary,#e07a5f)}
 .dsh-tg-seg-btn:disabled{opacity:.45;cursor:not-allowed}
 .dsh-tg-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .dsh-tg-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
@@ -1375,10 +1391,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-cluster-summary-body{padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--dsw-alias-bg-layer-1,#fff);min-width:0}
 .dsh-tg-cluster-hint{padding:8px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;flex-direction:column;gap:5px;min-width:0}
 .dsh-tg-details{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;padding:6px 10px;font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a))}
-.dsh-tg-details summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none}
+.dsh-tg-details summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;min-width:0;overflow:hidden}
 .dsh-tg-details summary::-webkit-details-marker{display:none}
-.dsh-tg-details-title{display:inline-flex;align-items:center;gap:5px;flex:1 1 180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-tg-details-title::before{content:'▸';display:inline-block;flex-shrink:0;transition:transform .12s ease}
+.dsh-tg-details-title{display:block;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-tg-details-title::before{content:'▸';display:inline-block;margin-right:5px;transition:transform .12s ease}
 .dsh-tg-details[open] .dsh-tg-details-title::before{transform:rotate(90deg)}
 .dsh-tg-md{max-height:220px;overflow:auto;padding:8px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary,#1f2328)}
 .dsh-tg-md p{margin:0 0 6px}
@@ -1390,25 +1406,26 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-pre{margin:6px 0 0;padding:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 /* Level 1: full-width section tabs, larger type and an underline that touches
    the rule; deliberately heavier than the sub-view control below. */
-.dsh-tg-top-tabs{display:flex;gap:26px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);margin-bottom:2px}
+.dsh-tg-top-tabs{display:flex;gap:26px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);margin-bottom:0}
 .dsh-tg-top-tab{display:inline-flex;align-items:center;gap:6px;border:none;border-bottom:2px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary,#57606a);padding:9px 2px 10px;margin-bottom:-1px;font-size:15px;line-height:1.4;font-weight:600;letter-spacing:.2px;cursor:pointer}
 @media (hover:hover){.dsh-tg-top-tab:hover{color:var(--dsw-alias-label-primary,#1f2328)}}
 .dsh-tg-top-tab[aria-selected="true"]{color:var(--dsw-alias-brand-primary,#0969da);border-bottom-color:var(--dsw-alias-brand-primary,#0969da)}
-.dsh-tg-scope-inline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px 8px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);flex-wrap:nowrap;min-height:34px}
+.dsh-tg-scope-inline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);flex-wrap:nowrap;min-height:36px}
 .dsh-tg-scope-inline-left{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;flex:1 1 auto;min-width:0}
-.dsh-tg-scope-inline-left>span{flex-shrink:0;white-space:nowrap}
+.dsh-tg-scope-inline-left>span{display:inline-flex;align-items:center;line-height:1;flex-shrink:0;white-space:nowrap}
 .dsh-tg-scope-inline-right{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex-shrink:0;margin-left:auto}
-.dsh-tg-ghost-select{height:26px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:0 4px;font-size:12px;cursor:pointer;flex:0 0 auto;max-width:190px}
-@media (hover:hover){.dsh-tg-ghost-select:hover:not(:disabled){background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border-color:var(--dsw-alias-border-l1,#d0d7de)}}
+.dsh-tg-ghost-select{height:26px;line-height:18px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;background-color:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);padding:3px 6px;margin:0;font-family:inherit;font-size:12px;vertical-align:middle;cursor:pointer;flex:0 0 auto;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color .12s ease,border-color .12s ease}
+@media (hover:hover){.dsh-tg-ghost-select:hover:not(:disabled){background-color:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08));border-color:var(--dsw-alias-brand-primary,#0969da)}}
 .dsh-tg-ghost-select:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:1px}
 .dsh-tg-ghost-select.is-preset{font-weight:600;flex:0 1 auto;min-width:80px;overflow:hidden;text-overflow:ellipsis}
-.dsh-tg-status-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);cursor:pointer;white-space:nowrap;flex-shrink:0}
+.dsh-tg-ghost-select.is-stats{max-width:320px;white-space:nowrap}
+.dsh-tg-status-chip{display:inline-flex;align-items:center;gap:5px;height:22px;line-height:1;margin:0;padding:0 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);cursor:pointer;white-space:nowrap;flex-shrink:0}
 @media (hover:hover){.dsh-tg-status-chip:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary,#0969da);color:var(--dsw-alias-label-primary,#1f2328)}}
 .dsh-tg-status-chip:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:1px}
 .dsh-tg-status-chip.is-on{color:var(--dsw-alias-label-primary,#1f2328)}
 .dsh-tg-status-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary,#6e7781);opacity:.55;display:inline-block;flex-shrink:0}
 .dsh-tg-status-dot.is-on{background:var(--dsw-alias-state-success-primary,#1a7f37);opacity:1}
-.dsh-tg-vsep{width:1px;height:14px;background:var(--dsw-alias-border-l2,#eaeef2);flex-shrink:0}
+.dsh-tg-vsep{width:1px;height:14px;margin:0 3px;background:var(--dsw-alias-border-l2,#eaeef2);flex-shrink:0}
 .dsh-tg-info-tip{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--dsw-alias-border-l1,#d0d7de);color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));font-size:11px;cursor:help;flex-shrink:0}
 .dsh-tg-info-tip:hover,.dsh-tg-info-tip:focus-visible{color:var(--dsw-alias-label-primary,#1f2328);border-color:var(--dsw-alias-brand-primary,#0969da)}
 .dsh-tg-info-pop{position:absolute;right:0;top:calc(100% + 6px);width:248px;padding:7px 10px;border-radius:7px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l1,#d0d7de);color:var(--dsw-alias-label-secondary,#57606a);font-size:11px;line-height:1.45;box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.28));opacity:0;pointer-events:none;transition:opacity .14s ease;z-index:40}
@@ -1419,15 +1436,17 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 @media (hover:hover){.dsh-tg-more-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(9,105,218,.08))}}
 .dsh-tg-more-item:disabled{opacity:.45;cursor:not-allowed}
 .dsh-tg-float-bar{position:sticky;bottom:8px;z-index:25;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border:1px solid var(--dsw-alias-border-l1,#d0d7de);box-shadow:var(--dsw-elevation-prominent,0 10px 28px rgba(0,0,0,.35));flex-wrap:wrap}
-.dsh-tg-scope-static{display:inline-flex;align-items:center;height:26px;padding:0 6px;border-radius:5px;color:var(--dsw-alias-label-secondary,#57606a);font-size:12px;white-space:nowrap}
+.dsh-tg-scope-static{display:inline-flex;align-items:center;height:26px;line-height:1;padding:0 6px;border-radius:5px;color:var(--dsw-alias-label-secondary,#57606a);font-size:12px;white-space:nowrap}
 .dsh-tg-scope-value{display:inline-flex;align-items:center;gap:4px;min-width:0}
 .dsh-tg-scope-hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-secondary,#57606a);padding:0 2px}
-.dsh-tg-subnav{display:flex;flex-direction:column;gap:8px;margin:2px 0 6px}
+.dsh-tg-subnav{display:flex;flex-direction:column;gap:10px;margin:0}
 .dsh-tg-subnav-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .dsh-tg-subnav-metrics{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:7px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:6px 10px;line-height:1.45;min-width:0}
-.dsh-tg-subnav-metrics-line{font-size:11.5px;color:var(--dsw-alias-label-secondary,#57606a);white-space:nowrap}
+.dsh-tg-subnav-metrics-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px;font-size:12.5px;color:var(--dsw-alias-label-secondary,#57606a)}
 .dsh-tg-subnav-metrics-line strong,.dsh-tg-subnav-metrics-sub strong{color:var(--dsw-alias-label-primary,#1f2328);font-variant-numeric:tabular-nums}
-.dsh-tg-subnav-metrics-sub{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));font-variant-numeric:tabular-nums}
+.dsh-tg-subnav-metrics-line strong.dsh-tg-metric-saving{color:var(--dsh-tg-tone-ok,#15803d)}
+.dsh-tg-subnav-metrics-sub{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px;font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));font-variant-numeric:tabular-nums}
+.dsh-tg-metric-item{display:inline-flex;align-items:baseline;gap:3px;white-space:nowrap}
 .dsh-tg-pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsw-alias-bg-layer-1,#fff);white-space:nowrap}
 .dsh-tg-badge{display:inline-flex;align-items:center;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:999px;padding:1px 7px;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary,#57606a);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));white-space:nowrap;vertical-align:middle}
 .dsh-tg-badge.warn{color:var(--dsh-tg-tone-warn,#b45309);border-color:var(--dsh-tg-tone-warn,#b45309)}
@@ -1436,10 +1455,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-pill-action:disabled{cursor:not-allowed;opacity:.6}
 .dsh-tg-pill-action:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#0969da));outline-offset:1px}
 .dsh-tg-summary-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:6px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:6px 10px;font-size:12px}
-.dsh-tg-summary-strip strong{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328)}
+.dsh-tg-summary-strip strong{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328);margin:0 3px}
 .dsh-tg-linkbtn{border:none;background:transparent;color:var(--dsw-alias-brand-primary,#0969da);font-size:12px;cursor:pointer;padding:2px 4px;white-space:nowrap}
 @media (hover:hover){.dsh-tg-linkbtn:hover{text-decoration:underline}}
-.dsh-tg-stats-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.dsh-tg-stats-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));grid-auto-rows:1fr;gap:8px}
 .dsh-tg-stat{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .dsh-tg-stat.accent{border-bottom:2px solid var(--dsw-alias-brand-primary,#0969da)}
 .dsh-tg-stat-val{font-size:17px;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328)}
@@ -1447,11 +1466,18 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-stat-label{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a))}
 .dsh-tg-table-wrap{overflow-x:auto;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px}
 .dsh-tg-table{width:100%;border-collapse:collapse;font-size:12px}
-.dsh-tg-table th{font-size:11px;font-weight:600;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));text-align:left;padding:6px 7px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));white-space:nowrap}
-.dsh-tg-table td{padding:6px 7px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);vertical-align:middle}
+.dsh-tg-table th{font-size:11px;font-weight:600;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));text-align:left;padding:5px 5px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));white-space:normal;line-height:1.25}
+.dsh-tg-table td{padding:5px 5px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);vertical-align:middle}
 .dsh-tg-table tr:last-child td{border-bottom:none}
 .dsh-tg-table .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.dsh-tg-minibar{display:inline-block;width:46px;height:5px;border-radius:999px;background:var(--dsw-alias-border-l2,#eaeef2);overflow:hidden;vertical-align:middle;margin-right:5px}
+.dsh-tg-compare-table{font-size:11.5px;table-layout:auto}
+.dsh-tg-compare-table th,.dsh-tg-compare-table td{padding:5px 4px}
+.dsh-tg-compare-table th.num{white-space:normal;line-height:1.25}
+.dsh-tg-compare-table .dsh-tg-pill{font-size:10.5px;padding:1px 5px;white-space:normal;word-break:keep-all;line-height:1.25;text-align:center}
+.dsh-tg-compare-table .dsh-tg-minibar{display:none}
+.dsh-tg-compare-preset{display:flex;flex-wrap:wrap;align-items:center;gap:2px 5px;min-width:0}
+.dsh-tg-compare-table .dsh-tg-badge{font-size:10px;padding:0 5px;margin-left:0 !important}
+.dsh-tg-minibar{display:inline-block;width:28px;height:5px;border-radius:999px;background:var(--dsw-alias-border-l2,#eaeef2);overflow:hidden;vertical-align:middle;margin-right:4px}
 .dsh-tg-minibar > span{display:block;height:100%;background:var(--dsw-alias-state-success-primary,#1a7f37)}
 .dsh-tg-stack{display:flex;height:12px;border-radius:999px;overflow:hidden;background:var(--dsw-alias-border-l2,#eaeef2)}
 .dsh-tg-stack-seg{height:100%}
@@ -1472,9 +1498,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-wiz-step[data-done="true"]{border-color:var(--dsw-alias-state-success-primary,#22c55e);color:var(--dsh-tg-tone-ok,#15803d)}
 .dsh-tg-wiz-card{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsw-alias-bg-layer-1,#fff);padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .dsh-tg-wiz-note{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:0}
-.dsh-tg-wiz-scan{display:grid;grid-template-columns:minmax(0,1fr) 52px 60px 60px;gap:6px 8px;align-items:center;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);font-size:12px}
+.dsh-tg-wiz-scan{display:grid;grid-template-columns:minmax(0,1fr) 52px 96px 96px;gap:6px 8px;align-items:center;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);font-size:12px}
 .dsh-tg-wiz-scan:first-child{border-top:none}
 .dsh-tg-wiz-scan-head{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));border-radius:6px 6px 0 0}
+.dsh-tg-wiz-scan-head .dsh-tg-num{white-space:normal;line-height:1.25}
 .dsh-tg-wiz-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);padding-top:10px}
 .dsh-tg-wiz-save{color:var(--dsh-tg-tone-ok,#15803d);font-weight:600}
 .dsh-tg-wiz-tools{display:flex;flex-wrap:wrap;gap:6px}
@@ -1488,16 +1515,21 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
    ~122px). The second tier stacks each row and keeps every number visible:
    dropping 字符/使用率 was what left users unable to judge the budget. */
 @container tg (max-width:560px){
+  .dsh-tg-minibar{display:none}
   .dsh-tg-scope-inline,.dsh-tg-scope-inline-left{flex-wrap:wrap}
+  .dsh-tg-scope-inline{gap:5px}
+  .dsh-tg-scope-inline-left{gap:3px}
+  .dsh-tg-scope-inline .dsh-tg-ghost-select:not(.is-stats){max-width:168px;font-size:11.5px;padding:3px 5px}
+  .dsh-tg-scope-inline .dsh-tg-status-chip{padding:0 6px}
   .dsh-tg-toolbar{flex-wrap:wrap;overflow-x:visible}
-  .dsh-tg-slim-row{grid-template-columns:minmax(88px,120px) minmax(0,1fr) 64px 56px 88px}
-  .dsh-tg-sum-row{grid-template-columns:minmax(88px,120px) minmax(0,1fr) 72px 92px}
-  .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 48px 48px 64px 148px}
+  .dsh-tg-slim-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 88px 60px 88px}
+  .dsh-tg-sum-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 86px 104px}
+  .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 44px 42px 68px 204px}
   .dsh-tg-stats-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .dsh-tg-wiz-scan{grid-template-columns:minmax(0,1fr) 52px}
   .dsh-tg-wiz-scan > .dsh-tg-hide-narrow{display:none}
 }
-@container tg (max-width:440px){
+@container tg (max-width:480px){
   .dsh-tg-tool,.dsh-tg-slim-row,.dsh-tg-sum-row{grid-template-columns:minmax(0,1fr) auto;row-gap:5px;align-items:start}
   .dsh-tg-tool > .dsh-tg-tool-name-cell,.dsh-tg-slim-row > .dsh-tg-tool-name,.dsh-tg-sum-row > .dsh-tg-tool-name{grid-column:1 / -1}
   .dsh-tg-tool > .dsh-tg-num,.dsh-tg-slim-row > .dsh-tg-num,.dsh-tg-sum-row > .dsh-tg-num{justify-self:start;text-align:left}
@@ -1547,12 +1579,13 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         whiteSpace: 'nowrap',
       }),
       alert: tone => ({
-        border: `1px solid ${tone}`,
-        color: tone,
+        border: `1px solid color-mix(in srgb, ${tone} 32%, transparent)`,
+        borderLeft: `3px solid ${tone}`,
+        color: TOKEN.text,
         borderRadius: '6px',
-        padding: '6px 8px',
+        padding: '7px 10px',
         fontSize: '12px',
-        background: TOKEN.bg,
+        background: `color-mix(in srgb, ${tone} 8%, ${TOKEN.bg})`,
       }),
     }
 
@@ -1793,8 +1826,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       return h('div', { className: 'dsh-tg-field-atom' },
         h('span', null, t("起草模型")),
         h('select', {
-          className: 'dsh-tg-select',
-          style: { flex: '0 1 210px', maxWidth: '210px', padding: '2px 6px', fontSize: '11px' },
+          className: 'dsh-tg-select dsh-tg-model-select',
           value: routeValue,
           disabled: disabled || routing,
           'aria-label': ariaLabel,
@@ -1873,6 +1905,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const [query, setQuery] = useState('')
       const [filter, setFilter] = useState('all')
       const [message, setMessage] = useState(undefined)
+      const [dismissedSoftCapByPreset, setDismissedSoftCapByPreset] = useState({})
       const [busy, setBusy] = useState(false)
       const [subTab, setSubTab] = useState('policy')
       // v3 information architecture: policy editing and analytics are two
@@ -2626,17 +2659,19 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
         'aria-label': t("当前草稿指标"),
       },
         h('span', { className: 'dsh-tg-subnav-metrics-line' },
-          t("常驻"), h('strong', null, t("{p0}字", { p0: formatChars(liveMetrics.residentChars) })),
+          h('span', { className: 'dsh-tg-metric-item' }, t("常驻"), h('strong', null, t("{p0}字", { p0: formatChars(liveMetrics.residentChars) }))),
           deltaLabel !== '' ? h('span', { className: 'dsh-tg-kpi-delta' }, deltaLabel) : null,
-          t("· 节省"), h('strong', null, `${Math.round(liveMetrics.netSaving * 100)}%`),
+          h('span', { className: 'dsh-tg-metric-item' }, t("· 节省"), h('strong', { className: liveMetrics.netSaving > 0 ? 'dsh-tg-metric-saving' : undefined }, `${Math.round(liveMetrics.netSaving * 100)}%`)),
         ),
         h('span', { className: 'dsh-tg-subnav-metrics-sub' },
-          t("常驻"), h('strong', null, t("{p0} / {p1} 项", { p0: liveMetrics.residentCount, p1: liveMetrics.activeTotalCount })),
-          liveMetrics.slimCount > 0 ? t("（含精简 {p0}）", { p0: liveMetrics.slimCount }) : null,
-          liveMetrics.slimSavedChars > 0 ? t("· 精简省 {p0}字", { p0: formatChars(liveMetrics.slimSavedChars) }) : null,
-          t("· 按需"), h('strong', null, String(liveMetrics.deferredCount)),
-          t("· 禁用"), h('strong', null, String(liveMetrics.disabledCount)),
-          t("· 内置"), h('strong', null, String(liveMetrics.upstreamCount)),
+          h('span', { className: 'dsh-tg-metric-item' },
+            t("常驻"), h('strong', null, t("{p0} / {p1} 项", { p0: liveMetrics.residentCount, p1: liveMetrics.activeTotalCount })),
+            liveMetrics.slimCount > 0 ? t("（含精简 {p0}）", { p0: liveMetrics.slimCount }) : null,
+          ),
+          liveMetrics.slimSavedChars > 0 ? h('span', { className: 'dsh-tg-metric-item' }, t("· 精简省 {p0}字", { p0: formatChars(liveMetrics.slimSavedChars) })) : null,
+          h('span', { className: 'dsh-tg-metric-item' }, t("· 按需"), h('strong', null, String(liveMetrics.deferredCount))),
+          h('span', { className: 'dsh-tg-metric-item' }, t("· 禁用"), h('strong', null, String(liveMetrics.disabledCount))),
+          h('span', { className: 'dsh-tg-metric-item' }, t("· 内置"), h('strong', null, String(liveMetrics.upstreamCount))),
         ),
       )
 
@@ -2680,18 +2715,15 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const subagentField = preset === undefined || preset.stalePreset || draft === undefined
         || draft.mode !== 'governance'
         ? null
-        : h(React.Fragment, null,
-            h('span', { style: styles.dim, 'aria-hidden': true }, '·'),
-            h('select', {
-              className: 'dsh-tg-ghost-select',
-              'aria-label': t("子代理范围"),
-              'data-subagent-scope': draft.subagents ?? 'fork-only',
-              value: draft.subagents ?? 'fork-only',
-              disabled: busy,
-              onChange: event => updateDraft({ subagents: event.target.value }),
-            },
-              Object.entries(subagentScopes()).map(([value, label]) => h('option', { key: value, value }, label)),
-            ),
+        : h('select', {
+            className: 'dsh-tg-ghost-select',
+            'aria-label': t("子代理范围"),
+            'data-subagent-scope': draft.subagents ?? 'fork-only',
+            value: draft.subagents ?? 'fork-only',
+            disabled: busy,
+            onChange: event => updateDraft({ subagents: event.target.value }),
+          },
+            Object.entries(subagentScopes()).map(([value, label]) => h('option', { key: value, value }, label)),
           )
 
       const pendingSlimRows = draft?.mode === 'governance'
@@ -3348,56 +3380,59 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           }, t("保存全部（{p0}）", { p0: slimSavableVisibleRows.length })),
         ),
         h('div', { className: 'dsh-tg-config-strip' },
-          h('div', { className: 'dsh-tg-field-atom' },
-            h('span', null, t("单条上限")),
-            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("精简上限预设") },
-              [200, 400, 600].map(cap =>
-                h('button', {
-                  key: cap,
-                  type: 'button',
-                  className: 'dsh-tg-seg-btn',
-                  'aria-pressed': slimMaxLength === cap,
-                  disabled: slimBusy,
-                  onClick: () => void saveSlimMaxLength(cap),
-                }, String(cap)),
+          h('div', { className: 'dsh-tg-config-row' },
+            h('div', { className: 'dsh-tg-field-atom' },
+              h('span', null, t("单条上限")),
+              h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("精简上限预设") },
+                [200, 400, 600].map(cap =>
+                  h('button', {
+                    key: cap,
+                    type: 'button',
+                    className: 'dsh-tg-seg-btn',
+                    'aria-pressed': slimMaxLength === cap,
+                    disabled: slimBusy,
+                    onClick: () => void saveSlimMaxLength(cap),
+                  }, String(cap)),
+                ),
               ),
+              h('input', {
+                className: 'dsh-tg-input',
+                style: { width: '58px' },
+                type: 'number',
+                min: slimMinLength,
+                max: slimMaxAllowed,
+                step: 20,
+                'aria-label': t("精简描述单条上限"),
+                value: slimLimitInput !== '' ? slimLimitInput : String(slimMaxLength),
+                disabled: slimBusy,
+                onChange: event => setSlimLimitInput(event.target.value),
+              }),
+              h('button', {
+                type: 'button',
+                className: btnClass(),
+                disabled: slimBusy,
+                onClick: () => void saveSlimMaxLength(slimLimitInput !== '' ? slimLimitInput : slimMaxLength),
+              }, t("应用上限")),
             ),
-            h('input', {
-              className: 'dsh-tg-input',
-              style: { width: '64px', padding: '2px 6px' },
-              type: 'number',
-              min: slimMinLength,
-              max: slimMaxAllowed,
-              step: 20,
-              'aria-label': t("精简描述单条上限"),
-              value: slimLimitInput !== '' ? slimLimitInput : String(slimMaxLength),
-              disabled: slimBusy,
-              onChange: event => setSlimLimitInput(event.target.value),
-            }),
-            h('button', {
-              type: 'button',
-              className: btnClass(),
-              style: { padding: '2px 8px' },
-              disabled: slimBusy,
-              onClick: () => void saveSlimMaxLength(slimLimitInput !== '' ? slimLimitInput : slimMaxLength),
-            }, t("应用上限")),
           ),
-          renderDraftModelSelect({
-            plan: draftPlan,
-            routing: draftRouting,
-            disabled: slimBusy || busy || summaryBusy,
-            ariaLabel: t("精简描述起草使用的模型"),
-            onChange: event => void chooseSlimDraftRoute(event),
-          }),
-          slimVisibleRows.length > 0
-            ? h('div', { className: 'dsh-tg-field-atom' },
-                h('button', {
-                  type: 'button',
-                  className: 'dsh-tg-linkbtn',
-                  onClick: toggleExpandAllSlim,
-                }, anySlimExpanded ? t("全部收起") : t("全部展开")),
-              )
-            : null,
+          h('div', { className: 'dsh-tg-config-row' },
+            renderDraftModelSelect({
+              plan: draftPlan,
+              routing: draftRouting,
+              disabled: slimBusy || busy || summaryBusy,
+              ariaLabel: t("精简描述起草使用的模型"),
+              onChange: event => void chooseSlimDraftRoute(event),
+            }),
+            slimVisibleRows.length > 0
+              ? h('div', { className: 'dsh-tg-field-atom' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-tg-linkbtn',
+                    onClick: toggleExpandAllSlim,
+                  }, anySlimExpanded ? t("全部收起") : t("全部展开")),
+                )
+              : null,
+          ),
         ),
         pendingSlimRows.length > 0
           ? h('div', { style: { ...styles.alert(TOKEN.warn), display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
@@ -3487,10 +3522,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     const isPending = pendingSlimSet.has(row.name)
                     const expanded = isSlimRowExpanded(row.name)
                     const statusBadge = row.slimStatus === 'ready'
-                      ? h('span', { style: styles.badge(TOKEN.ok) }, t("已就绪"))
+                      ? h('span', { style: styles.badge(TOKEN.ok), title: t("已就绪") }, t("已就绪"))
                       : row.slimStatus === 'stale'
-                        ? h('span', { style: styles.badge(TOKEN.warn) }, t("原文已变更"))
-                        : h('span', { style: styles.badge(TOKEN.muted) }, t("待编写"))
+                        ? h('span', { style: styles.badge(TOKEN.warn), title: t("原文已变更") }, t("原文已变更"))
+                        : h('span', { style: styles.badge(TOKEN.muted), title: t("待编写") }, t("待编写"))
                     return h('div', {
                       key: row.name,
                       'data-slim-row': row.name,
@@ -3763,7 +3798,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           h('div', { className: 'dsh-tg-scope-inline-left' },
             h('span', { style: styles.dim }, t("分析对象")),
             h('select', {
-              className: 'dsh-tg-ghost-select is-preset',
+              className: 'dsh-tg-ghost-select is-preset is-stats',
               value: scope,
               'aria-label': t("选择统计分析的 Agent 预设"),
               onChange: event => setStatsScope(event.target.value),
@@ -3801,7 +3836,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
             items.length === 0
               ? h('p', { style: styles.hint }, t("没有活跃的预设。"))
               : h('div', { className: 'dsh-tg-table-wrap' },
-                  h('table', { className: 'dsh-tg-table' },
+                  h('table', { className: 'dsh-tg-table dsh-tg-compare-table' },
                     h('thead', null, h('tr', null,
                       h('th', { scope: 'col' }, t("Agent 预设")),
                       h('th', { scope: 'col' }, t("模式")),
@@ -3815,22 +3850,21 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                       const pct = Math.round(entry.stats.trueSaving * 100)
                       return h('tr', { key: entry.preset.id },
                         h('td', null,
-                          h('strong', null, presetLabel(entry.preset)),
-                          entry.preset.broken === true
-                            ? h('span', {
-                                className: 'dsh-tg-badge warn',
-                                style: { marginLeft: '6px' },
-                                title: t("该预设的注册记录损坏，宿主不会加载它；下面的数字仅按保存的配置推算"),
-                              }, t("损坏"))
-                            : null,
-                          entry.preset.recommendPassthrough === true && entry.preset.broken !== true
-                            ? h('span', {
-                                className: 'dsh-tg-badge',
-                                style: { marginLeft: '6px' },
-                                title: t("与其它插件存在工具定义冲突，推荐保持直通"),
-                              }, t("建议直通"))
-                            : null,
-                          entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("含未保存草稿"), style: { marginLeft: '5px' } }) : null),
+                          h('div', { className: 'dsh-tg-compare-preset' },
+                            h('strong', null, presetLabel(entry.preset)),
+                            entry.preset.broken === true
+                              ? h('span', {
+                                  className: 'dsh-tg-badge warn',
+                                  title: t("该预设的注册记录损坏，宿主不会加载它；下面的数字仅按保存的配置推算"),
+                                }, t("损坏"))
+                              : null,
+                            entry.preset.recommendPassthrough === true && entry.preset.broken !== true
+                              ? h('span', {
+                                  className: 'dsh-tg-badge',
+                                  title: t("与其它插件存在工具定义冲突，推荐保持直通"),
+                                }, t("建议直通"))
+                              : null,
+                            entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("含未保存草稿") }) : null)),
                         h('td', null, h('span', { className: 'dsh-tg-pill' }, modeLabels()[entry.stats.mode] ?? entry.stats.mode)),
                         h('td', { className: 'num' }, `${entry.stats.residentCount} / ${entry.stats.activeTotalCount}`),
                         h('td', { className: 'num' }, formatChars(entry.stats.residentChars)),
@@ -4499,7 +4533,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 
         topTab === 'stats'
           ? h('div', { role: 'tabpanel', id: 'dsh-tg-panel-stats', 'aria-labelledby': 'dsh-tg-tab-stats' }, renderStats())
-          : h('div', { role: 'tabpanel', id: 'dsh-tg-panel-config', 'aria-labelledby': 'dsh-tg-tab-config' },
+          : h('div', { className: 'dsh-tg-tabpanel', role: 'tabpanel', id: 'dsh-tg-panel-config', 'aria-labelledby': 'dsh-tg-tab-config' },
               h(React.Fragment, null,
         scopeBar,
         preset === undefined
@@ -4588,12 +4622,22 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
                     ),
                     compactSummary,
                   ),
-                  liveMetrics.residentCount > SPARSE_MODEL_RESIDENT_SOFT_CAP
+                  liveMetrics.residentCount > SPARSE_MODEL_RESIDENT_SOFT_CAP && dismissedSoftCapByPreset[preset.id] !== true
                     ? h('div', {
-                        style: styles.alert(TOKEN.warn),
+                        style: { ...styles.alert(TOKEN.warn), display: 'flex', alignItems: 'flex-start', gap: '8px' },
                         role: 'status',
                         'data-resident-soft-cap': 'true',
-                      }, t("提示：当前常驻暴露工具数为 {p0} 项（超过 {p1} 项建议值），可能影响稀疏/轻量模型的选工具精度；该提示不阻断保存，可直接保存或将低频工具设为「按需」。", { p0: liveMetrics.residentCount, p1: SPARSE_MODEL_RESIDENT_SOFT_CAP }))
+                      },
+                        h('span', { style: { flex: '1 1 auto', minWidth: 0, lineHeight: 1.5 } },
+                          t("提示：当前常驻暴露工具数为 {p0} 项（超过 {p1} 项建议值），可能影响稀疏/轻量模型的选工具精度；该提示不阻断保存，可直接保存或将低频工具设为「按需」。", { p0: liveMetrics.residentCount, p1: SPARSE_MODEL_RESIDENT_SOFT_CAP })),
+                        h('button', {
+                          type: 'button',
+                          className: 'dsh-tg-alert-close',
+                          'aria-label': t("关闭提示"),
+                          title: t("关闭提示"),
+                          onClick: () => setDismissedSoftCapByPreset(prev => ({ ...prev, [preset.id]: true })),
+                        }, '×'),
+                      )
                     : null,
                   policyView,
                   slimView,
@@ -4852,6 +4896,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
       const [localClusterDraftsByPreset, setLocalClusterDraftsByPreset] = useState({})
       const [localClusterResetsByPreset, setLocalClusterResetsByPreset] = useState({})
       const [message, setMessage] = useState(undefined)
+      const [dismissedSoftCapByPreset, setDismissedSoftCapByPreset] = useState({})
       const [busy, setBusy] = useState(false)
       const [drafting, setDrafting] = useState(false)
       const [progress, setProgress] = useState(null)
@@ -5410,44 +5455,48 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           }, t("恢复出厂")),
         ),
         h('div', { className: 'dsh-tg-config-strip' },
-          h('div', { className: 'dsh-tg-field-atom' },
-            h('span', null, t("摘要挡位")),
-            h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("摘要挡位") },
-              tierPlan.tiers.map(spec => h('button', {
-                key: spec.id,
-                type: 'button',
-                className: 'dsh-tg-seg-btn',
-                'aria-pressed': tierPlan.active === spec.id,
-                disabled: busy || drafting || routing,
-                title: t("{p0} 字以内 · {p1} 条/批 · maxTokens {p2}", { p0: spec.max, p1: spec.batch, p2: spec.maxTokens }),
-                onClick: () => void chooseTier(spec.id),
-              }, spec.label))),
-            h('span', { style: styles.dim }, t("{p0} 字以内 · {p1} 条/批", { p0: tierPlan.spec.max, p1: tierPlan.spec.batch })),
+          h('div', { className: 'dsh-tg-config-row' },
+            h('div', { className: 'dsh-tg-field-atom' },
+              h('span', null, t("摘要挡位")),
+              h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("摘要挡位") },
+                tierPlan.tiers.map(spec => h('button', {
+                  key: spec.id,
+                  type: 'button',
+                  className: 'dsh-tg-seg-btn',
+                  'aria-pressed': tierPlan.active === spec.id,
+                  disabled: busy || drafting || routing,
+                  title: t("{p0} 字以内 · {p1} 条/批 · maxTokens {p2}", { p0: spec.max, p1: spec.batch, p2: spec.maxTokens }),
+                  onClick: () => void chooseTier(spec.id),
+                }, spec.label))),
+              h('span', { style: styles.dim }, t("{p0} 字以内 · {p1} 条/批", { p0: tierPlan.spec.max, p1: tierPlan.spec.batch })),
+            ),
           ),
-          renderDraftModelSelect({
-            plan: effectivePlan,
-            routing,
-            disabled: busy || drafting,
-            ariaLabel: t("起草摘要使用的模型"),
-            onChange: event => void chooseRoute(event),
-          }),
-          h('div', { className: 'dsh-tg-field-atom' },
-            h('button', {
-              type: 'button',
-              className: 'dsh-tg-linkbtn',
-              'aria-expanded': previewOpen,
-              onClick: () => setPreviewOpen(previous => !previous),
-            }, previewOpen ? t("收起预览") : t("目录预览（{p0} 字）", { p0: catalog?.chars ?? 0 })),
-            visibleDeferredItems.length > 0
-              ? h(React.Fragment, null,
-                  h('span', { className: 'dsh-tg-vsep', 'aria-hidden': true }),
-                  h('button', {
-                    type: 'button',
-                    className: 'dsh-tg-linkbtn',
-                    onClick: toggleExpandAllSummaries,
-                  }, anySummaryExpanded ? t("全部收起") : t("全部展开")),
-                )
-              : null,
+          h('div', { className: 'dsh-tg-config-row' },
+            renderDraftModelSelect({
+              plan: effectivePlan,
+              routing,
+              disabled: busy || drafting,
+              ariaLabel: t("起草摘要使用的模型"),
+              onChange: event => void chooseRoute(event),
+            }),
+            h('div', { className: 'dsh-tg-field-atom' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-tg-linkbtn',
+                'aria-expanded': previewOpen,
+                onClick: () => setPreviewOpen(previous => !previous),
+              }, previewOpen ? t("收起预览") : t("目录预览（{p0} 字）", { p0: catalog?.chars ?? 0 })),
+              visibleDeferredItems.length > 0
+                ? h(React.Fragment, null,
+                    h('span', { className: 'dsh-tg-vsep', 'aria-hidden': true }),
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-tg-linkbtn',
+                      onClick: toggleExpandAllSummaries,
+                    }, anySummaryExpanded ? t("全部收起") : t("全部展开")),
+                  )
+                : null,
+            ),
           ),
         ),
         effectivePlan.enabled !== true
@@ -5483,7 +5532,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
           : null,
         h('div', { className: 'dsh-tg-sum-row dsh-tg-tool-head' },
           h('span', { className: 'dsh-tg-col-head' }, t("工具")),
-          h('span', { className: 'dsh-tg-col-head' }, t("按需目录摘要（点击行展开编辑）")),
+          h('span', { className: 'dsh-tg-col-head', title: t("按需目录摘要（点击行展开编辑）") }, t("按需目录摘要（点击行展开编辑）")),
           h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, t("字数 / 来源")),
           h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("操作")),
         ),

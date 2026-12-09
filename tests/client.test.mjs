@@ -417,7 +417,7 @@ test('an exempt row keeps the five-column layout with a disabled tri-state contr
   // clickable 「待补文案」 marker.
   assert.match(
     source,
-    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 56px 56px 86px 164px/,
+    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 48px 46px 76px 206px/,
   );
 
   const [normalControl, exemptControl] = rowNodes.map(node => node.props.children[4]);
@@ -2869,11 +2869,21 @@ test('governance panel shows non-blocking resident soft-cap warning only when go
     };
   };
 
-  // > 20 in governance: shows soft-cap notice, renders residentCount.
+  // > 20 in governance: shows soft-cap notice, renders residentCount, and can be dismissed manually.
   const overTree = await renderPanel(buildState('governance', 21));
   const noticeOver = collect(overTree, node => node.props?.['data-resident-soft-cap'] === 'true');
   assert.equal(noticeOver.length, 1);
   assert.ok(textOf(overTree).includes('21 / 21 项'));
+  const dismissedTree = await renderPanel(buildState('governance', 21), [
+    tree => {
+      const notice = collect(tree, node => node.props?.['data-resident-soft-cap'] === 'true')[0];
+      const closeBtn = notice && collect(notice, node => node.type === 'button' && node.props?.className === 'dsh-tg-alert-close')[0];
+      if (!closeBtn) return false;
+      closeBtn.props.onClick();
+      return true;
+    },
+  ]);
+  assert.equal(collect(dismissedTree, node => node.props?.['data-resident-soft-cap'] === 'true').length, 0);
 
   // With 22 tools, changing subagent scope marks draft dirty while 22 resident > 20 -> save button must remain enabled.
   const overDirtyTree = await renderPanel(buildState('governance', 22), [
@@ -4978,6 +4988,19 @@ test('B1/B2: the tier table and the 万 formatter translate at call time, not at
   });
   assert.deepEqual([...api.fallbackTiers().map(tier => tier.label)], ['Compact', 'Standard', 'Detailed'],
     'the tier labels follow the locale');
+  assert.deepEqual(
+    api.summaryTierPlan({
+      lengthTier: 'standard',
+      tiers: [
+        { id: 'compact', label: '紧凑', max: 14, batch: 24, maxTokens: 1200 },
+        { id: 'standard', label: '标准', max: 30, batch: 24, maxTokens: 1600 },
+        { id: 'detailed', label: '详细', max: 90, batch: 12, maxTokens: 3200 },
+        { id: 'custom-xl', label: 'Custom XL', max: 120, batch: 8, maxTokens: 4000 },
+      ],
+    }).tiers.map(tier => tier.label),
+    ['Compact', 'Standard', 'Detailed', 'Custom XL'],
+    'server-supplied Chinese tier labels are translated by id while unknown ids keep their label',
+  );
   // 万 has no English counterpart, so the same 1.8e4 reads as thousands.
   assert.equal(api.formatChars(18000), '18.0k', 'and the same value keeps its magnitude in English');
   assert.equal(api.formatChars(123456), '123.5k');
@@ -5174,7 +5197,11 @@ test('attachLocale tolerates null and resets state on disposal even without subs
 
 test('pill badges stay single-line and narrow scope bar wraps without overlap', () => {
   assert.match(source, /\.dsh-tg-pill\{[^}]*white-space:nowrap/,
-    'mode pills in the analytics table must not wrap vertically');
+    'default mode pills stay single-line');
+  assert.match(source, /\.dsh-tg-compare-table \.dsh-tg-pill\{[^}]*word-break:keep-all/,
+    'analytics comparison mode pills keep CJK intact while wrapping multi-word English on spaces');
+  assert.match(source, /\.dsh-tg-tool-badges > \*\{[^}]*text-overflow:ellipsis/,
+    'badges inside narrow tracks truncate with ellipsis instead of hard-clipping');
   assert.match(source, /\.dsh-tg-badge\{[^}]*white-space:nowrap/,
     'inline status badges in analytics and header must stay single-line');
   assert.match(source, /\[data-tg-scope\]\{[^}]*--dsh-tg-label-tertiary:#57606a/,
@@ -5184,6 +5211,14 @@ test('pill badges stay single-line and narrow scope bar wraps without overlap', 
   const narrowBlock = source.slice(source.indexOf('@container tg (max-width:560px)'));
   assert.match(narrowBlock, /\.dsh-tg-scope-inline,\.dsh-tg-scope-inline-left\{flex-wrap:wrap\}/,
     'narrow container widths must allow the top control row to wrap');
+  assert.match(source, /\.dsh-tg-metric-item\{[^}]*white-space:nowrap/,
+    'metric label+value pairs stay atomic with spacing so English tokens never jam or break mid-word');
+  assert.match(source, /\.dsh-tg-details-title\{display:block;[^}]*text-overflow:ellipsis/,
+    'footer config path uses block display so text-overflow:ellipsis actually renders');
+  assert.match(source, /\.dsh-tg-compare-table th\.num\{white-space:normal/,
+    'analytics comparison numeric headers wrap so all 7 English columns fit inside 564px without horizontal overflow');
+  assert.match(source, /\.dsh-tg-wiz-scan\{[^}]*minmax\(0,1fr\) 52px 96px 96px/,
+    'wizard inventory headers leave room for English labels without overlap');
 });
 
 test('wizard dialog is focusable and stops Escape propagation to outer Settings dialog', async () => {
