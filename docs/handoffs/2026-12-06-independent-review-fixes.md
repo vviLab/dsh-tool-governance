@@ -1,6 +1,6 @@
 # Handoff · 2026-12-06 · 独立审核报告第二轮修复
 
-> 当前状态：依据工作区 `80-Outputs/2026-12-05-dsh-tool-governance-independent-review.md` 完成 H1–H4、M1–M9 与低严重度项修复；`npm test` **241 / 241 通过**。**变更尚未提交**。本文件撰写时为 21 个已跟踪文件修改 + 新增 `icon.svg`、`locale/`；截至 2026-12-06 00:53（Asia/Shanghai）已增至 24 个已跟踪文件修改 + 5 个未跟踪文件（含自动 Release 工作流），最新状态与后续变更见 `docs/handoffs/2026-12-06-release-automation.md`。
+> 当前状态：依据工作区 `80-Outputs/2026-12-05-dsh-tool-governance-independent-review.md`（该目录已于 2026-12-09 改名为 `80-INBOX/`）完成 H1–H4、M1–M9 与低严重度项修复；`npm test` **241 / 241 通过**。**变更尚未提交**。本文件撰写时为 21 个已跟踪文件修改 + 新增 `icon.svg`、`locale/`；截至 2026-12-06 00:53（Asia/Shanghai）已增至 24 个已跟踪文件修改 + 5 个未跟踪文件（含自动 Release 工作流），最新状态与后续变更见 `docs/handoffs/2026-12-06-release-automation.md`。
 
 ## 1. 触发与范围
 
