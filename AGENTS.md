@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.4.0`（2026-12-08，`9e20fa6`）完成设置页 UI 审核 31 项 A–G 修复并发布后，同日在运行中的本机 DSH 完成全部真机未验证项复测（含 A02 `claude-code`/`liangshen` 真实会话、浅色主题、英文界面、560/440 窄屏、O2 `preset-only` 与向导 3 步），补修英文界面异步 `ctx.inject(['locale'])` 绑定与热切换、统计徽标单行、440px 顶栏折行、向导 `Esc` 隔离与归焦、以及浅色三级文字 `--dsh-tg-label-tertiary`（AA 对比度达标），并清理 `docs/ui-demo/` 过程评审稿；两轮独立只读 Review 闭环，347/347 自动化测试与 `npm run check:counts` 通过（本地 `f1d9d77` → `65824bb`，暂未升版发布/推送），详见 `docs/handoffs/2026-12-08-live-verification-and-polish.md`。此前 v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.4.1`（2026-12-09）整合 `v2.4.0` 后的全部真机复测修复（英文界面异步 `locale` 热切换、英文版全视图排版、浅色三级文字 WCAG AA 对比度、策略/精简/按需目录视觉对齐与美学精修）、`deferLoading` 源码勘误与 10 场 `deepseek-flash` 真机实测（17/17 解锁无缓存击穿，关闭双轨改造），以及 `scripts/measure-usage.mjs` 两处观测缺陷修复（按 `agentPreset` 过滤 `configuredCount`、支持 `--preset` / `--baseline` 与按 `sourceHash` 历史反查 `savedDescChars`）；四轮独立只读 Review 均 0 高 / 0 中收口，350/350 自动化测试与 `npm run check:counts` 通过，详见 `docs/handoffs/2026-12-08-live-verification-and-polish.md`。此前 v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -18,7 +18,7 @@
 - 禁止在会话中途卸载已装载工具，或按「已装载集合」增删硬编码 `tool:*` 系统提示段 —— 后果：会破坏 Prompt Cache 前缀；`governance` 撤段只取 `disabled ∪ deferred` 且解锁后不恢复，改为首次解锁随 `tg_load_tools` 回执带回 `guidance` 原文。
 - 禁止宣称插件「全程保护 Prompt Cache 不失效」 —— 后果：系统提示与目录文本可冻结，但工具解锁按名称顺序插入清单中部，插入点之后的前缀必重算；准确表述见 `docs/product-specs/deferred-tool-loading-investigation.md`。
 - 禁止在未确认路由 `toolUpdate` 有值时依赖 `deferLoading` —— 后果：路由未声明时宿主会剥离该字段后全量发送（`dsh-llm/lib/index.js` 的 `projectToolUpdates`），标记静默失效；须以 `ctx.llm.resolveModelInfo().toolUpdate` 判定。
-- 禁止把 `restrict({ deny })` 折叠与 `deferLoading` 延迟混用在同一预设 —— 后果：工具从可见集合消失会产生 `tool-removal` 记录并触发声明基线重建，延迟加载的缓存收益归零。
+- 禁止在会话中途通过 `restrict({ deny })` 隐藏已可见工具，或试图通过翻转 `deferLoading: true → false` 激活已预标工具 —— 后果：前者在 `addition-only` 路由下触发 `tool-removal` 重建声明基线（`dsh-llm`），后者触发 `dsh-session-store` 的 `redeclared` 基线重置且 `dsh-agent-loop` 不会生成 `tool-addition`。
 - 禁止向 `src/` 引入独立 `node_modules` 依赖，或在 `src/client.js` 中输出未包装原生 ESM —— 后果：破坏 `dsh plugin add link:` 零构建加载约定（客户端须使用 `require('react')` + `React.createElement`）。
 - 禁止在 `src/client.js` 中把 `--dsw-alias-brand-primary` 当作填充背景色再硬编码白字，或使用宿主不存在的 `--dsw-alias-bg-primary` / `--dsw-alias-bg-secondary` / `--dsw-alias-bg-hover` —— 后果：深色主题下出现白底白字；应使用 `--dsw-alias-button-primary-fill`、`--dsw-alias-label-primary-foreground` 与 `--dsw-alias-bg-layer-1` / `--dsw-alias-bg-layer-2` / `--dsw-alias-interactive-bg-hover`。
 - 禁止在 PTC 模式下依赖 `requestHeader().tools` 恢复装载状态 —— 后果：PTC 请求头仅含 `run_code`，须走 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放。
@@ -30,7 +30,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（347 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（350 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -41,10 +41,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.4.0/dsh-tool-governance-2.4.0.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.4.1/dsh-tool-governance-2.4.1.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.1
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```

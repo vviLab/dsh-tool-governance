@@ -2,16 +2,15 @@
 
 > **一句话定位**：记录 `dsh-tool-governance` 在「按需披露」路径上引发 Prompt Cache 前缀断裂的实测根因、DSH 原生 `deferLoading` 机制的可达边界，以及宿主与各 provider 对该机制的实现差异。
 >
-> **版本与证据口径**：2026-12-08 首版。全部结论来自本机 DSH `0.2.3-alpha.4` 源码核对（`~/.nvm/versions/node/v24.14.1/lib/node_modules/@deepseek-ai/dsh/`）、真实会话日志重算（`session-03e660f3-34a3-4fb0-a12b-d45630692d84`）、`amr-link.open-design.ai` 与 `api.deepseek.com` 两个端点的裸请求实测，以及一次宿主探针插件实测。不含私有凭据数据；凭据以语义占位符表示。
+> **版本与证据口径**：2026-12-08 二次源码核对与实测修订。全部结论来自本机 DSH `0.2.3-alpha.4` 源码核对（`~/.nvm/versions/node/v24.14.1/lib/node_modules/@deepseek-ai/dsh/`，含 `dsh-llm`、`dsh-agent-loop`、`dsh-session-store`、`dsh-llm-deepseek`、`dsh-llm-pi-ai`、`dsh-system-prompt`、`dsh-tools`）、真实会话日志重算（含 `session-03e660f3-34a3-4fb0-a12b-d45630692d84` 与 10 场 `deepseek-official / deepseek-flash` 治理会话共 17 次 `tg_load_tools` 解锁）、`projectToolUpdates()` 本地调用实测、`amr-link.open-design.ai` 与 `api.deepseek.com` 两个端点的裸请求实测，以及一次宿主探针插件实测。不含私有凭据数据；凭据以语义占位符表示。
 
 ## 1 结论摘要
 
-按需披露引发的缓存断裂源于工具数组的插入位置，而非工具定义体积；DSH 已提供可规避该问题的原生 `deferLoading` 机制，本插件当前未接入。
+按需披露引发的缓存断裂仅发生在 `toolUpdate` 未启用路由；在已声明 `toolUpdate: "addition-only"` 的路由（`deepseek-official / deepseek-flash`）下，本插件现有 `restrict({ deny })` 冷启动折叠加单调解锁已由 DSH 自动转译为原生 `defer_loading` + `tool_addition`，实测 17/17 次解锁均未击穿缓存（92.2%–99.8% 命中率），无需在插件侧改写为双轨 `deferLoading`。
 
-- **缓存断点根因**：工具清单按字典序排列，新解锁工具插入数组中部，前序缓存前缀自此失效。把新增工具追加到数组末尾可保持命中；插入中部则整段失效 [Appendix-A#Row-2] [Appendix-A#Row-3]。
-- **机制可达性**：DSH 在 `dsh-llm`、`dsh-agent-loop`、`dsh-system-prompt`、`dsh-llm-deepseek` 四层已完整实现冻结清单与历史内工具变更，`deepseek-official` 路由的 `deepseek-flash` 模型已声明支持并实测生效 [Appendix-B#Row-1] [Appendix-B#Row-5]。
-- **插件可介入点**：预设插件可在 `agent/created` 中通过 `agent.ctx.tools.register({ ...tool, deferLoading: true })` 为宿主已有工具补标记，标记会进入请求头 [Appendix-C#Row-1]。
-- **主要障碍**：`restrict({ deny })` 会让工具从可见集合消失，触发 `tool-removal` 记录并使底层声明重建，缓存依然断裂；接入该机制须弃用 `restrict` 折叠路径 [src/../dsh-llm/lib/index.js#L777-L795]。
+- **缓存断点根因**：在 `toolUpdate` 未声明的路由上，工具清单按字典序排列，新解锁工具插入数组中部，前序缓存前缀自此失效。把新增工具追加到数组末尾可保持命中；插入中部则整段失效 [Appendix-A#Row-2] [Appendix-A#Row-3]。
+- **现状路径实测结论**：在 `deepseek-official / deepseek-flash` 下，本插件现有 `restrict({ deny })` 首轮前折叠 + 会话内单调解锁不会产生 `tool-removal`，每次解锁自动生成 `tool-addition` 并由 `projectToolUpdates()` 以 `deferLoading: true` 追加至 `tools` 末尾 [src/../dsh-agent-loop/lib/index.js#L1058-L1068] [src/../dsh-llm/lib/index.js#L766-L772] [Appendix-D#Row-1]。对本机 10 场真实 `deepseek-flash` 会话的 17 次解锁统计显示，解锁当步缓存命中率全部维持在 **92.2%–99.8%**（含单次解锁 11 个浏览器工具 96.4%、11 万 token 上下文连续 4 次解锁 99.4%–99.8%）[Appendix-D#Row-2]。
+- **首轮预标 `deferLoading: true` 不可行**：预设插件虽可在 `agent/created` 补首轮标记 [Appendix-C#Row-1]，但 `dsh-agent-loop` 仅按工具名集合差分、不感知 `deferLoading` 翻转，且改写工具定义会触发 `dsh-session-store` 的 `redeclared` 基线重置 [src/../dsh-session-store/lib/index.js#L540-L552]，当前宿主无插件侧激活闭环。
 - **provider 差异**：`api.deepseek.com` 的 Anthropic 兼容端点接受 `defer_loading` 与 `tool_reference` 形态的 `tool_addition`，拒绝内联 `tool_definition` 与 `tool_removal`；`amr-link.open-design.ai` 网关对前者静默忽略 [Appendix-B#Row-2] [Appendix-B#Row-6]。
 
 ## 2 缓存断点的位置效应
@@ -51,11 +50,13 @@ DSH 以「请求头冻结 + 历史内工具变更」规避插入位置问题，�
 
 `projectToolUpdates()` 在路由支持时保留有效工具清单，并把仅有历史新增记录的工具以 `deferLoading: true` 并入声明 [src/../dsh-llm/lib/index.js#L765-L772]。路由不支持时该函数直接把 `deferLoading` 字段剥离后全量发送 [src/../dsh-llm/lib/index.js#L813-L821]。
 
-### 3.2 变更记录生成
+### 3.2 变更记录生成与基线维护
 
-工具集差分被写成历史消息；其中移除记录会强制重建声明基线。
+工具集差分仅按工具名生成历史消息；移除记录与同名重声明均会强制重建声明基线。
 
-`dsh-agent-loop` 在请求头变化时比较工具名集合，为新增项生成 `tool-addition`、为消失项生成 `tool-removal`，作为 `developer` 角色消息追加到会话 [src/../dsh-agent-loop/lib/index.js#L1058-L1072]。`tool-removal` 会使 `rebaseAdditionOnlyHistory()` 置 `reset = true` 并重建底层声明基线 [src/../dsh-llm/lib/index.js#L777-L795]。
+`dsh-agent-loop` 在存在基线请求头（`baseline !== undefined`）且新请求头变化时，仅比较前后工具名集合（`previousNames` 与 `currentNames`），为新增名生成 `tool-addition`、为消失名生成 `tool-removal`，作为 `developer` 角色消息追加到会话；该差分不检查 `deferLoading` 等字段变化 [src/../dsh-agent-loop/lib/index.js#L1058-L1077]。
+
+基线重置有两处独立触发点：一是 `tool-removal` 会使 `rebaseAdditionOnlyHistory()` 置 `reset = true` 并重建底层声明基线 [src/../dsh-llm/lib/index.js#L777-L795]；二是 `dsh-session-store` 在消费新 `request/header` 时检测同名工具的序列化文本是否变化（`redeclared`），一旦变化即重置 `baselineSeq` 与 `history` [src/../dsh-session-store/lib/index.js#L540-L552]。
 
 ### 3.3 声明携带标记
 
@@ -72,15 +73,15 @@ DSH 以「请求头冻结 + 历史内工具变更」规避插入位置问题，�
 - **变更记录**：把历史新增编码为 `tool_addition` + `tool_reference` [src/../dsh-llm-deepseek/lib/index.js#L1807-L1812]。
 - **beta 头**：检测到工具变更块时附加 `mid-conversation-tool-changes-2026-07-01` [src/../dsh-llm-deepseek/lib/index.js#L2373] [src/../dsh-llm-deepseek/lib/index.js#L627]。
 
-**读图要点**：该链路的核心约束是「顶层清单不变、变更只进历史」，因此 `tool-removal` 是唯一的破坏点；接入方必须保证工具集合单向增长。
+**读图要点**：该链路的核心约束是「顶层声明不变、变更只进历史且单向增长」；`tool-removal` 与同名工具重声明（`redeclared`）都会触发基线重建，且 `tool-addition` 仅在工具名首次进入可见集时由 `dsh-agent-loop` 自动生成。
 
 ## 4 插件侧可达性
 
-预设插件具备为宿主工具补 `deferLoading` 标记的能力，但需改变现有的折叠实现方式。
+预设插件可为宿主工具补首轮 `deferLoading` 标记，但当前 DSH 未提供插件侧激活已预标工具的闭环入口；现有 `restrict` 单调解锁路径则已自然对接 `tool-addition`。
 
 ### 4.1 实测方法
 
-探针插件在 Agent 创建时逐项重注册工具，其后核验请求头是否携带标记。
+探针插件在 Agent 创建时逐项重注册工具，其后核验首轮请求头是否携带标记。
 
 以 file 方式挂载探针插件，在 `agent/created` 事件中对 `ctx.tools.getAll(agent)` 的每一项执行 `agent.ctx.tools.register({ ...tool, deferLoading: true })`。探测结果与随后的请求头如下 [Appendix-C#Row-1]：
 
@@ -89,26 +90,25 @@ DSH 以「请求头冻结 + 历史内工具变更」规避插入位置问题，�
 request/header seq=12 tools=24 deferred=22
 ```
 
-22 个工具获得标记并进入请求头；未被标记的 `web_fetch` 与 `web_search` 在 `agent/created` 触发时尚未注册。
+22 个工具获得标记并进入请求头；未被标记的 `web_fetch` 与 `web_search` 在 `agent/created` 触发时尚未注册。该探针仅验证了首轮声明携带标记，未验证会话中途的激活路径。
 
-### 4.2 与现有实现的冲突
+### 4.2 两条路径的机制边界与阻塞点
 
-现有折叠路径与延迟机制互斥：折叠产生移除记录，反而抵消延迟带来的缓存收益。
+现有 `restrict` 折叠路径并非与 `toolUpdate` 互斥；真正尚未闭环的是「首轮预标 `deferLoading: true` → 中途无损激活」链路。
 
-`restrict(filter)` 仅接受 `allow` 与 `deny` 两个维度，没有延迟语义 [src/../dsh-tools/lib/index.js#L571-L586]。工具从可见集合消失会被 `dsh-agent-loop` 识别为 `tool-removal`，进而触发基线重建，缓存收益归零 [src/../dsh-llm/lib/index.js#L777-L795]。
-
-本插件当前在 `applyAgentOnce()` 中通过 `state.agent.ctx.tools.restrict({ deny: [...deny].sort() })` 实现折叠 [src/index.js#L1673]，与该机制互斥。
+- **现有 `restrict({ deny })` 冷启动折叠 + 单调解锁**：本插件在首轮请求前挂载 `restrict({ deny })`（`baseline === undefined`），会话内解锁仅缩小 `deny`、不移除已可见工具 [src/index.js#L1673]。因此正常会话不会生成 `tool-removal`，每次解锁都会由 `dsh-agent-loop` 生成 `tool-addition` [src/../dsh-agent-loop/lib/index.js#L1058-L1068]。在 `toolUpdate: "addition-only"` 路由下，`toolDeclarations()` 会自动把新增工具以 `deferLoading: true` 追加到顶层 `tools` 末尾，并在历史保留 `tool-addition` [src/../dsh-llm/lib/index.js#L766-L772] [Appendix-D#Row-1]；实测 `deepseek-flash` 服务端不将 `defer_loading: true` 计入消息前的前缀哈希，解锁当步缓存命中率仍保持 92.2%–99.8%（10 场会话 17/17 次无断崖）[Appendix-D#Row-2]。仅在首轮之后新增 `deny` 或卸载工具时才会触发 `tool-removal` 基线重建。
+- **首轮预标 `deferLoading: true` 路径的激活阻塞**：`projectToolUpdates()` 明确要求显式预标的 `deferLoading: true` 工具必须经由历史 `tool-addition` 才能激活 [src/../dsh-llm/lib/index.js#L802] [src/../dsh-llm/lib/index.js#L835-L849]。若插件在解锁时把工具重注册为 `deferLoading: false`，由于工具名早已存在于 `baseline.tools` 中，`dsh-agent-loop` 不会生成 `tool-addition` [src/../dsh-agent-loop/lib/index.js#L1058-L1068]，且定义文本变化会触发 `dsh-session-store` 的 `redeclared` 分支直接清空并重置 `history` [src/../dsh-session-store/lib/index.js#L540-L552]。当前 DSH 未向插件提供「保持工具声明不变、仅向会话写入 `tool-addition` 以激活已预标工具」的公开 API。
 
 ### 4.3 可达条件
 
 | 条件 | 现状 | 说明 |
 | --- | --- | --- |
-| 路由声明 `toolUpdate` | 仅 `deepseek-official` 的 `deepseek-flash` 满足 | `opendesign` 等自定义路由的 `compat` 为空 |
-| 配置可写入 `compat` | 否 | 路由级 `withhold` 字段被静默跳过 [src/../dsh-llm-pi-ai/lib/index.js#L670] |
-| 折叠方式 | 需从 `restrict` 改为 `deferLoading` | 两者不可混用 |
-| 工具集合单调性 | 需保证只增不减 | 任一 `tool-removal` 即重建基线 |
+| 路由声明 `toolUpdate` | 官方适配器仅 `deepseek-flash` 满足；`pi-ai` 需模型 `compat` 开启 | 未声明路由会被剥离 `deferLoading` 并按字典序全量发送 |
+| 配置可写入 `compat` | 路由级不可写 | 路由级 `withhold` 字段被静默跳过 [src/../dsh-llm-pi-ai/lib/index.js#L670] |
+| 现有 `restrict` 单调解锁对接 `tool-addition` | 已自然触发（无 `tool-removal`） | 仅需保证首轮之后不对已可见工具新增 `deny`；解锁当轮 `tools` 末尾追加声明 |
+| 首轮预标 `deferLoading: true` 的中途激活 | **未闭环** | 缺少不触发 `redeclared` 且能产出 `tool-addition` 的插件激活入口 |
 
-**读图要点**：可行路径存在，但前提是接受「仅支持的 provider 生效、其余 provider 退回现有折叠方式」的双轨实现。
+**读图要点**：本插件现有 `restrict` 单调解锁路径在 `addition-only` 路由下已实现零缓存击穿，无需另建「双轨 `deferLoading`」机制；未声明 `toolUpdate` 路由的缓存断崖属于路由/模型侧能力缺口，无法通过在插件侧改用 `register({ deferLoading: true })` 绕过。
 
 ## 5 Provider 支持差异
 
@@ -135,11 +135,11 @@ request/header seq=12 tools=24 deferred=22
 
 ### 5.3 pi-ai 适配器
 
-经 pi-ai 转发的请求只有占位工具携带标记，工具定义本身不带该字段。
+`dsh-llm-pi-ai` 已按 `compat` 开关映射多协议 `toolUpdate`，但顶层声明会刻意过滤 `deferLoading: true` 并改由历史消息承载变更。
 
-`dsh-llm-pi-ai` 的 Anthropic 通道仅在占位工具处发出 `defer_loading`，工具定义转换函数不输出该字段 [src/../@earendil-works/pi-ai/dist/api/anthropic-messages.js#L1400-L1436]。其默认兼容值 `supportsMidConvoToolAdditions` 为 `false` [src/../@earendil-works/pi-ai/dist/api/openai-completions.js#L1263]。
+`conversationUpdates()` 按模型 `compat` 映射三种协议能力：`anthropic-messages` + `supportsMidConvoToolChanges` 映射 `in-history`、`openai-completions` + `supportsMidConvoToolAdditions` 映射 `addition-only`、`openai-responses` / `azure-openai-responses` / `openai-codex-responses` + `supportsAdditionalTools || supportsToolSearch` 映射 `addition-only` [src/../dsh-llm-pi-ai/lib/index.js#L828-L830]。发送请求时，`toolsOf()` 会刻意过滤掉 `deferLoading: true` 的工具 [src/../dsh-llm-pi-ai/lib/index.js#L1322-L1324]，改由 `appendDeveloper()` 在历史消息中承载 `tool-addition` / `tool-removal` [src/../dsh-llm-pi-ai/lib/index.js#L1349-L1355]；同时 `openai-completions` 默认 `supportsMidConvoToolAdditions` 为 `false` [src/../@earendil-works/pi-ai/dist/api/openai-completions.js#L1263]，自定义路由亦无法在路由级覆写 `compat`。
 
-**读图要点**：该机制的生效范围由 provider 声明与端点实现共同决定；`dsh-llm-deepseek` 直连官方端点时可用，经网关转发时不可用。
+**读图要点**：`dsh-llm-pi-ai` 并非未实现 `toolUpdate`，而是采用「顶层滤除 `deferLoading`、历史承载变更」的编码路线，且受限于默认 `compat` 关闭与自定义路由无法配置。
 
 ## 6 排障指引
 
@@ -179,8 +179,18 @@ request/header seq=12 tools=24 deferred=22
 | --- | --- | --- |
 | Row-1 | 预设插件补标记 | `registered=22 afterDefer=22/22`；请求头 `tools=24 deferred=22`；未覆盖 `web_fetch`、`web_search`（注册晚于事件触发） |
 
+### Appendix-D 现状路径实测验证（2026-12-08）
+
+| 编号 | 项目 | 数据 |
+| --- | --- | --- |
+| Row-1 | `projectToolUpdates()` 本地调用对照 | 输入 `[alpha, middle, zeta]` + `tool-addition(middle)`：`addition-only` 输出 `[alpha, zeta, middle(deferLoading:true)]` 且保留 `developer` 块；`undefined` 输出 `[alpha, middle, zeta]` 且移除 `developer` 块；预标 `middle(deferLoading:true)` 无 `tool-addition` 时保持 `deferLoading:true` 未激活 |
+| Row-2 | 10 场 `deepseek-official / deepseek-flash` 真实会话（17 次解锁，`tool-removal = 0`） | 17/17 次解锁当步均无缓存击穿，命中率 **92.2%–99.8%**：代表样本 `session-f07d3ddf` 解锁 4 个浏览器工具 `cacheRead 43,008 (99.5%) → 43,648 (97.1%)`、解锁 `maid_put` `119,936 (98.3%) → 123,520 (99.7%)`；`session-1cd9c70c` 单次解锁 11 个浏览器工具 `81,792 (98.4%) → 84,224 (96.4%)`；`session-49bda1c6` 连续 4 次解锁 `108,928 (99.6%) → 109,696 (99.7%) → 110,336 (99.8%) → 110,720 (99.7%) → 113,280 (99.4%)`；`session-ac19f55a` 解锁 `plugin_manager` `160,128 (93.4%) → 171,776 (99.6%)` |
+| Row-3 | 对照异常样本 `session-9d4d9900` | `seq=428` 由 `deepseek-official / deepseek-flash` 切换至 `opendesign / minimax-m4`（`toolUpdate = undefined`），随后 3 次解锁命中率跌至 `0.8%`、`8.8%`、`8.5%`，印证断崖由路由是否声明 `toolUpdate` 决定 |
+
 ### 修订记录
 
 - `README.md#L12 与 docs/design.md §3 声明「全程保护 Prompt Cache 不失效」 → 该声明在按需披露路径下不成立：解锁工具按字典序插入数组中部会使前缀失效 → 依据：[Appendix-A#Row-1]、[Appendix-A#Row-4] 及 `src/index.js#L1673` 的 `restrict({ deny })` 折叠路径`
 - `前期判断「插件层面无法实现 deferLoading 标记，须修改宿主或自写适配器」 → 预设插件可在 agent/created 中重注册工具并携带 deferLoading，标记可进入请求头 → 依据：[Appendix-C#Row-1]、[src/../dsh-tools/lib/index.js#L336]、[src/../dsh-agent-loop/lib/index.js#L1058-L1072]`
 - `前期判断「配置写入 supportsMidConvoToolChanges 会直接抛错」 → 路由级该字段被静默跳过、不抛错；模型级才抛错，且启动期 deferred 校验不拦截 → 依据：[src/../dsh-llm-pi-ai/lib/index.js#L670]、[src/../dsh-llm-pi-ai/lib/index.js#L674-L680]、[src/../dsh-llm-pi-ai/lib/index.js#L3401]`
+- `首版 §1/§4.2 宣称「restrict({ deny }) 会触发 tool-removal 且与原生 deferLoading 互斥，须弃用 restrict 改用 register({ deferLoading: true })」 → 首轮前 restrict({ deny }) 折叠加会话内单调解锁不会产生 tool-removal，反而在 addition-only 路由下自动触发 tool-addition；真正未闭环的是首轮预标 deferLoading: true 后的解锁激活——dsh-agent-loop 仅按工具名差分不产出 tool-addition，且翻转 deferLoading 会触发 dsh-session-store 的 redeclared 重置基线 → 依据：[src/../dsh-agent-loop/lib/index.js#L1058-L1077]、[src/../dsh-session-store/lib/index.js#L540-L552]、[src/../dsh-llm/lib/index.js#L766-L772]、[src/../dsh-llm/lib/index.js#L802]`
+- `首版 §5.3 将 pi-ai 描述为「工具定义转换函数不输出 defer_loading，转发时不可用」 → dsh-llm-pi-ai 的 conversationUpdates() 已映射 anthropic-messages / openai-completions / openai-responses 系列的 toolUpdate，其 toolsOf() 刻意过滤 deferLoading: true 并改由 appendDeveloper() 在历史消息承载变更；实际受限于默认 compat 关闭与路由级不可覆写 → 依据：[src/../dsh-llm-pi-ai/lib/index.js#L828-L830]、[src/../dsh-llm-pi-ai/lib/index.js#L1322-L1324]、[src/../dsh-llm-pi-ai/lib/index.js#L1349-L1355]`

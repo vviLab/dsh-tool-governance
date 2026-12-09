@@ -17,8 +17,8 @@
 每次发布都会在 GitHub Releases 附上 `dsh-tool-governance-<version>.tgz`。`dsh plugin` 底层直接转发给 `pnpm`，支持通过 HTTPS 链接直装，无需安装 `gh` CLI，也无需手动下载压缩包或 clone：
 
 ```bash
-# 1. 直接安装当前最新正式版（v2.4.0；后续新版本可从 Releases 页替换版本号）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.4.0/dsh-tool-governance-2.4.0.tgz
+# 1. 直接安装当前最新正式版（v2.4.1；后续新版本可从 Releases 页替换版本号）
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.4.1/dsh-tool-governance-2.4.1.tgz
 
 # 2. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance）
 dsh --profile <profile> --dump-config
@@ -27,8 +27,8 @@ dsh --profile <profile> --dump-config
 ### 2.2 从 GitHub 标签或源码安装
 
 ```bash
-# 按发布标签安装（当前最新 v2.4.0；如需锁定到具体提交，也可将 #v2.4.0 替换为 #<commit-sha>）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.0
+# 按发布标签安装（当前最新 v2.4.1；如需锁定到具体提交，也可将 #v2.4.1 替换为 #<commit-sha>）
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.1
 ```
 
 本插件没有 `prepare` 构建脚本，git 安装不需要构建产物；若 pnpm 仍提示构建授权，按提示把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds` 后重新执行 `add`。

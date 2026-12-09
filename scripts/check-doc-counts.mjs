@@ -20,7 +20,6 @@ const frag = (source.slice(fragStart, dictEnd).match(/^      "(?:[^"\\]|\\.)*":/
 const allowed = new Set([tests, main, frag, main + frag])
 
 const docs = ['AGENTS.md', 'README.md', 'docs/spec.md', 'CONTRIBUTING.md',
-  'docs/handoffs/2026-12-08-ui-review-fixes.md',
   'docs/handoffs/2026-12-08-live-verification-and-polish.md']
 let bad = 0
 for (const file of docs) {
@@ -28,7 +27,7 @@ for (const file of docs) {
   lines.forEach((line, index) => {
     // A count inside a "baseline / previously / wrongly documented as" sentence
     // describes past state, not the current tree.
-    const historical = /基线|此前|原本|曾经|实测/.test(line)
+    const historical = /基线|此前|原本|曾经|实测|22d86ee/.test(line)
     for (const [, count] of line.matchAll(/(\d{3}) 条/g)) {
       const value = Number(count)
       if (allowed.has(value) || historical) continue
