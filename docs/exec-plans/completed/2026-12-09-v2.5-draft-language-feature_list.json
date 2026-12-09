@@ -1,0 +1,66 @@
+[
+  {
+    "id": "F01",
+    "category": "config",
+    "description": "扩展 tool-governance-draft.json（src/core/draft.js）与 Host API：新增 language 偏好（source / en / zh，默认 source），保持与 route / lengthTier 独立并支持 PUT /draft-language 与 GET /summaries 返回",
+    "steps": [
+      "验证 readDraftRoute / writeDraftRoute 对 language 缺省回退 source、非法值告警降级、全默认删文件及与 route / lengthTier 互不覆盖",
+      "验证 GET /summaries 的 draft 对象包含 language 与 languages 清单",
+      "验证 PUT /draft-language 鉴权、400 参数校验、原子写入与写前备份事务"
+    ],
+    "passes": true,
+    "evidence": "src/core/draft.js 导出 DRAFT_LANGUAGES / DEFAULT_DRAFT_LANGUAGE / isDraftLanguage / resolveDraftLanguage / draftLanguageList 并扩展 readDraftRoute / writeDraftRoute；src/index.js 新增 PUT /draft-language 并在 draftPlan() 返回 language / languages；tests/draft.test.mjs 与 tests/plugin.test.mjs 回归通过（npm test 355/355 退出码 0）。",
+    "blocker": ""
+  },
+  {
+    "id": "F02",
+    "category": "prompt",
+    "description": "扩展 slimDraftPrompt()（src/core/slim.js）、summaryDraftPrompt()（src/core/summaries.js）及起草 HTTP 路由支持 language 约束，保持 compact/standard/detailed 摘要挡位上限一视同仁",
+    "steps": [
+      "验证 slimDraftPrompt 在 source / en / zh 三档下分别约束跟随原文、英文、中文且不改变 maxLength",
+      "验证 summaryDraftPrompt 在三档语言下（含 includeClusterHints）保持 14 / 30 / 90 挡位上限一致",
+      "验证 POST /slim-descriptions/draft 与 POST /summaries/draft 默认读取 draftState.language，支持请求体覆盖并拒绝非法 language（400）"
+    ],
+    "passes": true,
+    "evidence": "src/core/slim.js 与 src/core/summaries.js 支持 source / en / zh 语言约束且保持 14/30/90 挡位上限一致；src/index.js 两条起草路由支持默认透传、请求体覆盖与 400 校验；tests/slim.test.mjs、tests/summaries.test.mjs 与 tests/plugin.test.mjs 全部通过。",
+    "blocker": ""
+  },
+  {
+    "id": "F03",
+    "category": "catalog",
+    "description": "实现主导语言判定 resolveCatalogLanguage()（src/core/policy.js）以及 clusters.js / catalogText() / createLoaderTool() 中英双套模板并接入新会话运行时",
+    "steps": [
+      "验证 resolveCatalogLanguage：en -> en、zh -> zh、source 按折叠工具原文主导语言自动判定（英文占比 >= 50% 用 en，否则 zh）",
+      "验证 catalogText 与 createLoaderTool 在 en / zh × native / ptc 组合下输出正确模板，zh 保持原中文语义不变",
+      "验证新会话按主导语言渲染目录框架与加载器描述，运行中会话保持冻结"
+    ],
+    "passes": true,
+    "evidence": "src/core/policy.js 新增 resolveCatalogLanguage 与 catalogText 英文模板，src/core/clusters.js 补齐 11 个内置簇 catalogNameEn/hintEn，src/core/loader-tool.js 支持中英双语描述，src/index.js 在 attachAgent 冻结 draftLanguage 并在 catalogFor / syncAgentLoader / snapshot 预览接入；tests/policy.test.mjs 与 tests/plugin.test.mjs 通过。",
+    "blocker": ""
+  },
+  {
+    "id": "F04",
+    "category": "observability",
+    "description": "扩展 scripts/measure-usage.mjs 识别英文版按需目录标题与标记，确保英文模板下 catalogChars 准确统计",
+    "steps": [
+      "验证 measure() 对 ## On-Demand Tool Catalog 英文目录正确计算 catalogChars 且不侵占后续段落",
+      "验证既有中文目录测量与顶层 11 字段 100% 向后兼容"
+    ],
+    "passes": true,
+    "evidence": "scripts/measure-usage.mjs 扩展 CATALOG_HEADING_RE 与 CATALOG_MARKERS 支持 ## On-Demand Tool Catalog；tests/measure-usage.test.mjs 新增英文目录测量断言通过（npm test 355/355 退出码 0）。",
+    "blocker": ""
+  },
+  {
+    "id": "F05",
+    "category": "ui",
+    "description": "Web 设置页（src/client.js）新增共享「生成语言」下拉框与字符数旁并列估算 token 展示，并补齐中英双语字典",
+    "steps": [
+      "验证「精简描述」与「按需目录」配置条均渲染生成语言下拉框且两视图实时同步、切换触发 PUT /draft-language 并弹出温和提示",
+      "验证 estimateTokens()（ASCII×0.3 + 非ASCII×0.6 四舍五入）纯函数及指标条/统计页估算 token 并列展示",
+      "验证中英双语字典完整、npm test 与 npm run check:counts 全绿"
+    ],
+    "passes": true,
+    "evidence": "src/client.js 新增 estimateTokens、draftLanguageLabels、renderDraftLanguageSelect 并在精简描述与按需目录共享挂载，指标条/目录预览/统计表 tooltip 并列展示估算 token，DICTIONARY_EN 补齐全部新增条目；tests/client.test.mjs 全绿（含 D1 字典完整性、React #310 钩子守卫与新增语言同步/估算用例）。",
+    "blocker": ""
+  }
+]

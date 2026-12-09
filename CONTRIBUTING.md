@@ -7,7 +7,7 @@
 本插件零构建、零外部运行时依赖，基于 Node.js 原生测试运行器：
 
 ```bash
-# 全部单元、集成与客户端渲染测试（当前 350 条，数量随修复增长，以实际输出为准）
+# 全部单元、集成与客户端渲染测试（当前 355 条，数量随修复增长，以实际输出为准）
 npm test
 
 # 校验文档里的测试条数与字典规模是否与实测一致（升版前必跑）
@@ -57,7 +57,7 @@ npm run measure -- --latest
 | `tool-governance.json` | 各 Preset 的治理模式、工具四态（`resident` / `slim` / `deferred` / `disabled`）、白名单与子代理范围；写入前自动备份为 `.bak` |
 | `tool-governance-summaries.json` | 本地按需目录摘要与分簇导语覆盖表；仅对新会话生效，运行中会话保持冻结 |
 | `tool-governance-slim.json` | 本地精简常驻工具顶层描述覆盖表、可调上限 `maxLength`（默认 400）与原文 SHA-256 指纹；仅对新会话生效，原文变更自动回退原版 |
-| `tool-governance-draft.json` | AI 起草摘要与精简描述时选用的模型路线与摘要长度挡位（紧凑 / 标准 / 详细）偏好 |
+| `tool-governance-draft.json` | AI 起草摘要与精简描述时选用的模型路线、摘要长度挡位（紧凑 / 标准 / 详细）与生成语言（跟随原文 / English / 中文）偏好 |
 | `tool-governance-state.json` | 会话恢复的兜底状态缓存；仅在事件日志不可读时回退使用（最多 200 个主会话） |
 
 ## 提交约定

@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.4.1`（2026-12-09）整合 `v2.4.0` 后的全部真机复测修复（英文界面异步 `locale` 热切换、英文版全视图排版、浅色三级文字 WCAG AA 对比度、策略/精简/按需目录视觉对齐与美学精修）、`deferLoading` 源码勘误与 10 场 `deepseek-flash` 真机实测（17/17 解锁无缓存击穿，关闭双轨改造），以及 `scripts/measure-usage.mjs` 两处观测缺陷修复（按 `agentPreset` 过滤 `configuredCount`、支持 `--preset` / `--baseline` 与按 `sourceHash` 历史反查 `savedDescChars`）；四轮独立只读 Review 均 0 高 / 0 中收口，350/350 自动化测试与 `npm run check:counts` 通过，详见 `docs/handoffs/2026-12-08-live-verification-and-polish.md`。此前 v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.4.1`（2026-12-09，`a2b7c72`）已发布；其后已完成 **v2.5 AI 生成语言选项**（`055588c`，F01–F05：`source` 跟随原文 / `en` / `zh` 统一语言偏好、摘要挡位 `14/30/90` 一视同仁、主导语言自动判定、中英双套按需目录与 `tg_load_tools` 模板、`measure-usage` 英文目录兼容、设置页共享语言下拉与估算 token 展示），经独立只读 Review 闭环修复，355/355 自动化测试与 `npm run check:counts` 通过（已提交本地 `main`，暂未推送与发版），详见 `docs/handoffs/2026-12-09-v2.5-draft-language-option.md`。此前 v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -30,7 +30,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（350 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（355 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -57,6 +57,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.1
 | --- | --- |
 | 了解项目定位、安装与配置概览 | `README.md` |
 | 核对需求规格、边界与验收条件 | `docs/spec.md` |
+| 核对 v2.5.0 AI 生成语言选项独立规格与已归档清单（F01–F05） | `docs/product-specs/v2.5-draft-language-option.md`、`docs/exec-plans/completed/2026-12-09-v2.5-draft-language-feature_list.json` |
 | 核对 v2.1.0 精简常驻工具定义独立规格 | `docs/product-specs/v2.1-slim-resident-tools.md` |
 | 核对 v2.1.0 已归档验收清单（F01–F07） | `docs/exec-plans/completed/2026-12-07-v2.1.0-feature_list.json` |
 | 核对 v2.0.0 稀疏模型性能与质量可观测独立规格 | `docs/product-specs/v2.0-sparse-model-performance.md` |
@@ -73,7 +74,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.4.1
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-08-live-verification-and-polish.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-09-v2.5-draft-language-option.md` |
 | 更早的交接记录（v1.0.1–v2.4.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |

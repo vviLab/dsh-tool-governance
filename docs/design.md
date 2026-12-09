@@ -58,7 +58,7 @@
 
 ### 4.1 分簇与摘要三级回退
 
-- **内置簇与导语**：`src/core/clusters.js` 维护 11 个内置簇及其默认场景导语（`BASE_CLUSTERS`、`clusterHintOf()`）[src/core/clusters.js#L10-L113]。`catalogText()` 在目录头部声明 `names`（单批最多 20 项）与 `clusters`（整簇展开不受 20 项上限约束）的选用策略，并在每个簇头渲染导语 [src/core/policy.js#L293-L338]。
+- **内置簇与导语**：`src/core/clusters.js` 维护 11 个内置簇及其默认中英双语展示名与场景导语（`BASE_CLUSTERS`、`clusterNameOf()`、`clusterHintOf()`）。`resolveCatalogLanguage()` 按 `language` 配置（`source` / `en` / `zh`）判定目录框架语言（`source` 下按当前预设被折叠工具原文主导语言自动判定：英文占比 `>= 50%` 用英文框架，否则中文）；`catalogText()` 与 `createLoaderTool()` 均提供中英双套模板（区分 native / PTC），会话附着时冻结 `state.draftLanguage` 并在预设切换时同步重置 `state.catalogLanguage` 与加载器定义。
 - **摘要三级解析**：`summaryFor()` 按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验命中）→ 确定性边界截断规则（`summarize()`）」逐级回退 [src/core/policy.js#L240-L293]。
 - **按簇联合起草与三挡长度控制**：`src/core/summaries.js` 定义 `compact`（14 字以内）/ `standard`（30 字以内）/ `detailed`（90 字以内）三挡 `LENGTH_TIERS` 与对应的 `maxTokens`、单批上限 [src/core/summaries.js#L33-L77]。`POST /summaries/draft` 按簇分组组织提示词并可选回填候选簇导语（≤ 80 码点）；若推理模型返回空正文，自动以 `reasoningEffort: off` 重试一次 [src/index.js#L560-L674]。
 
@@ -95,7 +95,7 @@
 | `tool-governance.json` | `1` | 写前备份 `.bak`（原子复制）、临时文件 + 原子重命名；文件不存在为未初始化零干预态；运行期文件不可读、损坏或 `schemaVersion` 过新时，若已采纳过有效策略则保留旧掩码而非 fail-open [src/core/config.js#L176-L330] [src/index.js#L485-L503] |
 | `tool-governance-summaries.json` | `1` | 存储可选 `entries`（≤ 120 码点）与 `clusters`（≤ 80 码点）；部分更新合并、损坏降级为空表且不覆写原文件 [src/core/summaries.js#L221-L353] |
 | `tool-governance-slim.json` | `1` | 存储 `slim` 常驻工具精简顶层描述、可调上限 `maxLength`（默认 400，范围 80–1200）及规范化原文 SHA-256 指纹 `sourceHash`；坏文件降级为空不覆写 [src/core/slim.js] |
-| `tool-governance-draft.json` | `1` | 持久化摘要起草模型路线与长度挡位；缺失或未知挡位回落 `standard` 并记告警 [src/core/draft.js#L61-L153] |
+| `tool-governance-draft.json` | `1` | 持久化起草模型路线、摘要长度挡位（默认 `standard`）与生成语言（`source` / `en` / `zh`，默认 `source`）；三项互不覆盖，缺失或未知值回落默认并记告警，全默认时删除文件 [src/core/draft.js] |
 | `tool-governance-state.json` | 无（`{ [sessionId]: string[] }`） | 仅记录主会话装载集合（跳过子代理落盘），最多保留 200 个会话；串行化原子写入并执行目录 `fsync` [src/index.js#L920-L970] |
 
 **设计要点**：冷启动期若 `tool-governance.json` 不存在，Host 跳过自动会话扫描与 Preset 预热，`GET /state` 返回轻量未初始化快照，降低未配置用户的启动开销 [src/index.js#L1535-L1574]。
@@ -140,13 +140,14 @@
 | `GET / PUT /api/plugins/tool-governance/slim-descriptions` | `src/index.js` | 读取或部分更新精简常驻顶层描述与可调上限 `maxLength`（自动写入原文 SHA-256） |
 | `POST /api/plugins/tool-governance/slim-descriptions/draft` | `src/index.js` | 按批调用已配置模型路线起草精简顶层描述（不自动写盘） |
 | `PUT /api/plugins/tool-governance/draft-tier` | `src/index.js` | 持久化摘要起草长度挡位（`compact` / `standard` / `detailed`） |
+| `PUT /api/plugins/tool-governance/draft-language` | `src/index.js` | 持久化 AI 生成与目录框架语言偏好（`source` / `en` / `zh`，与路线和挡位独立） |
 | `PUT /api/plugins/tool-governance/draft-route` | `src/index.js` | 校验并持久化摘要起草模型路线（支持 `reset` 回落） |
 | `POST /api/plugins/tool-governance/summaries/draft` | `src/index.js` | 按簇分批调用模型联合起草工具摘要与可选簇导语 |
 | `POST /api/plugins/tool-governance/initialize` | `src/index.js` | 初始化向导单次原子写盘全部预设策略并重算活动 Agent |
 | `POST /api/plugins/tool-governance/rescan` | `src/index.js` | 强制重新扫描历史会话日志并刷新频次统计 |
 | `PUT /api/plugins/tool-governance/presets/:id` | `src/index.js` | 校验并保存单个 Preset 策略，触发活动 Agent 掩码重算 |
 | `POST /api/plugins/tool-governance/presets/:id/clean-stale` | `src/index.js` | 清理已消失 Preset 或失效工具条目（仅在作用域视图完整时允许） |
-| 核心策略与目录生成 | `src/core/policy.js#L77-L559` | `governanceSets`、`presetOnlySets`、`catalogText`、`expandLoadRequest`、`hiddenStaticSections` |
+| 核心策略与目录生成 | `src/core/policy.js` | `governanceSets`、`presetOnlySets`、`resolveCatalogLanguage`、`catalogText`、`expandLoadRequest`、`hiddenStaticSections` |
 | 客户端设置页组件 | `src/client.js` | 初始化向导、单行紧凑配置栏、策略配置/按簇摘要/数据统计视图 |
 
 ### 修订记录

@@ -2,7 +2,7 @@
 
 <!-- 当后续新 Handoff 接棒时，在紧邻标题下方替换为：> 当前状态：已由 `docs/handoffs/YYYY-MM-DD-<新主题>.md` 接棒 -->
 
-> 当前状态：已补齐 `scripts/measure-usage.mjs` 两处观测缺陷修复（按 `agentPreset` 过滤 `configuredCount`、支持 `--preset`/`--baseline` 与按 `sourceHash` 历史反查 `savedDescChars`）并经第四轮独立只读 Review（0 高 / 0 中，5 项低优建议顺手全清）；自动化测试 **350/350 通过**，`npm run check:counts` 无差异；本轮升版发布 `v2.4.1` 并推送 `main` 触发自动 Release。
+> 当前状态：已由 `docs/handoffs/2026-12-09-v2.5-draft-language-option.md` 接棒
 
 ## 1. 本轮实际完成
 
