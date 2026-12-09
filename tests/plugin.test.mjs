@@ -4870,3 +4870,58 @@ test('PUT /draft-language persists preference, drives drafting prompts, and free
     host.dispose();
   }
 });
+
+test('uninstalling a plugin drops its unconfigured tools from /state and marks configured ones stale without restart', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { plugin_configured: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx);
+    const toolsSvc = host.ctx.get('tools');
+    const offEphemeral = toolsSvc.register({
+      name: 'plugin_ephemeral',
+      description: 'Tool registered by a removable plugin',
+    });
+    const offConfigured = toolsSvc.register({
+      name: 'plugin_configured',
+      description: 'Configured tool registered by a removable plugin',
+    });
+
+    const getState = async () => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+      assert.equal(res.status, 200);
+      return JSON.parse(res.body).presets.find(p => p.id === 'standard');
+    };
+
+    // Simulate an active Agent with a still-installed deferred tool (`workflow`)
+    // before uninstalling the plugin: `workflow` must stay live while removed
+    // plugin tools vanish or turn stale.
+    const liveAgent = await host.createAgentAsync('live-during-uninstall');
+    assert.ok(liveAgent);
+
+    const before = await getState();
+    assert.equal(before.rows.find(r => r.name === 'plugin_ephemeral')?.stale, false);
+    assert.equal(before.rows.find(r => r.name === 'plugin_configured')?.stale, false);
+    assert.equal(before.rows.find(r => r.name === 'workflow')?.stale, false);
+
+    // Simulate uninstalling the plugin in a running DSH instance.
+    offEphemeral();
+    offConfigured();
+
+    const after = await getState();
+    assert.equal(after.rows.find(r => r.name === 'plugin_ephemeral'), undefined, 'unconfigured removed tool must vanish from warm cache and /state');
+    assert.equal(after.rows.find(r => r.name === 'plugin_configured')?.stale, true, 'configured removed tool must be marked stale immediately');
+    assert.equal(after.rows.find(r => r.name === 'workflow')?.stale, false, 'still-installed deferred tool must remain live');
+  } finally {
+    host.dispose();
+  }
+});

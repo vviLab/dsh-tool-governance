@@ -473,33 +473,72 @@ export function apply(ctx, config = {}) {
           // authoritative Agent view while the lease was being acquired, and
           // that entry must not be replaced by this narrower scope result.
           const latest = warm.get(presetId);
-          const presetNames = new Set([...(latest?.presetNames ?? []), ...global, ...(scoped ?? [])]);
-          const own = new Set([...presetNames].filter(item => !global.has(item)));
           const scopedReliable = !(scoped !== undefined && scoped.size === 1 && scoped.has(RESERVED_TOOL));
+          const liveAgentNames = new Set();
+          const liveAgentToolMap = new Map();
+          for (const state of agentsOfPreset(presetId)) {
+            try {
+              const defs = definitionsIn(tools, state.agent);
+              const shadowed = state.shadowedNames;
+              const unwrapped = defs.map(def => (shadowed?.has(def?.name) ? unwrapOrigin(def) : def));
+              for (const row of describeTools(unwrapped).tools) {
+                liveAgentNames.add(row.name);
+                if (!liveAgentToolMap.has(row.name)) liveAgentToolMap.set(row.name, row);
+              }
+            } catch {
+              // Disposed Agent contributes nothing.
+            }
+          }
+          // When the preset scope lease returned a complete, reliable view,
+          // rebuild the cached sets from live reality (global + scoped + live
+          // agent views) so tools from uninstalled plugins are pruned instead
+          // of lingering forever in a monotonic union. Only fall back to
+          // merging `latest` when the lease view is incomplete or narrowed.
+          const authoritativeScope = scopeComplete === true && scopedReliable === true && scoped !== undefined;
+          const presetNames = authoritativeScope
+            ? new Set([...global, ...scoped, ...liveAgentNames])
+            : new Set([...(latest?.presetNames ?? []), ...global, ...(scoped ?? [])]);
+          const own = new Set([...presetNames].filter(item => !global.has(item)));
           // A cached entry that already holds an Agent view stays reliable even
           // when this narrower lease no longer shows the tools.
-          const reliable = latest?.reliable === true || scopedReliable;
-          const isPtc = latest?.isPtc === true || scopedIsPtc;
-          const mergedMap = new Map([...(latest?.toolMap ?? []), ...toolMap]);
+          const reliable = authoritativeScope || latest?.reliable === true || scopedReliable;
+          const isPtc = latest?.isPtc === true || scopedIsPtc || agentsOfPreset(presetId).some(state => state.view === 'ptc');
+          const mergedMap = authoritativeScope ? new Map() : new Map(latest?.toolMap ?? []);
+          if (authoritativeScope) {
+            for (const [name, row] of liveAgentToolMap) mergedMap.set(name, row);
+            for (const [name, row] of toolMap) mergedMap.set(name, row);
+            for (const [name, row] of latest?.toolMap ?? []) {
+              if (presetNames.has(name) && !mergedMap.has(name)) mergedMap.set(name, row);
+            }
+          } else {
+            for (const [name, row] of toolMap) mergedMap.set(name, row);
+          }
           // The lease view is the only account of what the *preset scope* owns;
           // an Agent view also carries that Agent's own-layer registrations.
           // Keep it apart so the panel can tell an own-layer exemption from a
           // preset-provided tool.
-          const scopeNames = new Set([...(latest?.scopeNames ?? []), ...(scoped ?? global)]);
-          const mergedScopeDefs = new Map(latest?.scopeDefs ?? []);
-          if (scopedReliable && scopeDefs !== undefined) {
-            for (const [defName, def] of scopeDefs) mergedScopeDefs.set(defName, def);
+          const scopeNames = authoritativeScope
+            ? new Set(scoped)
+            : new Set([...(latest?.scopeNames ?? []), ...(scoped ?? global)]);
+          let nextScopeDefs;
+          if (authoritativeScope) {
+            nextScopeDefs = scopeDefs;
+          } else {
+            const mergedScopeDefs = new Map(latest?.scopeDefs ?? []);
+            if (scopedReliable && scopeDefs !== undefined) {
+              for (const [defName, def] of scopeDefs) mergedScopeDefs.set(defName, def);
+            }
+            nextScopeDefs = mergedScopeDefs.size > 0 ? mergedScopeDefs : latest?.scopeDefs;
           }
-          const nextScopeDefs = mergedScopeDefs.size > 0 ? mergedScopeDefs : latest?.scopeDefs;
           warm.set(presetId, { presetNames, globalNames: global, own, reliable, isPtc, toolMap: mergedMap, scopeNames, scopeDefs: nextScopeDefs, scopeComplete: latest?.scopeComplete === true || scopeComplete, source: latest?.source === 'agent' ? 'agent' : 'scope' });
         } finally {
           await lease?.[Symbol.asyncDispose]?.();
         }
       } catch (error) {
-        // No declarative preset (a single-agent deployment): the global view
-        // is the whole preset view. An entry seeded from an Agent already
-        // describes the preset better than the unscoped view does.
-        if (warm.get(presetId) !== undefined) return;
+        // No declarative preset (a single-agent deployment): rebuild from the
+        // live global view plus any active Agent's live view so uninstalled
+        // plugin tools are pruned even after an earlier Agent seeded `warm`.
+        const latest = warm.get(presetId);
         const global = globalNames() ?? new Set();
         const toolMap = new Map();
         try {
@@ -509,7 +548,32 @@ export function apply(ctx, config = {}) {
         } catch {
           // An unreadable global view leaves the map empty; the scan retries later.
         }
-        warm.set(presetId, { presetNames: new Set(global), globalNames: global, own: new Set(), reliable: true, isPtc: isPtcRoot(tools, undefined), toolMap, scopeNames: new Set(global), scopeComplete: false, source: 'scope' });
+        const liveAgentNames = new Set();
+        for (const state of agentsOfPreset(presetId)) {
+          try {
+            const defs = definitionsIn(tools, state.agent);
+            const shadowed = state.shadowedNames;
+            const unwrapped = defs.map(def => (shadowed?.has(def?.name) ? unwrapOrigin(def) : def));
+            for (const row of describeTools(unwrapped).tools) {
+              liveAgentNames.add(row.name);
+              if (!toolMap.has(row.name)) toolMap.set(row.name, row);
+            }
+          } catch {
+            // Disposed Agent contributes nothing.
+          }
+        }
+        const presetNames = new Set([...global, ...liveAgentNames]);
+        warm.set(presetId, {
+          presetNames,
+          globalNames: global,
+          own: new Set([...presetNames].filter(item => !global.has(item))),
+          reliable: true,
+          isPtc: latest?.isPtc === true || isPtcRoot(tools, undefined) || agentsOfPreset(presetId).some(state => state.view === 'ptc'),
+          toolMap,
+          scopeNames: new Set(global),
+          scopeComplete: false,
+          source: latest?.source === 'agent' ? 'agent' : 'scope',
+        });
         logger(`preset scope probe failed for ${presetId}: ${error?.message ?? error}`);
       } finally {
         warming.delete(presetId);

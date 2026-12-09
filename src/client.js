@@ -148,6 +148,7 @@ window.__ModuleLoader__.load({
       "{p0}（{p1}）": "{p0} ({p1})",
       "（{p0}）": " ({p0})",
       "清理失效（{p0}）": "Clean up stale ({p0})",
+      "从配置中移除已卸载插件残留的失效条目：{p0}": "Remove stale entries left over from uninstalled plugins: {p0}",
       "工具名；右侧标签标注豁免 / 自管": "Tool name; the badges to the right mark exempt / preset-managed tools",
       "工具": "Tool",
       "工具定义字符数：常驻时计入首轮上下文，数值越大越占预算": "Tool definition size: charged to the first turn while resident, so larger numbers cost more budget",
@@ -1338,6 +1339,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0}
 .dsh-tg-toolbar .dsh-tg-btn{padding:4px 8px;flex-shrink:0;white-space:nowrap}
 .dsh-tg-toolbar .dsh-tg-select{flex-shrink:0;max-width:168px;height:26px;padding:3px 6px;white-space:nowrap}
+.dsh-tg-toolbar > .dsh-tg-tip-wrap{flex-shrink:0}
 
 .dsh-tg-search-wrap{position:relative;flex:1 1 100px;min-width:96px;display:flex;align-items:center}
 .dsh-tg-search-input{width:100%;padding-right:24px}
@@ -1367,8 +1369,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-cluster-hint-inline{padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;align-items:center;gap:8px;font-size:11px;flex-wrap:wrap}
 .dsh-tg-cluster-hint-inline .dsh-tg-input{flex:1 1 180px;height:26px;padding:2px 8px}
 .dsh-tg-cluster-list{display:flex;flex-direction:column;gap:8px}
-.dsh-tg-cluster{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;overflow:hidden}
-.dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));flex-wrap:wrap}
+.dsh-tg-cluster{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;overflow:visible}
+.dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));flex-wrap:wrap;border-radius:7px 7px 0 0}
+.dsh-tg-cluster-head:only-child,.dsh-tg-cluster.is-collapsed .dsh-tg-cluster-head{border-radius:7px}
+.dsh-tg-cluster > :last-child{border-bottom-left-radius:7px;border-bottom-right-radius:7px}
 .dsh-tg-cluster-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:2px 4px;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
 @media (hover:hover){.dsh-tg-cluster-toggle:hover{color:var(--dsw-alias-brand-primary,#0969da)}}
 .dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 48px 46px 76px 206px;align-items:center;gap:6px 6px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
@@ -1376,10 +1380,24 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-tool-head{position:sticky;top:0;z-index:16;border:none;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-1,#fff);padding-top:4px;padding-bottom:6px;border-radius:0;box-shadow:none}
 @media (hover:hover){.dsh-tg-tool-head:hover{background:var(--dsw-alias-bg-layer-1,#fff)}}
 .dsh-tg-col-head{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));white-space:nowrap;cursor:help;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.dsh-tg-tool-name-cell{display:flex;align-items:center;gap:6px;min-width:0}
+.dsh-tg-tool-name-cell{display:flex;align-items:center;gap:6px;min-width:0;overflow:visible}
 .dsh-tg-tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0}
-.dsh-tg-tool-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:3px;min-width:0;overflow:hidden}
+.dsh-tg-tool-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:3px;min-width:0;overflow:visible}
 .dsh-tg-tool-badges > *{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-tg-tool-badges > .dsh-tg-tip-wrap{overflow:visible}
+.dsh-tg-tip-wrap{position:relative;display:inline-flex;align-items:center;min-width:0;max-width:100%}
+.dsh-tg-tip-wrap.is-name{flex:0 1 auto}
+.dsh-tg-tip-trigger{cursor:help;outline:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-tg-tip-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:1px;border-radius:4px}
+.dsh-tg-popover{position:absolute;bottom:calc(100% + 6px);right:0;z-index:40;width:max-content;max-width:260px;padding:7px 9px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.28));font-size:11px;line-height:1.45;font-weight:400;text-align:left;white-space:normal;word-break:break-word;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(2px);transition:opacity .08s ease,transform .08s ease}
+.dsh-tg-tip-wrap.is-left > .dsh-tg-popover{left:0;right:auto}
+.dsh-tg-tip-wrap.is-below > .dsh-tg-popover{top:calc(100% + 6px);bottom:auto;transform:translateY(-2px)}
+@media (hover:hover){.dsh-tg-tip-wrap:hover > .dsh-tg-popover{opacity:1;visibility:visible;transform:translateY(0)}}
+.dsh-tg-tip-wrap:focus-within > .dsh-tg-popover{opacity:1;visibility:visible;transform:translateY(0)}
+.dsh-tg-popover-code{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));margin-bottom:2px}
+.dsh-tg-popover-title{display:block;font-weight:600;color:var(--dsw-alias-label-primary,#1f2328);margin-bottom:2px}
+.dsh-tg-popover-body{display:block;color:var(--dsw-alias-label-secondary,#57606a)}
+.dsh-tg-popover-warn{display:block;color:var(--dsh-tg-tone-warn,#b45309);margin-top:3px;font-weight:500}
 .dsh-tg-tool > .dsh-tg-num{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .dsh-tg-num{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-tg-seg{display:inline-flex;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;overflow:hidden;justify-self:end}
@@ -1531,6 +1549,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
   .dsh-tg-scope-inline .dsh-tg-ghost-select:not(.is-stats){max-width:168px;font-size:11.5px;padding:3px 5px}
   .dsh-tg-scope-inline .dsh-tg-status-chip{padding:0 6px}
   .dsh-tg-toolbar{flex-wrap:wrap;overflow-x:visible}
+  .dsh-tg-toolbar .dsh-tg-popover{left:0;right:auto}
   .dsh-tg-slim-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 88px 60px 88px}
   .dsh-tg-sum-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 86px 104px}
   .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 44px 42px 68px 204px}
@@ -1543,6 +1562,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
   .dsh-tg-tool > .dsh-tg-tool-name-cell,.dsh-tg-slim-row > .dsh-tg-tool-name,.dsh-tg-sum-row > .dsh-tg-tool-name{grid-column:1 / -1}
   .dsh-tg-tool > .dsh-tg-num,.dsh-tg-slim-row > .dsh-tg-num,.dsh-tg-sum-row > .dsh-tg-num{justify-self:start;text-align:left}
   .dsh-tg-tool > .dsh-tg-tool-badges{justify-content:flex-start;flex-wrap:wrap}
+  .dsh-tg-tool > .dsh-tg-tool-badges .dsh-tg-popover{left:0;right:auto}
   .dsh-tg-tool > *:last-child,.dsh-tg-slim-row > *:last-child,.dsh-tg-sum-row > *:last-child{grid-column:1 / -1;justify-self:start}
   /* A grid header cannot line up with stacked rows — it would scatter the
      labels onto alternating lines or one label per line. Collapse it into a
@@ -2556,7 +2576,8 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       const savedMetrics = draftMetrics(rows)
       const liveMetrics = draftMetrics(rows, draft?.tools)
       const deferredSaved = deferredRowsOf(rows)
-      const staleCount = rows.filter(row => row.stale).length
+      const staleRows = rows.filter(row => row.stale)
+      const staleCount = staleRows.length
       const activeSummaryDirty = preset !== undefined && summaryDirtyByPreset[preset.id] === true
       const inSummaryView = draft?.mode === 'governance' && subTab === 'summaries'
       // Go through the projection, not `presetOnlyBlocked()` directly: the two
@@ -2579,7 +2600,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         }
       }
       const visibleRows = rows.filter(row => {
-        if (row.reserved) return false
+        if (row.reserved || row.stale) return false
         if (filter === 'configured') {
           if (!row.configured && !(row.name in (draft?.tools ?? {}))) return false
         } else if (filter !== 'all' && draftStateOf(row) !== filter) return false
@@ -2877,7 +2898,20 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 },
               }, t("全设为常驻")),
               staleCount > 0
-                ? h('button', { type: 'button', className: btnClass(), disabled: busy, onClick: () => void cleanStale() }, t("清理失效（{p0}）", { p0: staleCount }))
+                ? h('span', { className: 'dsh-tg-tip-wrap is-below' },
+                    h('button', {
+                      type: 'button',
+                      className: btnClass(),
+                      disabled: busy,
+                      onClick: () => void cleanStale(),
+                    }, t("清理失效（{p0}）", { p0: staleCount })),
+                    h('span', { className: 'dsh-tg-popover', role: 'tooltip' },
+                      h('span', { className: 'dsh-tg-popover-body' },
+                        t("从配置中移除已卸载插件残留的失效条目：{p0}", {
+                          p0: staleRows.slice(0, 8).map(row => row.name).join(', ') + (staleRows.length > 8 ? ` (+${staleRows.length - 8})` : ''),
+                        })),
+                    ),
+                  )
                 : null,
             ),
             h('div', { className: 'dsh-tg-tool dsh-tg-tool-head' },
@@ -2916,7 +2950,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                     const editable = cluster.tools.filter(item => !item.reserved && !item.exempt && !item.conflictLoader && !item.upstream)
                     const states = new Set(editable.map(item => draftStateOf(item)))
                     const clusterState = states.size === 1 ? [...states][0] : undefined
-                    return h('div', { key: cluster.id, className: 'dsh-tg-cluster' },
+                    return h('div', { key: cluster.id, className: isCollapsed ? 'dsh-tg-cluster is-collapsed' : 'dsh-tg-cluster' },
                       h('div', { className: 'dsh-tg-cluster-head' },
                         h('button', {
                           type: 'button',
@@ -2963,11 +2997,40 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                         // cannot attribute to any one conversation, so it is not
                         // rendered; stale rows are surfaced by the 清理失效（N）
                         // button above instead of a per-row badge.
+                        const configuredResidentMismatch = item.configuredState === 'deferred' || item.configuredState === 'disabled' || item.configuredState === 'slim'
+                        const residentNotice = item.exempt
+                          ? {
+                              title: item.presetManaged ? t("预设自管，实际常驻") : t("自有层，实际常驻"),
+                              reason: item.exemptReason || (item.presetManaged ? t("预设自管，实际常驻") : t("豁免：注册在 agent 自有层，不受本插件治理")),
+                              warn: configuredResidentMismatch ? t("已保存配置对该工具不生效，当前会话实际常驻") : null,
+                            }
+                          : item.conflictLoader
+                            ? {
+                                title: t("防死锁保护，实际常驻"),
+                                reason: t("同类加载器由插件保护常驻，避免折叠后自锁死"),
+                                warn: configuredResidentMismatch ? t("已保存配置对该工具不生效，当前会话实际常驻") : null,
+                              }
+                            : null
+                        const renderResidentPopover = (includeName = false) => h('span', { className: 'dsh-tg-popover', role: 'tooltip' },
+                          includeName ? h('span', { className: 'dsh-tg-popover-code' }, item.name) : null,
+                          h('span', { className: 'dsh-tg-popover-title' }, residentNotice.title),
+                          residentNotice.reason && residentNotice.reason !== residentNotice.title
+                            ? h('span', { className: 'dsh-tg-popover-body' }, residentNotice.reason)
+                            : null,
+                          residentNotice.warn
+                            ? h('span', { className: 'dsh-tg-popover-warn' }, residentNotice.warn)
+                            : null,
+                        )
                         if (item.exempt) {
-                          const exemptTitle = item.exemptReason || (item.presetManaged ? t("预设自管，实际常驻") : t("豁免：注册在 agent 自有层，不受本插件治理"))
-                          badges.push(h('span', { key: 'exempt', style: styles.badge(TOKEN.ok), title: exemptTitle }, item.presetManaged ? t("预设自管") : t("豁免")))
+                          badges.push(h('span', { key: 'exempt', className: 'dsh-tg-tip-wrap' },
+                            h('span', { className: 'dsh-tg-tip-trigger', tabIndex: 0, style: styles.badge(TOKEN.ok) }, item.presetManaged ? t("预设自管") : t("豁免")),
+                            renderResidentPopover(),
+                          ))
                         } else if (item.conflictLoader) {
-                          badges.push(h('span', { key: 'conflict-loader', style: styles.badge(TOKEN.warn), title: t("同类加载器由插件保护常驻，避免折叠后自锁死") }, t("保护")))
+                          badges.push(h('span', { key: 'conflict-loader', className: 'dsh-tg-tip-wrap' },
+                            h('span', { className: 'dsh-tg-tip-trigger', tabIndex: 0, style: styles.badge(TOKEN.warn) }, t("保护")),
+                            renderResidentPopover(),
+                          ))
                         }
                         if (item.upstream) badges.push(h('span', { key: 'upstream', style: styles.badge(TOKEN.warn), title: t("自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理") }, t("自管")))
                         const slimEligibleRow = item.stale !== true && item.slimEligible === true
@@ -3001,21 +3064,19 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                         const effectiveChars = current === 'slim' && slimReady && typeof item.slimSavedChars === 'number'
                           ? Math.max(0, item.chars - item.slimSavedChars)
                           : item.chars
-                        const inlineConfiguredNote = (item.configuredState === 'deferred' || item.configuredState === 'disabled' || item.configuredState === 'slim')
-                          ? (item.exempt
-                              ? (item.presetManaged ? t("预设自管，实际常驻") : t("自有层，实际常驻"))
-                              : (item.conflictLoader ? t("防死锁保护，实际常驻") : null))
-                          : null
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
                           h('div', { className: 'dsh-tg-tool-name-cell' },
-                            h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
-                            inlineConfiguredNote
-                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("已保存配置对该工具不生效，当前会话实际常驻") }, inlineConfiguredNote)
-                              : item.slimStatus === 'stale'
-                                ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("上游原描述已变更，已回退原版") }, t("精简已陈旧"))
-                                : showRecommendSlim
-                                  ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: t("顶层描述 {p0} 字（≥ {p1}），可前往「精简描述」优化", { p0: item.descriptionChars, p1: recommendMin }) }, t("可精简"))
-                                  : null,
+                            residentNotice
+                              ? h('span', { className: 'dsh-tg-tip-wrap is-name is-left' },
+                                  h('span', { className: 'dsh-tg-tool-name dsh-tg-tip-trigger', tabIndex: 0 }, item.name),
+                                  renderResidentPopover(true),
+                                )
+                              : h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                            item.slimStatus === 'stale'
+                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("上游原描述已变更，已回退原版") }, t("精简已陈旧"))
+                              : showRecommendSlim
+                                ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: t("顶层描述 {p0} 字（≥ {p1}），可前往「精简描述」优化", { p0: item.descriptionChars, p1: recommendMin }) }, t("可精简"))
+                                : null,
                           ),
                           h('span', {
                             className: 'dsh-tg-num',

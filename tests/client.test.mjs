@@ -1526,7 +1526,17 @@ test('the status column renders only 豁免 and 自管, never session-level load
   });
 
   const badgeCells = collect(element, node => node.props?.className === 'dsh-tg-tool-badges');
-  assert.deepEqual(badgeCells.map(textOf), ['', '', '自管', '豁免']);
+  // Stale rows (e.g. `gone`) are hidden from the active tool list; only live
+  // rows remain (`read_pdf`, `univer_sheet`, `own_tool`).
+  assert.equal(badgeCells.length, 3);
+  assert.equal(textOf(badgeCells[0]), '');
+  assert.equal(textOf(badgeCells[1]), '自管');
+  const exemptTrigger = collect(badgeCells[2], node => node.props?.className === 'dsh-tg-tip-trigger')[0];
+  const exemptPopover = collect(badgeCells[2], node => node.props?.role === 'tooltip')[0];
+  assert.equal(textOf(exemptTrigger), '豁免');
+  assert.ok(textOf(exemptPopover).includes('自有层，实际常驻'));
+  assert.ok(textOf(exemptPopover).includes('豁免：注册在 agent 自有层，不受本插件治理'));
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-tool-name' && textOf(node) === 'gone').length, 0);
   assert.equal(collect(element, node => textOf(node) === '已加载').length, 0);
   assert.equal(collect(element, node => textOf(node) === '已失效').length, 0);
 
@@ -1536,8 +1546,9 @@ test('the status column renders only 豁免 and 自管, never session-level load
     heads.find(node => textOf(node) === '状态').props.title,
     '豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行',
   );
-  // The stale row stays discoverable through the bulk action and its count.
+  // The stale row stays discoverable through the bulk action, its count, and its hover popover.
   assert.ok(textOf(element).includes('清理失效（1）'));
+  assert.ok(textOf(element).includes('gone'));
 });
 
 /**
@@ -3210,17 +3221,16 @@ test('Proposal A review regressions: single slim save preserves dirty policy dra
   };
 
   const requests = [];
-  let ghostSlimDisabled = false;
+  let ghostHiddenInList = false;
   let dirtyPreservedAfterSingleSave = false;
 
   await renderPanel(statePayload, [
-    // Step 1: verify stale row disables slim; mark tool_0 and tool_1 as slim in draft
+    // Step 1: verify stale row is hidden from the tool list; mark tool_0 and tool_1 as slim in draft
     tree => {
       const ghostSeg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'ghost_tool 策略')[0];
-      if (!ghostSeg) return false;
-      const ghostSlimBtn = collect(ghostSeg.type(ghostSeg.props), n => n.type === 'button' && textOf(n) === '精简')[0];
-      ghostSlimDisabled = ghostSlimBtn.props.disabled === true;
+      ghostHiddenInList = ghostSeg === undefined;
       const t0Seg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'tool_0 策略')[0];
+      if (!t0Seg) return false;
       t0Seg.props.onChange('slim');
       return true;
     },
@@ -3275,7 +3285,7 @@ test('Proposal A review regressions: single slim save preserves dirty policy dra
     },
   ], {}, requests);
 
-  assert.equal(ghostSlimDisabled, true, 'stale tool row must disable slim option');
+  assert.equal(ghostHiddenInList, true, 'stale tool row must be hidden from the active tool list');
   assert.equal(dirtyPreservedAfterSingleSave, true, 'saving a single slim description must preserve unsaved policy draft');
 
   const draftPosts = requests.filter(r => r.method === 'POST' && r.url.endsWith('/slim-descriptions/draft'));
@@ -3332,8 +3342,16 @@ test('presetManaged exempt rows render 预设自管 badge and inline hint when c
 
   const badgeCells = collect(element, node => node.props?.className === 'dsh-tg-tool-badges');
   const nameCells = collect(element, node => node.props?.className === 'dsh-tg-tool-name-cell');
-  assert.equal(textOf(badgeCells[0]), '预设自管');
-  assert.ok(textOf(nameCells[0]).includes('预设自管，实际常驻'));
+  const badgeTrigger = collect(badgeCells[0], node => node.props?.className === 'dsh-tg-tip-trigger')[0];
+  const badgePopover = collect(badgeCells[0], node => node.props?.role === 'tooltip')[0];
+  const nameTrigger = collect(nameCells[0], node => node.props?.className === 'dsh-tg-tool-name dsh-tg-tip-trigger')[0];
+  const namePopover = collect(nameCells[0], node => node.props?.role === 'tooltip')[0];
+  assert.equal(textOf(badgeTrigger), '预设自管');
+  assert.equal(textOf(nameTrigger), 'bash', 'tool name stays uncluttered without inline resident note');
+  assert.ok(textOf(badgePopover).includes('预设自管，实际常驻'));
+  assert.ok(textOf(badgePopover).includes('已保存配置对该工具不生效，当前会话实际常驻'));
+  assert.ok(textOf(namePopover).includes('bash'));
+  assert.ok(textOf(namePopover).includes('预设自管，实际常驻'));
 });
 
 test('recommendedPolicy keeps presets with recommendPassthrough=true at passthrough', () => {
