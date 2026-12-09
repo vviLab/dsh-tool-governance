@@ -568,6 +568,15 @@ window.__ModuleLoader__.load({
       "已改": "edited",
       "未填": "empty",
       "出厂": "factory",
+      "生成语言": "Draft language",
+      "跟随原文": "Match source",
+      "中文": "Chinese",
+      "AI 生成与目录框架使用的语言": "Language for AI drafting and catalog template",
+      "生成语言已改为「{p0}」。已存或出厂文案需重新起草才会切换语言，新会话目录将自动应用。": "Draft language set to \"{p0}\". Saved or factory entries keep their current text until re-drafted; new sessions will use the matching catalog template.",
+      "保存生成语言失败：{p0}": "Saving draft language failed: {p0}",
+      "约 {p0} tok": "~{p0} tok",
+      "按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考": "Estimated at 0.3 tok/char (ASCII) and 0.6 tok/char (non-ASCII); for reference only",
+      "目录预览（{p0} 字 · 约 {p1} tok）": "Catalog preview ({p0} chars · ~{p1} tok)",
     })
 
     const DICTIONARY_ZH = Object.fromEntries(Object.keys(DICTIONARY_EN).map(key => [key, key]))
@@ -1589,6 +1598,20 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       }),
     }
 
+    function estimateTokens(input) {
+      if (typeof input === 'string') {
+        let total = 0
+        for (const ch of input) {
+          total += ch.codePointAt(0) <= 0x7f ? 0.3 : 0.6
+        }
+        return Math.round(total)
+      }
+      if (typeof input === 'number' && Number.isFinite(input) && input > 0) {
+        return Math.round(input * 0.33)
+      }
+      return 0
+    }
+
     function formatChars(value) {
       if (!Number.isFinite(value)) return '—'
       // 万 is a Chinese magnitude unit: 1.8e4 reads "1.8 万" in zh. English has
@@ -1816,6 +1839,34 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
     function hasActiveTextSelection() {
       return typeof window !== 'undefined' && typeof window.getSelection === 'function'
         && String(window.getSelection() ?? '').length > 0
+    }
+
+    const draftLanguageLabels = () => ({
+      source: t("跟随原文"),
+      en: 'English',
+      zh: t("中文"),
+    })
+
+    function renderDraftLanguageSelect({ plan, routing, disabled, onChange, ariaLabel }) {
+      const labels = draftLanguageLabels()
+      const current = plan?.language === 'en' || plan?.language === 'zh' ? plan.language : 'source'
+      const options = Array.isArray(plan?.languages) && plan.languages.length > 0
+        ? plan.languages
+        : [{ id: 'source' }, { id: 'en' }, { id: 'zh' }]
+      return h('div', { className: 'dsh-tg-field-atom' },
+        h('span', null, t("生成语言")),
+        h('select', {
+          className: 'dsh-tg-select',
+          'data-draft-language': current,
+          value: current,
+          disabled: disabled || routing,
+          'aria-label': ariaLabel ?? t("AI 生成与目录框架使用的语言"),
+          title: t("选择即生效（精简描述与按需目录共用）"),
+          onChange,
+        },
+          options.map(item => h('option', { key: item.id, value: item.id }, labels[item.id] ?? item.id)),
+        ),
+      )
     }
 
     function renderDraftModelSelect({ plan, routing, disabled, onChange, ariaLabel }) {
@@ -2659,7 +2710,14 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         'aria-label': t("当前草稿指标"),
       },
         h('span', { className: 'dsh-tg-subnav-metrics-line' },
-          h('span', { className: 'dsh-tg-metric-item' }, t("常驻"), h('strong', null, t("{p0}字", { p0: formatChars(liveMetrics.residentChars) }))),
+          h('span', {
+            className: 'dsh-tg-metric-item',
+            title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+          },
+            t("常驻"),
+            h('strong', null, t("{p0}字", { p0: formatChars(liveMetrics.residentChars) })),
+            h('span', { style: styles.dim }, ` (${t("约 {p0} tok", { p0: formatChars(estimateTokens(liveMetrics.residentChars)) })})`),
+          ),
           deltaLabel !== '' ? h('span', { className: 'dsh-tg-kpi-delta' }, deltaLabel) : null,
           h('span', { className: 'dsh-tg-metric-item' }, t("· 节省"), h('strong', { className: liveMetrics.netSaving > 0 ? 'dsh-tg-metric-saving' : undefined }, `${Math.round(liveMetrics.netSaving * 100)}%`)),
         ),
@@ -3320,6 +3378,26 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         }
       }
 
+      const chooseSlimDraftLanguage = async event => {
+        const nextLang = event.target.value
+        setDraftRouting(true)
+        setMessage(undefined)
+        try {
+          const reply = await request('/draft-language', { method: 'PUT', body: JSON.stringify({ language: nextLang }) })
+          if (!alive.current) return
+          setDraftPlan(previous => ({ ...previous, ...(reply?.draft ?? { language: nextLang }) }))
+          const labels = draftLanguageLabels()
+          setMessage({
+            tone: 'ok',
+            text: t("生成语言已改为「{p0}」。已存或出厂文案需重新起草才会切换语言，新会话目录将自动应用。", { p0: labels[nextLang] ?? nextLang }),
+          })
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: t("保存生成语言失败：{p0}", { p0: String(error?.message ?? error) }) })
+        } finally {
+          if (alive.current) setDraftRouting(false)
+        }
+      }
+
       const slimDraftableRows = slimVisibleRows.filter(r => r.slimStatus !== 'ready')
       const slimView = h('div', {
         className: 'dsh-tg-pane',
@@ -3422,6 +3500,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               disabled: slimBusy || busy || summaryBusy,
               ariaLabel: t("精简描述起草使用的模型"),
               onChange: event => void chooseSlimDraftRoute(event),
+            }),
+            renderDraftLanguageSelect({
+              plan: draftPlan,
+              routing: draftRouting,
+              disabled: slimBusy || busy || summaryBusy,
+              onChange: event => void chooseSlimDraftLanguage(event),
             }),
             slimVisibleRows.length > 0
               ? h('div', { className: 'dsh-tg-field-atom' },
@@ -3867,7 +3951,10 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                             entry.dirty ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("含未保存草稿") }) : null)),
                         h('td', null, h('span', { className: 'dsh-tg-pill' }, modeLabels()[entry.stats.mode] ?? entry.stats.mode)),
                         h('td', { className: 'num' }, `${entry.stats.residentCount} / ${entry.stats.activeTotalCount}`),
-                        h('td', { className: 'num' }, formatChars(entry.stats.residentChars)),
+                        h('td', {
+                          className: 'num',
+                          title: `${t("约 {p0} tok", { p0: formatChars(estimateTokens(entry.stats.residentChars)) })} · ${t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考")}`,
+                        }, formatChars(entry.stats.residentChars)),
                         h('td', { className: 'num' }, entry.stats.catalogChars > 0 ? formatChars(entry.stats.catalogChars) : '—'),
                         h('td', { className: 'num' },
                           h('span', { className: 'dsh-tg-minibar' },
@@ -5077,6 +5164,31 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         }
       }, [effectivePlan.lengthTier, onPlanChange])
 
+      const chooseLanguage = useCallback(async event => {
+        const nextLang = event.target.value
+        if (nextLang === (effectivePlan.language ?? 'source')) return
+        setRouting(true)
+        setMessage(undefined)
+        try {
+          const data = await request('/draft-language', { method: 'PUT', body: JSON.stringify({ language: nextLang }) })
+          if (!alive.current) return
+          const merged = data?.draft ?? { language: nextLang }
+          setPlan(previous => ({ ...previous, ...merged }))
+          if (typeof onPlanChange === 'function') {
+            onPlanChange(previous => ({ ...previous, ...merged }))
+          }
+          const labels = draftLanguageLabels()
+          setMessage({
+            tone: 'ok',
+            text: t("生成语言已改为「{p0}」。已存或出厂文案需重新起草才会切换语言，新会话目录将自动应用。", { p0: labels[nextLang] ?? nextLang }),
+          })
+        } catch (error) {
+          if (alive.current) setMessage({ tone: 'error', text: t("保存生成语言失败：{p0}", { p0: String(error?.message ?? error) }) })
+        } finally {
+          if (alive.current) setRouting(false)
+        }
+      }, [effectivePlan.language, onPlanChange])
+
       // Dirty means "differs from what is stored", not "differs from the
       // factory text": an untouched override is already saved and must not
       // keep the save button enabled.
@@ -5479,13 +5591,24 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               ariaLabel: t("起草摘要使用的模型"),
               onChange: event => void chooseRoute(event),
             }),
+            renderDraftLanguageSelect({
+              plan: effectivePlan,
+              routing,
+              disabled: busy || drafting,
+              onChange: event => void chooseLanguage(event),
+            }),
             h('div', { className: 'dsh-tg-field-atom' },
               h('button', {
                 type: 'button',
                 className: 'dsh-tg-linkbtn',
                 'aria-expanded': previewOpen,
+                title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
                 onClick: () => setPreviewOpen(previous => !previous),
-              }, previewOpen ? t("收起预览") : t("目录预览（{p0} 字）", { p0: catalog?.chars ?? 0 })),
+              }, previewOpen
+                ? t("收起预览")
+                : (typeof catalog?.text === 'string' && catalog.text.length > 0
+                    ? t("目录预览（{p0} 字 · 约 {p1} tok）", { p0: catalog?.chars ?? 0, p1: estimateTokens(catalog.text) })
+                    : t("目录预览（{p0} 字）", { p0: catalog?.chars ?? 0 }))),
               visibleDeferredItems.length > 0
                 ? h(React.Fragment, null,
                     h('span', { className: 'dsh-tg-vsep', 'aria-hidden': true }),
@@ -5815,6 +5938,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         stateLabels,
         fallbackTiers,
         formatChars,
+        estimateTokens,
+        draftLanguageLabels,
+        renderDraftLanguageSelect,
         subagentScopes,
         subagentHints,
         modeHints,

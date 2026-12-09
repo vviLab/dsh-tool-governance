@@ -12,6 +12,7 @@ import {
   isForkedSubagent,
   isSubagent,
   presetOnlySets,
+  resolveCatalogLanguage,
   sectionsForTools,
   shouldGovernAgent,
   summarize,
@@ -536,4 +537,29 @@ test('presetOnlySets never denies an exempt own-layer name and does not count it
   assert.deepEqual([...sets.deny].sort(), ['read', 'workflow']);
   assert.deepEqual(sets.kept, ['bash']);
   assert.equal(sets.kept.includes('shadow_tool'), false);
+});
+
+test('resolveCatalogLanguage detects dominant source language and catalogText renders English templates', () => {
+  assert.equal(resolveCatalogLanguage('en', ['读取文件内容']), 'en');
+  assert.equal(resolveCatalogLanguage('zh', ['Read file contents']), 'zh');
+  assert.equal(resolveCatalogLanguage('source', ['Read file', 'Run shell', '搜索文件']), 'en');
+  assert.equal(resolveCatalogLanguage('source', ['读取文件内容', '执行本地命令', 'Read file']), 'zh');
+  assert.equal(resolveCatalogLanguage('source', []), 'en');
+
+  const enNative = catalogText({
+    clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list'] }],
+    summaries: { job_list: 'List running jobs' },
+    language: 'en',
+  });
+  assert.match(enNative, /^## On-Demand Tool Catalog\n/);
+  assert.match(enNative, /Background Jobs \[clusters: jobs\] \(inspect or kill jobs\): job_list — List running jobs/);
+  assert.match(enNative, /Unlocked tools can be called immediately/);
+
+  const enPtc = catalogText({
+    clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list'] }],
+    summaries: { job_list: 'List running jobs' },
+    ptc: true,
+    language: 'en',
+  });
+  assert.match(enPtc, /next run_code turn/);
 });

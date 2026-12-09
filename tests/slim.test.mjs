@@ -112,9 +112,12 @@ test('readSlimDescriptions degrades corrupt or future schemaVersion files withou
   assert.equal(readFileSync(future, 'utf8'), rawFuture);
 });
 
-test('validateSlimDescription and slimDraftPrompt honor code-point caps', () => {
+test('validateSlimDescription and slimDraftPrompt honor code-point caps and language modes', () => {
   assert.equal(validateSlimDescription('', 100), 'slim description must not be empty');
   assert.equal(validateSlimDescription('😀'.repeat(80), 80), null);
   assert.match(validateSlimDescription('😀'.repeat(81), 80), /exceeds maxLength/);
   assert.match(slimDraftPrompt(250), /不超过 250 个字符/);
+  assert.match(slimDraftPrompt(250, { language: 'source' }), /保持每条工具原文/);
+  assert.match(slimDraftPrompt(250, { language: 'en' }), /concise English; at most 250 characters/);
+  assert.match(slimDraftPrompt(250, { language: 'zh' }), /统一使用简洁中文/);
 });

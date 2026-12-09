@@ -305,7 +305,50 @@ export function summaryFor(name, description, entries, local) {
  * @param {boolean} [input.ptc] - true when rendered for a PTC root (`run_code` program bindings).
  * @returns {string} prompt section text, or '' when no tool is deferred.
  */
-export function catalogText({ clusters, summaries, clusterHints = {}, ptc = false }) {
+/**
+ * Detect whether one text sample is predominantly Chinese (CJK >= 20% of non-whitespace chars).
+ * @param {string} text - description text.
+ * @returns {boolean} true when Chinese-dominant.
+ */
+function isChineseText(text) {
+  if (typeof text !== 'string') return false;
+  let nonSpace = 0;
+  let cjk = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) continue;
+    nonSpace += 1;
+    const cp = ch.codePointAt(0);
+    if (cp >= 0x3400 && cp <= 0x9fff) cjk += 1;
+  }
+  return nonSpace > 0 && cjk / nonSpace >= 0.2;
+}
+
+/**
+ * Resolve the effective catalog/loader template language (`'en' | 'zh'`).
+ * - `'en'` → `'en'`
+ * - `'zh'` → `'zh'`
+ * - `'source'` → inspect deferred tool descriptions; `'en'` when >= 50% are
+ *   non-Chinese (or when no sample is available), otherwise `'zh'`.
+ * @param {string | undefined} language - configured draft language (`'source' | 'en' | 'zh'`).
+ * @param {readonly string[]} [descriptions] - original descriptions of deferred tools.
+ * @returns {'en' | 'zh'} effective template language.
+ */
+export function resolveCatalogLanguage(language, descriptions = []) {
+  if (language === 'en') return 'en';
+  if (language === 'zh') return 'zh';
+  let samples = 0;
+  let enCount = 0;
+  for (const desc of Array.isArray(descriptions) ? descriptions : []) {
+    if (typeof desc !== 'string' || desc.trim().length === 0) continue;
+    samples += 1;
+    if (!isChineseText(desc)) enCount += 1;
+  }
+  if (samples === 0) return 'en';
+  return enCount * 2 >= samples ? 'en' : 'zh';
+}
+
+export function catalogText({ clusters, summaries, clusterHints = {}, ptc = false, language = 'zh' }) {
+  const isEn = language === 'en';
   const rows = [];
   for (const cluster of clusters) {
     if (cluster.tools.length === 0) continue;
@@ -316,22 +359,53 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
       return summary !== undefined && summary.length > 0 ? `${name} — ${summary}` : name;
     });
     const override = clusterHints != null && Object.hasOwn(clusterHints, cluster.id) ? clusterHints[cluster.id] : undefined;
+    const defaultHint = isEn
+      ? (typeof cluster.hintEn === 'string' && cluster.hintEn.trim().length > 0 ? cluster.hintEn.trim() : (typeof cluster.hint === 'string' ? cluster.hint.trim() : ''))
+      : (typeof cluster.hint === 'string' ? cluster.hint.trim() : '');
     const hint = typeof override === 'string' && override.trim().length > 0
       ? override.trim()
-      : (typeof cluster.hint === 'string' ? cluster.hint.trim() : '');
+      : defaultHint;
     if (typeof cluster.id === 'string' && cluster.id.startsWith('auto:') && cluster.tools.length === 1) {
-      rows.push(hint.length > 0 ? `- ${items[0]}；适用场景：${hint}` : `- ${items[0]}`);
+      rows.push(
+        hint.length > 0
+          ? (isEn ? `- ${items[0]}; when to use: ${hint}` : `- ${items[0]}；适用场景：${hint}`)
+          : `- ${items[0]}`,
+      );
       continue;
     }
-    const label = typeof cluster.catalogName === 'string' && cluster.catalogName.trim().length > 0
-      ? cluster.catalogName.trim()
-      : cluster.name;
-    const head = hint.length > 0
-      ? `- ${label} [clusters: ${cluster.id}]（${hint}）`
-      : `- ${label} [clusters: ${cluster.id}]`;
-    rows.push(`${head}：${items.join('；')}`);
+    const label = isEn
+      ? (typeof cluster.catalogNameEn === 'string' && cluster.catalogNameEn.trim().length > 0
+          ? cluster.catalogNameEn.trim()
+          : (typeof cluster.catalogName === 'string' && cluster.catalogName.trim().length > 0 ? cluster.catalogName.trim() : cluster.name))
+      : (typeof cluster.catalogName === 'string' && cluster.catalogName.trim().length > 0
+          ? cluster.catalogName.trim()
+          : cluster.name);
+    if (isEn) {
+      const head = hint.length > 0
+        ? `- ${label} [clusters: ${cluster.id}] (${hint})`
+        : `- ${label} [clusters: ${cluster.id}]`;
+      rows.push(`${head}: ${items.join('; ')}`);
+    } else {
+      const head = hint.length > 0
+        ? `- ${label} [clusters: ${cluster.id}]（${hint}）`
+        : `- ${label} [clusters: ${cluster.id}]`;
+      rows.push(`${head}：${items.join('；')}`);
+    }
   }
   if (rows.length === 0) return '';
+  if (isEn) {
+    const howToLoad = ptc === true
+      ? `How to load: call ${LOADER_TOOL} inside ${RESERVED_TOOL}. Prefer passing \`names\` to load one or a few specific tools (up to ${MAX_LOAD_BATCH} per batch); pass \`clusters\` only when a task needs multiple paired tools in the same cluster (cluster expansion is not limited by ${MAX_LOAD_BATCH}). Newly unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not immediately in the current step), so batch-load the tools needed for the task to avoid repeated SDK appends.`
+      : `How to load: call ${LOADER_TOOL}. Prefer passing \`names\` to load one or a few specific tools (up to ${MAX_LOAD_BATCH} per batch); pass \`clusters\` only when a task needs multiple paired tools in the same cluster (cluster expansion is not limited by ${MAX_LOAD_BATCH}) to avoid bloating the tool list. Unlocked tools can be called immediately.`;
+    return [
+      '## On-Demand Tool Catalog',
+      'The full definitions of the following tools are not resident in this session and cannot be called until unlocked; load them only when needed.',
+      howToLoad,
+      'Do not reload tools that are already in your active tool list.',
+      '',
+      ...rows,
+    ].join('\n');
+  }
   const howToLoad = ptc === true
     ? `加载方式：在 ${RESERVED_TOOL} 内调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制）。解锁后的新绑定将在下一轮 ${RESERVED_TOOL} 生效（当前步不可立即调用），建议一次批量解锁本次任务所需工具以减少 SDK 声明重复追加。`
     : `加载方式：调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制），避免无必要地膨胀工具列表。加载成功后可直接调用。`;

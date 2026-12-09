@@ -119,13 +119,28 @@ export function slimEntryStatus(entry, currentSourceHash) {
 /**
  * System prompt for drafting concise top-level tool descriptions.
  * @param {number} [maxLength] - code-point cap.
+ * @param {{ language?: 'source' | 'en' | 'zh' }} [options] - output language preference.
  * @returns {string} prompt text.
  */
-export function slimDraftPrompt(maxLength = DEFAULT_SLIM_MAX_LENGTH) {
+export function slimDraftPrompt(maxLength = DEFAULT_SLIM_MAX_LENGTH, { language = 'source' } = {}) {
   const cap = resolveSlimMaxLength(maxLength).maxLength;
+  if (language === 'en') {
+    return [
+      'You are condensing top-level tool descriptions for DeepSeek Harness resident tools (parameter JSON Schemas stay untouched).',
+      `Rules: write in concise English; at most ${cap} characters (Unicode code points); maximize signal-to-noise by keeping core purpose, when to use/trigger conditions, and critical constraints or prohibitions; drop verbose examples, filler, and repetition; never invent parameters, modes, or capabilities absent from the original; do not repeat the tool name.`,
+      'Output ONLY a single JSON object mapping tool names to condensed description strings, with no explanation or code fences.',
+    ].join('\n');
+  }
+  if (language === 'zh') {
+    return [
+      '你在为 DeepSeek Harness 的常驻工具优化顶层 description（参数 JSON Schema 保持原样，不修改参数定义）。',
+      `规则：统一使用简洁中文输出；不超过 ${cap} 个字符（Unicode 码点）；高信噪比，优先保留「核心用途 + 适用/触发条件 + 关键约束或禁区」；删去冗长示例、重复客套与废话；严禁杜撰原描述不存在的参数、模式或能力；不重复工具名。`,
+      '只输出一个 JSON 对象，键是工具名，值是精简后的 description 字符串，不要任何解释或代码块。',
+    ].join('\n');
+  }
   return [
     '你在为 DeepSeek Harness 的常驻工具优化顶层 description（参数 JSON Schema 保持原样，不修改参数定义）。',
-    `规则：不超过 ${cap} 个字符（Unicode 码点）；高信噪比，优先保留「核心用途 + 适用/触发条件 + 关键约束或禁区」；删去冗长示例、重复客套与废话；严禁杜撰原描述不存在的参数、模式或能力；不重复工具名。`,
+    `规则：严格保持每条工具原文 description 的原始语言（英文原文必须用英文精简，中文原文用中文精简，禁止擅自翻译）；不超过 ${cap} 个字符（Unicode 码点）；高信噪比，优先保留「核心用途 + 适用/触发条件 + 关键约束或禁区」；删去冗长示例、重复客套与废话；严禁杜撰原描述不存在的参数、模式或能力；不重复工具名。`,
     '只输出一个 JSON 对象，键是工具名，值是精简后的 description 字符串，不要任何解释或代码块。',
   ].join('\n');
 }

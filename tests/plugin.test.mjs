@@ -2156,8 +2156,8 @@ test('a deferred tool group loses its static section and keeps it withdrawn afte
     assert.equal(first.sections.find(section => section.name === 'tool:jobs').text, '');
 
     const catalog = host.catalog(agent);
-    assert.match(catalog, /^## 按需加载工具目录\n/);
-    assert.match(catalog, /未解锁前不可调用/);
+    assert.match(catalog, /^## On-Demand Tool Catalog\n/);
+    assert.match(catalog, /cannot be called until unlocked/);
     assert.match(catalog, /job_kill/);
     assert.match(host.sections[0].retirement, /不再调用 tg_load_tools/);
 
@@ -3260,7 +3260,7 @@ test('cluster hints persist via PUT /summaries, stay frozen per session, and app
     apply(host.ctx, {});
     const liveAgent = await host.createAgentAsync('a1');
     const beforeText = host.sections[0].text({ agent: liveAgent });
-    assert.match(beforeText, /多代理与工作流 \[clusters: multi-agent\]（拆分子任务并行执行、派生子代理或编排工作流）/);
+    assert.match(beforeText, /Multi-Agent & Workflow \[clusters: multi-agent\] \(split subtasks in parallel, spawn subagents, or orchestrate workflows\)/);
 
     const put = fakeResponse();
     await host.routes[0].handler(
@@ -3278,7 +3278,7 @@ test('cluster hints persist via PUT /summaries, stay frozen per session, and app
     // Newly created agent receives the updated cluster hint.
     const nextAgent = await host.createAgentAsync('a2');
     const afterText = host.sections[1].text({ agent: nextAgent });
-    assert.match(afterText, /多代理与工作流 \[clusters: multi-agent\]（自定义多代理触发导语）/);
+    assert.match(afterText, /Multi-Agent & Workflow \[clusters: multi-agent\] \(自定义多代理触发导语\)/);
 
     const get = fakeResponse();
     await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), get);
@@ -3988,11 +3988,11 @@ test('tg_load_tools description prioritizes precise names loading and reserves c
     host.emitStepStart(agent);
     const loaderDef = host.loaderFor(agent);
     assert.ok(loaderDef !== undefined, 'tg_load_tools must be registered');
-    assert.match(loaderDef.description, /优先传入目标工具名（names，单批最多 20 项）精准加载/);
-    assert.match(loaderDef.description, /仅当任务确需同一簇内整套配套能力时再传工具簇标识（clusters，整簇展开不受 20 项限制）/);
-    assert.match(loaderDef.parameters.properties.names.description, /优先使用/);
-    assert.match(loaderDef.parameters.properties.clusters.description, /仅当确需整套配套能力时使用/);
-    assert.match(loaderDef.parameters.properties.clusters.description, /整簇展开不受 20 项限制/);
+    assert.match(loaderDef.description, /prefer passing target tool names \(`names`, up to 20 per batch\)/);
+    assert.match(loaderDef.description, /pass cluster ids \(`clusters`, exempt from the 20-item cap\)/);
+    assert.match(loaderDef.parameters.properties.names.description, /Preferred:/);
+    assert.match(loaderDef.parameters.properties.clusters.description, /multiple paired tools/);
+    assert.match(loaderDef.parameters.properties.clusters.description, /no 20-item cap/);
   } finally {
     host.dispose();
   }
@@ -4304,13 +4304,13 @@ test('real PTC root + presetScoped: governance applies slim, deferred, disabled,
     assert.ok(catalogSection);
     const catalog = catalogSection.text({ agent });
     assert.match(catalog, /web_fetch/);
-    assert.match(catalog, /下一轮 run_code/);
-    assert.match(catalog, /批量解锁/);
+    assert.match(catalog, /next run_code turn/);
+    assert.match(catalog, /batch-load/);
 
     // 3. Loader description includes PTC next-step & batch hints.
     const loader = step1.get('tg_load_tools');
-    assert.match(loader.description, /下一轮 run_code/);
-    assert.match(loader.description, /批量解锁/);
+    assert.match(loader.description, /next run_code turn/);
+    assert.match(loader.description, /batch-load/);
 
     // 4. Calling tg_load_tools inside step 1 unlocks web_fetch and returns guidance,
     //    while step 1 bindings stay locked and step 2 exposes web_fetch (still keeping workflow disabled).
@@ -4338,7 +4338,7 @@ test('real PTC root + presetScoped: governance applies slim, deferred, disabled,
     assert.equal(std.rows.find(r => r.name === 'web_fetch')?.state, 'deferred');
     assert.equal(std.rows.find(r => r.name === 'web_fetch')?.active, true);
     assert.equal(std.rows.find(r => r.name === 'workflow')?.state, 'disabled');
-    assert.match(std.catalog.text, /下一轮 run_code/);
+    assert.match(std.catalog.text, /next run_code turn/);
   } finally {
     host.dispose();
   }
@@ -4400,20 +4400,20 @@ test('switching preset between PTC and native refreshes state.view, catalogText,
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('switch-1');
     const catalogSection = host.sections.find(s => s.name === 'tool-governance:catalog');
-    assert.match(catalogSection.text({ agent }), /下一轮 run_code/);
-    assert.match(toolsSvc.registered('tg_load_tools', agent).description, /下一轮 run_code/);
+    assert.match(catalogSection.text({ agent }), /next run_code turn/);
+    assert.match(toolsSvc.registered('tg_load_tools', agent).description, /next run_code turn/);
 
     // Switch to native preset `minimal`: view, catalogText, and loader description must all update to native.
     activeMode = 'native';
     host.emit('agent-preset/selected', agent.session.id, 'minimal');
-    assert.doesNotMatch(catalogSection.text({ agent }), /下一轮 run_code/);
-    assert.doesNotMatch(toolsSvc.registered('tg_load_tools', agent).description, /下一轮 run_code/);
+    assert.doesNotMatch(catalogSection.text({ agent }), /next run_code turn/);
+    assert.doesNotMatch(toolsSvc.registered('tg_load_tools', agent).description, /next run_code turn/);
 
     // Switch back to PTC preset `standard`: view, catalogText, and loader description must restore PTC hints.
     activeMode = 'ptc';
     host.emit('agent-preset/selected', agent.session.id, 'standard');
-    assert.match(catalogSection.text({ agent }), /下一轮 run_code/);
-    assert.match(toolsSvc.registered('tg_load_tools', agent).description, /下一轮 run_code/);
+    assert.match(catalogSection.text({ agent }), /next run_code turn/);
+    assert.match(toolsSvc.registered('tg_load_tools', agent).description, /next run_code turn/);
   } finally {
     host.dispose();
   }
@@ -4772,6 +4772,100 @@ test('review regressions: async preset detach on switch clears ownLayer, slim sh
     assert.equal((host.denyByAgent.get(agentA.id) ?? new Set()).has('bash'), false);
     disposeBash();
     assert.equal((host.denyByAgent.get(agentA.id) ?? new Set()).has('bash'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('PUT /draft-language persists preference, drives drafting prompts, and freezes per session', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'workflow', 'cn_tool'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+        minimal: { mode: 'governance', tools: { cn_tool: 'deferred' } },
+      },
+    },
+  });
+  host.definitions.set('cn_tool', {
+    name: 'cn_tool',
+    description: '用于执行中文任务处理的专用工具说明',
+    parameters: { type: 'object', properties: {} },
+  });
+  const seenSystems = [];
+  const origGet = host.ctx.get.bind(host.ctx);
+  host.ctx.get = name => {
+    if (name === 'llm') {
+      return {
+        async *stream(options) {
+          seenSystems.push(options.system);
+          yield { type: 'text-delta', text: JSON.stringify({ workflow: 'Run workflow' }) };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        },
+      };
+    }
+    if (name === 'agentDefaultModel') {
+      return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) };
+    }
+    return origGet(name);
+  };
+  try {
+    apply(host.ctx, {});
+    const route = host.routes[0];
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await route.handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+
+    // Default /summaries exposes draft.language='source' and languages list.
+    const st0 = JSON.parse((await call('GET', '/summaries')).body);
+    assert.equal(st0.draft.language, 'source');
+    assert.deepEqual(st0.draft.languages.map(x => x.id), ['source', 'en', 'zh']);
+
+    // Invalid language returns 400.
+    assert.equal((await call('PUT', '/draft-language', { language: 'jp' })).status, 400);
+
+    // Live agent attached while language=source with English tool gets English catalog.
+    const agentEn = await host.createAgentAsync('lang-en');
+    const enCatalog = host.catalog(agentEn);
+    assert.match(enCatalog, /^## On-Demand Tool Catalog\n/);
+
+    // Switch saved language to zh.
+    const putZh = await call('PUT', '/draft-language', { language: 'zh' });
+    assert.equal(putZh.status, 200);
+    assert.equal(JSON.parse(putZh.body).draft.language, 'zh');
+
+    // Existing agent stays frozen at English catalog; newly attached agent gets Chinese catalog.
+    assert.equal(host.catalog(agentEn), enCatalog);
+    const agentZh = await host.createAgentAsync('lang-zh');
+    assert.match(host.catalog(agentZh), /^## 按需加载工具目录\n/);
+
+    // Drafting uses saved language='zh' by default and allows per-request override='en'.
+    const d1 = await call('POST', '/slim-descriptions/draft', { names: ['workflow'], preset: 'standard' });
+    assert.equal(d1.status, 200);
+    assert.equal(JSON.parse(d1.body).language, 'zh');
+    assert.match(seenSystems[0], /统一使用简洁中文/);
+
+    const d2 = await call('POST', '/summaries/draft', { names: ['workflow'], preset: 'standard', language: 'en' });
+    assert.equal(d2.status, 200);
+    assert.equal(JSON.parse(d2.body).language, 'en');
+    assert.match(seenSystems[1], /concise English/);
+
+    // Invalid override language returns 400.
+    assert.equal((await call('POST', '/summaries/draft', { names: ['workflow'], language: 'invalid' })).status, 400);
+
+    // Switching preset under source mode resets catalogLanguage so loader & catalog stay aligned.
+    await call('PUT', '/draft-language', { language: 'source' });
+    const switchAgent = await host.createAgentAsync('lang-switch');
+    assert.match(host.catalog(switchAgent), /^## On-Demand Tool Catalog\n/);
+    assert.match(host.loaderFor(switchAgent).description, /On-Demand Tool Catalog/);
+    host.setPreset('minimal');
+    host.emit('agent-preset/selected', switchAgent.session.id, 'minimal');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(host.catalog(switchAgent), /^## 按需加载工具目录\n/);
+    assert.match(host.loaderFor(switchAgent).description, /按需加载工具目录/);
   } finally {
     host.dispose();
   }

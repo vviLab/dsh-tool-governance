@@ -190,3 +190,15 @@ test('an unknown or missing tier resolves to standard with a warning', () => {
   assert.deepEqual(lengthTierList().map(spec => spec.id), ['compact', 'standard', 'detailed']);
   assert.equal(summaryDraftPrompt('verbose'), summaryDraftPrompt('standard'));
 });
+
+test('summaryDraftPrompt supports source/en/zh languages while keeping tier caps identical', () => {
+  for (const id of LENGTH_TIER_IDS) {
+    const max = LENGTH_TIERS[id].max;
+    assert.match(summaryDraftPrompt(id, { language: 'en' }), new RegExp(`concise English; at most ${max} characters`));
+    assert.match(summaryDraftPrompt(id, { language: 'source' }), new RegExp(`不超过 ${max} 个字`, 'u'));
+    assert.match(summaryDraftPrompt(id, { language: 'source' }), /原始语言/);
+    assert.match(summaryDraftPrompt(id, { language: 'zh' }), new RegExp(`规则：中文；不超过 ${max} 个字`, 'u'));
+  }
+  assert.match(summaryDraftPrompt('standard', { includeClusterHints: true, language: 'en' }), /short English usage hint/);
+  assert.match(summaryDraftPrompt('standard', { includeClusterHints: true, language: 'source' }), /主导语言一致/);
+});

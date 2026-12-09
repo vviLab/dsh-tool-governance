@@ -15,6 +15,32 @@ import { DEFAULT_LENGTH_TIER, isLengthTier, resolveLengthTier } from './summarie
 /** Supported drafting-route schema version. */
 export const DRAFT_SCHEMA_VERSION = 1;
 
+/** Supported AI drafting language modes. */
+export const DRAFT_LANGUAGES = Object.freeze(['source', 'en', 'zh']);
+
+/** Default AI drafting language mode: match each tool's original description language. */
+export const DEFAULT_DRAFT_LANGUAGE = 'source';
+
+/** Whether a value names a known drafting language mode. */
+export function isDraftLanguage(value) {
+  return typeof value === 'string' && DRAFT_LANGUAGES.includes(value);
+}
+
+/** Resolve a saved language preference, reporting an unrecognized value instead of throwing. */
+export function resolveDraftLanguage(value) {
+  if (value === undefined || value === null) return { language: DEFAULT_DRAFT_LANGUAGE };
+  if (isDraftLanguage(value)) return { language: value };
+  return {
+    language: DEFAULT_DRAFT_LANGUAGE,
+    warning: `ignored unknown draft language ${JSON.stringify(value)}; using ${DEFAULT_DRAFT_LANGUAGE}`,
+  };
+}
+
+/** Language options metadata safe to hand to the panel. */
+export function draftLanguageList() {
+  return DRAFT_LANGUAGES.map(id => ({ id }));
+}
+
 /** Provider and model ids come from adapters; allow their usual punctuation. */
 const ROUTE_PART = /^[A-Za-z0-9][\w.:/@-]*$/u;
 
@@ -63,22 +89,22 @@ export function readDraftRoute(path) {
   try {
     text = readFileSync(path, 'utf8');
   } catch (error) {
-    if (error?.code === 'ENOENT') return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, warnings: [], corrupt: false, exists: false };
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, warnings: [`cannot read draft route file ${path}: ${error?.message ?? error}`], corrupt: true, exists: true };
+    if (error?.code === 'ENOENT') return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [], corrupt: false, exists: false };
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [`cannot read draft route file ${path}: ${error?.message ?? error}`], corrupt: true, exists: true };
   }
   let raw;
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, warnings: [`draft route file ${path} is not valid JSON: ${error?.message ?? error}`], corrupt: true, exists: true };
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [`draft route file ${path} is not valid JSON: ${error?.message ?? error}`], corrupt: true, exists: true };
   }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, warnings: [`draft route file ${path} is not a JSON object`], corrupt: true, exists: true };
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [`draft route file ${path} is not a JSON object`], corrupt: true, exists: true };
   }
   const warnings = [];
   if (raw.schemaVersion !== undefined && raw.schemaVersion !== DRAFT_SCHEMA_VERSION) {
     warnings.push(`draft route schema ${raw.schemaVersion} is not supported (${DRAFT_SCHEMA_VERSION})`);
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, warnings, corrupt: true, exists: true };
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings, corrupt: true, exists: true };
   }
   const route = normalizeRoute(raw?.route);
   if (route === undefined && raw?.route !== undefined && raw?.route !== null) {
@@ -86,7 +112,9 @@ export function readDraftRoute(path) {
   }
   const tier = resolveLengthTier(raw?.lengthTier);
   if (tier.warning !== undefined) warnings.push(tier.warning);
-  return { route, lengthTier: tier.tier, warnings, corrupt: false, exists: true };
+  const lang = resolveDraftLanguage(raw?.language);
+  if (lang.warning !== undefined) warnings.push(lang.warning);
+  return { route, lengthTier: tier.tier, language: lang.language, warnings, corrupt: false, exists: true };
 }
 
 /**
@@ -102,23 +130,25 @@ export function readDraftRoute(path) {
  * @param {string} [lengthTier] - tier to persist; unknown values fall back to the default.
  * @returns {{ written: boolean, route?: { provider: string, model: string }, lengthTier: string }} outcome.
  */
-export function writeDraftRoute(path, route, lengthTier) {
+export function writeDraftRoute(path, route, lengthTier, language) {
   const clean = normalizeRoute(route);
   const tier = isLengthTier(lengthTier) ? lengthTier : DEFAULT_LENGTH_TIER;
-  if (clean === undefined && tier === DEFAULT_LENGTH_TIER) {
+  const lang = isDraftLanguage(language) ? language : DEFAULT_DRAFT_LANGUAGE;
+  if (clean === undefined && tier === DEFAULT_LENGTH_TIER && lang === DEFAULT_DRAFT_LANGUAGE) {
     try {
       rmSync(path, { force: true });
     } catch (error) {
       // `force` only suppresses ENOENT; surface real filesystem failures.
       throw error;
     }
-    return { written: false, lengthTier: tier };
+    return { written: false, lengthTier: tier, language: lang };
   }
   const document = {
     schemaVersion: DRAFT_SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
     ...(clean === undefined ? {} : { route: clean }),
     lengthTier: tier,
+    language: lang,
   };
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
@@ -149,5 +179,5 @@ export function writeDraftRoute(path, route, lengthTier) {
     }
     throw error;
   }
-  return { written: true, route: clean, lengthTier: tier };
+  return { written: true, route: clean, lengthTier: tier, language: lang };
 }

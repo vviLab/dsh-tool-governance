@@ -128,6 +128,20 @@ test('measure recognizes the new ## 按需加载工具目录 heading format', ()
   ];
   const result = measure(events, '/tmp/new-heading.v4.jsonl.zstd');
   assert.equal(result.catalogChars, catalogBlock.length);
+
+  const enCatalog = [
+    '## On-Demand Tool Catalog',
+    'The full definitions of the following tools are not resident in this session and cannot be called until unlocked; load them only when needed.',
+    'How to load: call tg_load_tools. Prefer passing `names` to load one or a few specific tools (up to 20 per batch).',
+    'Do not reload tools that are already in your active tool list.',
+    '',
+    '- Background Jobs [clusters: jobs] (inspect or kill jobs): job_list — List background jobs',
+  ].join('\n');
+  const enEvents = [
+    { type: 'request/header', data: { header: { tools: [{ name: 'run_code' }] } } },
+    { type: 'system/message', data: { message: { content: `## Persona\nHi.\n\n${enCatalog}\n\n## Next\nOther.` } } },
+  ];
+  assert.equal(measure(enEvents, '/tmp/en-heading.v4.jsonl.zstd').catalogChars, enCatalog.length);
 });
 
 test('loader-tool outputs conform to RESULT_SCHEMA across empty, partial-truncated, and rollback paths', async () => {

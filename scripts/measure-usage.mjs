@@ -17,8 +17,11 @@ import { decodeZstdFrames, MAX_SESSION_LOG_BYTES, parseEventLines } from '../src
 import { policyPath, readPolicy, setOwn } from '../src/core/config.js';
 import { hashSourceDescription, isValidSourceHash, normalizeDescription, readSlimDescriptions, slimPath } from '../src/core/slim.js';
 
-const CATALOG_HEADING_RE = /(?:^|\n)(## 按需加载工具目录)(?:\n|$)/u;
-const CATALOG_MARKER = '以下工具的完整定义未在本次会话中常驻';
+const CATALOG_HEADING_RE = /(?:^|\n)(## (?:按需加载工具目录|On-Demand Tool Catalog))(?:\n|$)/u;
+const CATALOG_MARKERS = [
+  '以下工具的完整定义未在本次会话中常驻',
+  'The full definitions of the following tools are not resident in this session',
+];
 const SDK_MARKER = 'declare const tools';
 const LOADER_TOOL = 'tg_load_tools';
 const UNKNOWN_TOOL_RE = /\bUNKNOWN_TOOL\b|unknown\s+tool|tool\s+["'`]?[^"'`\s]+["'`]?\s+(?:not found|is not registered|does not exist)|未注册的工具|工具[^，。；\n]{0,32}未注册|未知工具/iu;
@@ -110,9 +113,18 @@ function messageBlocks(message) {
  */
 function measureCatalogInBlock(block) {
   const headingMatch = CATALOG_HEADING_RE.exec(block);
-  const start = headingMatch !== null
+  let start = headingMatch !== null
     ? headingMatch.index + (headingMatch[0].startsWith('\n') ? 1 : 0)
-    : block.indexOf(CATALOG_MARKER);
+    : -1;
+  if (start === -1) {
+    for (const marker of CATALOG_MARKERS) {
+      const idx = block.indexOf(marker);
+      if (idx !== -1) {
+        start = idx;
+        break;
+      }
+    }
+  }
   if (start === -1) return null;
   const tail = block.slice(start);
   const lines = tail.split('\n');
@@ -146,7 +158,7 @@ function measureSdkInBlock(block) {
   const tail = block.slice(start);
   const fence = tail.indexOf('\n```');
   if (fence !== -1) return fence;
-  const nextSection = tail.search(/\n\n(?:#{1,6}\s|<[a-zA-Z][\w:-]*[\s>]|以下工具的完整定义未在本次会话中常驻)/u);
+  const nextSection = tail.search(/\n\n(?:#{1,6}\s|<[a-zA-Z][\w:-]*[\s>]|以下工具的完整定义未在本次会话中常驻|The full definitions of the following tools are not resident in this session)/u);
   if (nextSection !== -1) return nextSection;
   return tail.trimEnd().length;
 }

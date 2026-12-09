@@ -341,7 +341,7 @@ test('an upstream-managed row is wired to a two-option 上游自管 / 屏蔽 con
   const text = textOf(element).replace(/\s+/g, ' ');
   // v1.35 moves the compact live summary into the sub-view navigation row;
   // the upstream count stays visible without inflating the resident budget.
-  assert.ok(text.includes('常驻 0字 · 节省 0%'));
+  assert.ok(text.includes('常驻 0字 (约 0 tok) · 节省 0%'));
   assert.ok(text.includes('按需 0 · 禁用 0 · 内置 1'));
   assert.ok(text.includes('内置自管，由宿主按技能/状态放行'));
 });
@@ -924,7 +924,7 @@ test('v3 config view uses a preset dropdown, a mode segmented control and one su
   assert.equal(collect(subnav, node => node.props?.className === 'dsh-tg-subnav-metrics').length, 1);
   assert.equal(collect(element, node => node.props?.className === 'dsh-tg-summary-strip').length, 0);
   const text = textOf(element).replace(/\s+/g, ' ');
-  assert.ok(text.includes('常驻 2500字 · 节省 17%'));
+  assert.ok(text.includes('常驻 2500字 (约 825 tok) · 节省 17%'));
   assert.ok(text.includes('按需 1 · 禁用 0 · 内置 1'));
   assert.ok(text.includes('查看统计 →'));
 });
@@ -5240,4 +5240,54 @@ test('wizard dialog is focusable and stops Escape propagation to outer Settings 
   });
   assert.equal(prevented, true, 'Escape must call preventDefault');
   assert.equal(stopped, true, 'Escape must stopPropagation so outer Settings dialog stays open');
+});
+
+test('estimateTokens approximates ASCII at 0.3 and non-ASCII at 0.6 and shared draft language select syncs via PUT /draft-language', async () => {
+  const { estimateTokens, draftLanguageLabels } = loadClient().factory(() => ({
+    createElement() {},
+    useState() {},
+    useEffect() {},
+    useMemo: fn => fn(),
+  })).__test;
+  assert.equal(estimateTokens('hello world'), Math.round(11 * 0.3));
+  assert.equal(estimateTokens('中文测试'), Math.round(4 * 0.6));
+  assert.equal(estimateTokens('ab中文'), Math.round(2 * 0.3 + 2 * 0.6));
+  assert.equal(estimateTokens(10000), 3300);
+  assert.equal(estimateTokens(''), 0);
+  assert.deepEqual(Object.keys(draftLanguageLabels()), ['source', 'en', 'zh']);
+
+  const state = v3State();
+  state.draft = { ...(state.draft ?? {}), language: 'source', languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }] };
+  const requests = [];
+  const element = await renderPanel(state, [
+    async tree => {
+      const select = collect(tree, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
+      if (select === undefined) return false;
+      assert.equal(select.props.value, 'source');
+      await select.props.onChange({ target: { value: 'en' } });
+      return true;
+    },
+  ], {
+    '/summaries': () => ({
+      entries: {},
+      clusters: {},
+      warnings: [],
+      corrupt: false,
+      exists: false,
+      draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'standard', language: 'source', languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }], options: { groups: [] } },
+    }),
+    '/draft-language': () => ({
+      ok: true,
+      language: 'en',
+      draft: { ...state.draft, language: 'en' },
+    }),
+  }, requests);
+
+  const langReq = requests.find(entry => entry.url.endsWith('/draft-language') && entry.method === 'PUT');
+  assert.ok(langReq !== undefined, 'changing draft language must send PUT /draft-language');
+  assert.deepEqual(JSON.parse(langReq.body), { language: 'en' });
+  const selects = collect(element, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined);
+  assert.ok(selects.length >= 1, 'shared draft language select must render');
+  for (const select of selects) assert.equal(select.props.value, 'en');
+  assert.match(textOf(element), /约 .* tok/, 'metric strip renders estimated tokens alongside character counts');
 });

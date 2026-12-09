@@ -25,7 +25,15 @@ import {
   writePolicy,
 } from './core/config.js';
 import { buildClusters, clusterHintOf } from './core/clusters.js';
-import { draftPath, normalizeRoute, readDraftRoute, writeDraftRoute } from './core/draft.js';
+import {
+  DEFAULT_DRAFT_LANGUAGE,
+  draftLanguageList,
+  draftPath,
+  isDraftLanguage,
+  normalizeRoute,
+  readDraftRoute,
+  writeDraftRoute,
+} from './core/draft.js';
 import {
   CLUSTER_HINT_MAX_LENGTH,
   DEFAULT_LENGTH_TIER,
@@ -59,7 +67,7 @@ import {
   validateSlimDescription,
   writeSlimDescriptions,
 } from './core/slim.js';
-import { CONFLICT_LOADERS, catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
+import { CONFLICT_LOADERS, catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, resolveCatalogLanguage, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
 import { extractCompositionModules, loadPresetCapabilities, resolvePresetCapability } from './core/preset-capabilities.js';
 import { clustersWithFrequency, describeTools } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
@@ -790,10 +798,10 @@ export function apply(ctx, config = {}) {
    * Draft concise top-level descriptions for `slim` resident tools using the
    * configured drafting route. Returns candidate drafts without writing disk.
    */
-  async function draftSlimDescriptions(selection, items, maxLength = DEFAULT_SLIM_MAX_LENGTH) {
+  async function draftSlimDescriptions(selection, items, maxLength = DEFAULT_SLIM_MAX_LENGTH, language = DEFAULT_DRAFT_LANGUAGE) {
     const llm = service(ctx, 'llm');
     const cap = resolveSlimMaxLength(maxLength).maxLength;
-    const system = slimDraftPrompt(cap);
+    const system = slimDraftPrompt(cap, { language });
     const payload = items.map(item => ({
       name: item.name,
       description: truncateCodePoints(item.description ?? '', 4000),
@@ -905,9 +913,11 @@ export function apply(ctx, config = {}) {
     // oversized request.
     const lengthTier = isLengthTier(draftState.lengthTier) ? draftState.lengthTier : DEFAULT_LENGTH_TIER;
     const tiers = lengthTierList();
-    if (!hasLlm) return { enabled: false, source: source ?? 'none', reason: 'llm service unavailable', lengthTier, tiers };
-    if (selection === undefined) return { enabled: false, source: source ?? 'none', reason: 'no default model selected in this profile', lengthTier, tiers };
-    return { enabled: true, provider: selection.provider, model: selection.model, source, lengthTier, tiers };
+    const language = isDraftLanguage(draftState.language) ? draftState.language : DEFAULT_DRAFT_LANGUAGE;
+    const languages = draftLanguageList();
+    if (!hasLlm) return { enabled: false, source: source ?? 'none', reason: 'llm service unavailable', lengthTier, tiers, language, languages };
+    if (selection === undefined) return { enabled: false, source: source ?? 'none', reason: 'no default model selected in this profile', lengthTier, tiers, language, languages };
+    return { enabled: true, provider: selection.provider, model: selection.model, source, lengthTier, tiers, language, languages };
   }
 
   /**
@@ -955,21 +965,21 @@ export function apply(ctx, config = {}) {
    * @param {Array<{ name: string, description: string }>} items - tools to describe.
    * @returns {Promise<Record<string,string>>} name to draft.
    */
-  async function draftSummaries(selection, items, tier = DEFAULT_LENGTH_TIER, { includeClusterHints = false, clusterHints = {} } = {}) {
+  async function draftSummaries(selection, items, tier = DEFAULT_LENGTH_TIER, { includeClusterHints = false, clusterHints = {}, language = DEFAULT_DRAFT_LANGUAGE } = {}) {
     const llm = service(ctx, 'llm');
     const spec = isLengthTier(tier) ? LENGTH_TIERS[tier] : LENGTH_TIERS[DEFAULT_LENGTH_TIER];
     const byName = new Map(items.map(item => [item.name, item]));
     const clusters = buildClusters(items.map(item => item.name));
     const payload = clusters.map(cluster => ({
       clusterId: cluster.id,
-      clusterName: cluster.catalogName ?? cluster.name,
-      clusterHint: clusterHints[cluster.id] ?? cluster.hint ?? '',
+      clusterName: language === 'en' ? (cluster.catalogNameEn ?? cluster.catalogName ?? cluster.name) : (cluster.catalogName ?? cluster.name),
+      clusterHint: clusterHints[cluster.id] ?? (language === 'en' ? (cluster.hintEn ?? cluster.hint ?? '') : (cluster.hint ?? '')),
       tools: cluster.tools.map(name => ({
         name,
         description: truncateCodePoints(byName.get(name)?.description ?? '', spec.descriptionChars),
       })),
     }));
-    const system = summaryDraftPrompt(spec.id, { includeClusterHints });
+    const system = summaryDraftPrompt(spec.id, { includeClusterHints, language });
     // Cluster hints add one short paragraph per cluster on top of the tool
     // lines; without a larger budget the reply is cut at `max-tokens` exactly
     // when hints were requested.
@@ -1403,12 +1413,26 @@ export function apply(ctx, config = {}) {
     if (reset) state.ownLayer = nextOwn;
   }
 
+  /** Deferred tool names eligible for the on-demand catalog of one Agent. */
+  function deferredForCatalogOf(state) {
+    return (state.deferred ?? []).filter(
+      toolName => !state.ownLayer.has(toolName) && !(state.presetManaged?.has(toolName) === true),
+    );
+  }
+
+  /** Effective catalog & loader template language (`'en' | 'zh'`) for one Agent. */
+  function catalogLanguageFor(state, deferredNames = deferredForCatalogOf(state)) {
+    const cached = warmOf(state.preset);
+    const descriptions = deferredNames
+      .map(toolName => cached?.toolMap?.get(toolName)?.description ?? scanCache?.descriptions?.[toolName] ?? '')
+      .filter(desc => desc.length > 0);
+    return resolveCatalogLanguage(state.draftLanguage ?? draftState.language, descriptions);
+  }
+
   /** Catalog text for one Agent; static with respect to the loaded set. */
   function catalogFor(state) {
     if (state.mode !== 'governance' || state.skipped || state.deferred.length === 0) return '';
-    const deferredForCatalog = state.deferred.filter(
-      toolName => !state.ownLayer.has(toolName) && !(state.presetManaged?.has(toolName) === true),
-    );
+    const deferredForCatalog = deferredForCatalogOf(state);
     if (deferredForCatalog.length === 0) return '';
     // The text is frozen for as long as the deferred set is: a tools/change
     // refresh rewrites the scan snapshot, and re-rendering summaries from it
@@ -1429,17 +1453,28 @@ export function apply(ctx, config = {}) {
     for (const toolName of deferredForCatalog) {
       const description = cached?.toolMap?.get(toolName)?.description;
       const row = scanCache?.descriptions?.[toolName];
-      const summary = summaryFor(toolName, description ?? row ?? '', CATALOG_SUMMARIES, overrides);
+      const rawDesc = description ?? row ?? '';
+      const summary = summaryFor(toolName, rawDesc, CATALOG_SUMMARIES, overrides);
       if (summary.length > 0) setOwn(summaries, toolName, summary);
     }
     const clusters = buildClusters(deferredForCatalog).map(cluster => ({
       id: cluster.id,
       name: cluster.name,
       catalogName: cluster.catalogName,
+      catalogNameEn: cluster.catalogNameEn,
       hint: cluster.hint,
+      hintEn: cluster.hintEn,
       tools: cluster.tools,
     }));
-    const text = catalogText({ clusters, summaries, clusterHints: state.clusterHints ?? summaryState.clusters, ptc: isPtc });
+    const catalogLanguage = catalogLanguageFor(state, deferredForCatalog);
+    state.catalogLanguage = catalogLanguage;
+    const text = catalogText({
+      clusters,
+      summaries,
+      clusterHints: state.clusterHints ?? summaryState.clusters,
+      ptc: isPtc,
+      language: catalogLanguage,
+    });
     state.catalog = { signature, text };
     return text;
   }
@@ -1469,11 +1504,16 @@ export function apply(ctx, config = {}) {
     let ok = true;
     try {
       let first = true;
+      let passes = 0;
       do {
         state.reapply = false;
+        passes += 1;
         ok = applyAgentOnce(state, first ? force : false);
         first = false;
-      } while (state.reapply && !state.disposed);
+      } while (state.reapply && !state.disposed && passes < 16);
+      if (state.reapply && passes >= 16) {
+        logger(`applyAgent hit re-entrancy cap for ${state.agent?.id} (preset=${state.preset}, sig=${state.signature})`);
+      }
     } finally {
       state.applying = false;
     }
@@ -1909,6 +1949,8 @@ export function apply(ctx, config = {}) {
       // opened later, never this Agent's already-committed prompt section.
       summaries: { ...summaryState.entries },
       clusterHints: { ...summaryState.clusters },
+      draftLanguage: draftState.language,
+      catalogLanguage: undefined,
       withdrawnSectionTexts: new Map(),
       guidanceSources: new Map(),
       // Names in this Agent's view that neither the global nor the preset scope provides:
@@ -2070,6 +2112,7 @@ export function apply(ctx, config = {}) {
         state.catalogMissingWarning = '';
         state.everVisible.clear();
         state.catalog = undefined;
+        state.catalogLanguage = undefined;
         state.withdrawnSectionTexts.clear();
         state.deliveredSections.clear();
         state.view = detectAgentView(tools, agent);
@@ -2141,9 +2184,10 @@ export function apply(ctx, config = {}) {
     return Object.values(policy.presets ?? {}).some(preset => preset?.mode === 'governance');
   }
 
-  function buildLoader({ ptc = false } = {}) {
+  function buildLoader({ ptc = false, language = 'zh' } = {}) {
     return createLoaderTool({
       ptc,
+      language,
       agentState: agent => agentStates.get(agent.id),
       applyAgent: state => applyAgent(state),
       environment: state => {
@@ -2213,27 +2257,37 @@ export function apply(ctx, config = {}) {
 
   /** Keep one Agent's loader registration in step with its governed mode. */
   function syncAgentLoader(state) {
-    if (!canRegister) return;
+    if (!canRegister || state.syncingLoader) return;
     const agentTools = state.agent?.ctx?.tools;
     if (agentTools === undefined || typeof agentTools.register !== 'function') return;
     const needed = loaderWanted() && state.mode === 'governance' && state.skipped !== true;
+    state.syncingLoader = true;
     try {
       const isPtc = state.view === 'ptc' || (state.view === 'unknown' && warmOf(state.preset)?.isPtc === true);
-      if (needed && (state.disposeLoader === undefined || state.loaderPtc !== isPtc)) {
-        if (state.disposeLoader !== undefined) {
-          state.disposeLoader();
-          state.disposeLoader = undefined;
-        }
-        const off = agentTools.register(buildLoader({ ptc: isPtc }));
-        state.disposeLoader = typeof off === 'function' ? off : () => {};
+      const loaderLang = state.catalogLanguage ?? catalogLanguageFor(state);
+      if (needed && (state.disposeLoader === undefined || state.loaderPtc !== isPtc || state.loaderLanguage !== loaderLang)) {
+        const prevDispose = state.disposeLoader;
+        state.disposeLoader = undefined;
+        if (prevDispose !== undefined) prevDispose();
         state.loaderPtc = isPtc;
+        state.loaderLanguage = loaderLang;
+        const off = agentTools.register(buildLoader({ ptc: isPtc, language: loaderLang }));
+        state.disposeLoader = typeof off === 'function' ? off : () => {};
       } else if (!needed && state.disposeLoader !== undefined) {
-        state.disposeLoader();
+        const prevDispose = state.disposeLoader;
         state.disposeLoader = undefined;
         state.loaderPtc = undefined;
+        state.loaderLanguage = undefined;
+        prevDispose();
       }
     } catch (error) {
+      if (state.disposeLoader === undefined) {
+        state.loaderPtc = undefined;
+        state.loaderLanguage = undefined;
+      }
       logger(`loader registration failed: ${error?.message ?? error}`);
+    } finally {
+      state.syncingLoader = false;
     }
   }
 
@@ -2592,15 +2646,21 @@ export function apply(ctx, config = {}) {
       // same description fallback catalogFor() uses. Running sessions keep the
       // table they were attached with, so this can differ from a live prompt.
       const isPtcPreset = active[0]?.view === 'ptc' || cached?.isPtc === true;
+      const deferredPreviewRows = rows.filter(row => row.state === 'deferred' && !row.upstream && !row.stale);
+      const previewLang = resolveCatalogLanguage(
+        draftState.language,
+        deferredPreviewRows.map(row => cached?.toolMap?.get(row.name)?.description ?? scan.descriptions?.[row.name] ?? ''),
+      );
       const catalog = pp.mode === 'governance'
         ? catalogText({
-            clusters: buildClusters(rows.filter(row => row.state === 'deferred' && !row.upstream && !row.stale).map(row => row.name)).map(cluster => ({ ...cluster })),
+            clusters: buildClusters(deferredPreviewRows.map(row => row.name)).map(cluster => ({ ...cluster })),
             summaries: Object.fromEntries(rows.filter(row => row.state === 'deferred').map(row => {
               const description = cached?.toolMap?.get(row.name)?.description ?? scan.descriptions?.[row.name] ?? '';
               return [row.name, summaryFor(row.name, description, CATALOG_SUMMARIES, summaryState.entries)];
             }).filter(entry => entry[1].length > 0)),
             clusterHints: summaryState.clusters,
             ptc: isPtcPreset,
+            language: previewLang,
           })
         : '';
       const isStalePreset = !registryIds.has(presetId) && configuredIds.includes(presetId);
@@ -2990,13 +3050,37 @@ export function apply(ctx, config = {}) {
         }
         // Writing keeps the saved route: the tier is an addition to the same
         // file, not a replacement for the model choice.
-        writeDraftRoute(draftFile, draftState.route, tier);
+        writeDraftRoute(draftFile, draftState.route, tier, draftState.language);
         draftState = readDraftRoute(draftFile);
         const spec = LENGTH_TIERS[tier];
         return sendJson(res, 200, {
           ok: true,
           lengthTier: tier,
           spec: { id: spec.id, label: spec.label, max: spec.max, batch: spec.batch, maxTokens: spec.maxTokens, descriptionChars: spec.descriptionChars },
+          backup,
+          draft: draftPlan(),
+        });
+      }
+      if (tail === '/draft-language' && req.method === 'PUT') {
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          return sendError(res, 400, `invalid body: ${error?.message ?? error}`);
+        }
+        const language = body?.language;
+        if (!isDraftLanguage(language)) {
+          return sendError(res, 400, `language must be one of ${draftLanguageList().map(item => item.id).join(', ')}`);
+        }
+        const backup = backupDraftFile();
+        if (backup !== true && fileExists(draftFile)) {
+          return sendError(res, 500, 'draft route file exists but cannot be backed up; refusing to overwrite');
+        }
+        writeDraftRoute(draftFile, draftState.route, draftState.lengthTier, language);
+        draftState = readDraftRoute(draftFile);
+        return sendJson(res, 200, {
+          ok: true,
+          language,
           backup,
           draft: draftPlan(),
         });
@@ -3013,9 +3097,9 @@ export function apply(ctx, config = {}) {
           if (backup !== true && fileExists(draftFile)) {
             return sendError(res, 500, 'draft route file exists but cannot be backed up; refusing to overwrite');
           }
-          // Resetting the model keeps the saved tier: the two preferences are
-          // independent even though they share a file.
-          writeDraftRoute(draftFile, null, draftState.lengthTier);
+          // Resetting the model keeps the saved tier and language: the preferences
+          // are independent even though they share a file.
+          writeDraftRoute(draftFile, null, draftState.lengthTier, draftState.language);
           draftState = readDraftRoute(draftFile);
           return sendJson(res, 200, { ok: true, reset: true, backup, draft: draftPlan() });
         }
@@ -3046,7 +3130,7 @@ export function apply(ctx, config = {}) {
         if (backup !== true && fileExists(draftFile)) {
           return sendError(res, 500, 'draft route file exists but cannot be backed up; refusing to overwrite');
         }
-        writeDraftRoute(draftFile, route, draftState.lengthTier);
+        writeDraftRoute(draftFile, route, draftState.lengthTier, draftState.language);
         draftState = readDraftRoute(draftFile);
         return sendJson(res, 200, { ok: true, route, backup, draft: draftPlan() });
       }
@@ -3160,6 +3244,10 @@ export function apply(ctx, config = {}) {
         }
         const plan = draftPlan();
         if (plan.enabled !== true) return sendJson(res, 501, { ok: false, reason: plan.reason, draft: plan });
+        const draftLanguage = body?.language !== undefined ? body.language : plan.language;
+        if (!isDraftLanguage(draftLanguage)) {
+          return sendError(res, 400, `language must be one of ${draftLanguageList().map(item => item.id).join(', ')}`);
+        }
         const capRes = body?.maxLength !== undefined ? resolveSlimMaxLength(body.maxLength) : { maxLength: slimState.maxLength, valid: true };
         if (!capRes.valid) {
           return sendError(res, 400, `maxLength must be an integer between ${MIN_SLIM_MAX_LENGTH} and ${MAX_SLIM_MAX_LENGTH}`);
@@ -3179,11 +3267,13 @@ export function apply(ctx, config = {}) {
             { provider: plan.provider, model: plan.model },
             items,
             capRes.maxLength,
+            draftLanguage,
           );
           return sendJson(res, 200, {
             ok: true,
             drafts,
             maxLength: capRes.maxLength,
+            language: draftLanguage,
             model: { provider: plan.provider, model: plan.model },
           });
         } catch (error) {
@@ -3219,6 +3309,10 @@ export function apply(ctx, config = {}) {
           return sendError(res, 400, `at most ${spec.batch} tools can be drafted per request in the ${spec.id} tier`);
         }
         if (plan.enabled !== true) return sendJson(res, 501, { ok: false, reason: plan.reason, draft: plan });
+        const draftLanguage = body?.language !== undefined ? body.language : plan.language;
+        if (!isDraftLanguage(draftLanguage)) {
+          return sendError(res, 400, `language must be one of ${draftLanguageList().map(item => item.id).join(', ')}`);
+        }
         // Cold start: `/state` has not populated the preset cache or the scan
         // snapshot yet, so every requested tool would look description-less.
         // Warm them here instead of returning "no description" for valid tools.
@@ -3238,13 +3332,14 @@ export function apply(ctx, config = {}) {
             { provider: plan.provider, model: plan.model },
             items,
             plan.lengthTier,
-            { includeClusterHints, clusterHints: summaryState.clusters },
+            { includeClusterHints, clusterHints: summaryState.clusters, language: draftLanguage },
           );
           return sendJson(res, 200, {
             ok: true,
             drafts,
             ...(includeClusterHints ? { clusterHints } : {}),
             lengthTier: plan.lengthTier,
+            language: draftLanguage,
             model: { provider: plan.provider, model: plan.model },
           });
         } catch (error) {
