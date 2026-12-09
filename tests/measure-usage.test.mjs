@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { measure, parseArgs, toolDefinitionChars } from '../scripts/measure-usage.mjs';
+import { zstdCompressSync } from 'node:zlib';
+import { extractSessionPreset, findOriginalDescriptions, measure, parseArgs, toolDefinitionChars } from '../scripts/measure-usage.mjs';
 import { createLoaderTool } from '../src/core/loader-tool.js';
 import { clustersWithFrequency, definitionChars } from '../src/core/scan.js';
+import { hashSourceDescription } from '../src/core/slim.js';
 
 test('measure isolates PTC SDK and catalog sections to the first system message', () => {
   const catalogBlock = [
@@ -428,4 +433,156 @@ test('measure reports slimResident active, stale and savedDescChars while keepin
   // Without slim/policy options, slimResident defaults to zeros cleanly.
   const empty = measure(events, 'no-slim');
   assert.deepEqual(empty.slimResident, { configuredCount: 0, activeCount: 0, staleCount: 0, savedDescChars: 0 });
+});
+
+test('measure scopes slimResident.configuredCount to session agentPreset and honors explicit preset override', () => {
+  const policy = {
+    schemaVersion: 1,
+    presets: {
+      standard: { mode: 'governance', tools: { bash: 'slim', read: 'slim' } },
+      other: { mode: 'governance', tools: { write: 'slim', edit: 'slim', grep: 'slim' } },
+      liangshen: { mode: 'passthrough' },
+    },
+  };
+  const slim = {
+    maxLength: 400,
+    entries: {
+      bash: { description: '执行命令。', sourceHash: hashSourceDescription('Original bash description') },
+      read: { description: '读取文件。', sourceHash: hashSourceDescription('Original read description') },
+      write: { description: '写入文件。', sourceHash: hashSourceDescription('Original write description') },
+    },
+  };
+  const events = [
+    { type: 'session', version: 4, id: 's1', agentPreset: 'standard' },
+    {
+      type: 'request/header',
+      data: {
+        tools: [
+          { name: 'bash', description: '执行命令。', parameters: {} },
+          { name: 'read', description: '读取文件。', parameters: {} },
+        ],
+      },
+    },
+  ];
+  assert.equal(extractSessionPreset(events), 'standard');
+  const res = measure(events, 'std-session', { policy, slim });
+  assert.equal(res.slimResident.configuredCount, 2);
+  assert.equal(res.slimResident.activeCount, 2);
+
+  // Passthrough session preset reports 0 configuredCount instead of unioning other presets.
+  const passthroughRes = measure(
+    [{ type: 'session', version: 4, id: 's2', agentPreset: 'liangshen' }, events[1]],
+    'pt-session',
+    { policy, slim },
+  );
+  assert.equal(passthroughRes.slimResident.configuredCount, 0);
+  assert.equal(passthroughRes.slimResident.activeCount, 0);
+
+  // Explicit options.preset overrides session header.
+  const overrideRes = measure(events, 'override-session', { policy, slim, preset: 'other' });
+  assert.equal(overrideRes.slimResident.configuredCount, 3);
+});
+
+test('findOriginalDescriptions resolves exact sourceHash matches from history and supports baseline fallback', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tg-measure-'));
+  try {
+    const origBash = 'Run a shell command in a fresh subshell with detailed guidance and safety notes.';
+    const origRead = 'Read a UTF-8 file by line range with explicit offset controls.';
+    const policy = {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { bash: 'slim', read: 'slim' } },
+        other: { mode: 'governance', tools: { write: 'slim' } },
+      },
+    };
+    const slim = {
+      maxLength: 400,
+      entries: {
+        bash: { description: '执行命令。', sourceHash: hashSourceDescription(origBash) },
+        read: { description: '读取文件。', sourceHash: hashSourceDescription(origRead) },
+        write: { description: '写入文件。', sourceHash: hashSourceDescription('Original write desc') },
+      },
+    };
+
+    // Historical session log containing un-slimmed bash (matching hash) and an outdated read (wrong hash).
+    const histDir = join(root, 'sessions', 'ws1', 'session-hist');
+    await mkdir(histDir, { recursive: true });
+    const histPath = join(histDir, 'session.v4.jsonl.zstd');
+    const histLines = [
+      JSON.stringify({ type: 'session', version: 4, id: 'hist', agentPreset: 'standard' }),
+      JSON.stringify({
+        type: 'request/header',
+        data: {
+          header: {
+            tools: [
+              { name: 'bash', description: origBash, parameters: {} },
+              { name: 'read', description: 'Outdated read wording that fails hash check', parameters: {} },
+            ],
+          },
+        },
+      }),
+    ].join('\n');
+    await writeFile(histPath, zstdCompressSync(Buffer.from(histLines, 'utf8')));
+
+    // Target session contains origRead only; excluding it verifies excludePath actually skips it.
+    const curDir = join(root, 'sessions', 'ws1', 'session-cur');
+    await mkdir(curDir, { recursive: true });
+    const curPath = join(curDir, 'session.v4.jsonl.zstd');
+    const curLines = [
+      JSON.stringify({ type: 'session', version: 4, id: 'cur', agentPreset: 'standard' }),
+      JSON.stringify({
+        type: 'request/header',
+        data: { header: { tools: [{ name: 'read', description: origRead, parameters: {} }] } },
+      }),
+    ].join('\n');
+    await writeFile(curPath, zstdCompressSync(Buffer.from(curLines, 'utf8')));
+
+    // Corrupt historical log is skipped cleanly.
+    const badDir = join(root, 'sessions', 'ws1', 'session-corrupt');
+    await mkdir(badDir, { recursive: true });
+    await writeFile(join(badDir, 'session.v4.jsonl.zstd'), Buffer.from('not-zstd-bytes'));
+
+    const fromHistory = await findOriginalDescriptions({
+      home: root,
+      policy,
+      slim,
+      preset: ' standard ',
+      excludePath: curPath,
+    });
+    assert.equal(fromHistory.bash, origBash);
+    assert.equal(fromHistory.read, undefined);
+    assert.equal(fromHistory.write, undefined);
+
+    // Explicit baseline fills read when non-slim, and skips entries equal to slim text.
+    const fromBaseline = await findOriginalDescriptions({
+      home: root,
+      policy,
+      slim,
+      preset: 'standard',
+      excludePath: curPath,
+      baselineEvents: [
+        {
+          type: 'request/header',
+          data: {
+            tools: [
+              { name: 'read', description: 'Baseline read description' },
+              { name: 'bash', description: '执行命令。' },
+            ],
+          },
+        },
+      ],
+    });
+    assert.equal(fromBaseline.bash, origBash);
+    assert.equal(fromBaseline.read, 'Baseline read description');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('parseArgs supports --preset and --baseline flags and rejects missing values', () => {
+  const parsed = parseArgs(['--latest', '--preset', 'standard', '--baseline=/tmp/base.zstd']);
+  assert.equal(parsed.preset, 'standard');
+  assert.equal(parsed.baseline, '/tmp/base.zstd');
+  assert.throws(() => parseArgs(['--preset', '--json']), /missing value for --preset/);
+  assert.throws(() => parseArgs(['--baseline=']), /missing value for --baseline/);
 });

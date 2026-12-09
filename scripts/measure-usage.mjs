@@ -4,18 +4,18 @@
  *
  * Usage:
  *   node scripts/measure-usage.mjs --session <session.v4.jsonl.zstd>
- *   node scripts/measure-usage.mjs --latest [--home <DSH_HOME>] [--json]
+ *   node scripts/measure-usage.mjs --latest [--home <DSH_HOME>] [--profile <name>] [--preset <id>] [--baseline <path>] [--json]
  *
  * The first request of a session is the only one whose input-token count can
  * be compared across installs: later steps also carry conversation growth.
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { decodeZstdFrames } from '../src/core/sessions.js';
-import { policyPath, readPolicy } from '../src/core/config.js';
-import { normalizeDescription, readSlimDescriptions, slimPath } from '../src/core/slim.js';
+import { decodeZstdFrames, MAX_SESSION_LOG_BYTES, parseEventLines } from '../src/core/sessions.js';
+import { policyPath, readPolicy, setOwn } from '../src/core/config.js';
+import { hashSourceDescription, isValidSourceHash, normalizeDescription, readSlimDescriptions, slimPath } from '../src/core/slim.js';
 
 const CATALOG_HEADING_RE = /(?:^|\n)(## 按需加载工具目录)(?:\n|$)/u;
 const CATALOG_MARKER = '以下工具的完整定义未在本次会话中常驻';
@@ -25,6 +25,13 @@ const UNKNOWN_TOOL_RE = /\bUNKNOWN_TOOL\b|unknown\s+tool|tool\s+["'`]?[^"'`\s]+[
 
 function payloadOf(event) {
   return event?.data !== undefined && event.data !== null && typeof event.data === 'object' ? event.data : event;
+}
+
+function sessionPresetFromEvent(event, data) {
+  for (const raw of [event?.agentPreset, data?.agentPreset]) {
+    if (typeof raw === 'string' && raw.trim().length > 0) return raw.trim();
+  }
+  return undefined;
 }
 
 function parseArguments(raw) {
@@ -148,6 +155,7 @@ export function measure(events, path, options = {}) {
   let carrier = 'unknown';
   let declaredTools = [];
   let firstSystemBlocks;
+  let sessionPreset;
   let usage;
   const calls = new Map();
   const loaderCallIds = new Set();
@@ -170,7 +178,9 @@ export function measure(events, path, options = {}) {
   for (const event of events) {
     if (event === null || typeof event !== 'object') continue;
     const data = payloadOf(event);
-    if (event.type === 'request/header') {
+    if (event.type === 'session' && sessionPreset === undefined) {
+      sessionPreset = sessionPresetFromEvent(event, data);
+    } else if (event.type === 'request/header') {
       const tools = data?.header?.tools ?? data?.tools;
       if (Array.isArray(tools) && declaredTools.length === 0) declaredTools = tools;
     } else if (event.type === 'system/message' && firstSystemBlocks === undefined) {
@@ -257,10 +267,13 @@ export function measure(events, path, options = {}) {
   };
   const policyPresets = options?.policy?.presets;
   const slimEntries = options?.slim?.entries;
+  const effectivePreset = (typeof options?.preset === 'string' && options.preset.trim().length > 0)
+    ? options.preset.trim()
+    : sessionPreset;
   if (policyPresets && typeof policyPresets === 'object') {
     const configuredSlim = new Set();
     for (const [presetId, presetCfg] of Object.entries(policyPresets)) {
-      if (options.preset && presetId !== options.preset) continue;
+      if (effectivePreset !== undefined && presetId !== effectivePreset) continue;
       if (presetCfg?.mode !== 'governance' || !presetCfg.tools || typeof presetCfg.tools !== 'object') continue;
       for (const [toolName, toolState] of Object.entries(presetCfg.tools)) {
         if (toolState === 'slim') configuredSlim.add(toolName);
@@ -319,15 +332,15 @@ export function measure(events, path, options = {}) {
   };
 }
 
-/** Newest session log under a DSH home. */
-async function latestLog(home) {
+/** Session logs under a DSH home, newest first. */
+async function listSessionLogs(home) {
   const root = join(home, 'sessions');
   const files = [];
   let workspaces;
   try {
     workspaces = await readdir(root, { withFileTypes: true });
   } catch {
-    return undefined;
+    return [];
   }
   for (const workspace of workspaces) {
     if (!workspace.isDirectory()) continue;
@@ -341,14 +354,117 @@ async function latestLog(home) {
       if (!session.isDirectory()) continue;
       const path = join(root, workspace.name, session.name, 'session.v4.jsonl.zstd');
       try {
-        files.push({ path, mtimeMs: (await stat(path)).mtimeMs });
+        const info = await stat(path);
+        files.push({ path, mtimeMs: info.mtimeMs, size: info.size });
       } catch {
         // No v4 log.
       }
     }
   }
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return files[0]?.path;
+  return files;
+}
+
+/** Read and parse a zstd-compressed v4 session log. */
+async function readSessionEvents(path) {
+  const buffer = await readFile(path);
+  return parseEventLines(decodeZstdFrames(buffer));
+}
+
+/** Extract `agentPreset` from a parsed session event list, when present. */
+export function extractSessionPreset(events) {
+  for (const event of events) {
+    if (event === null || typeof event !== 'object' || event.type !== 'session') continue;
+    const found = sessionPresetFromEvent(event, payloadOf(event));
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve original (un-slimmed) tool descriptions for configured slim entries
+ * by checking an explicit baseline session first, then scanning recent session
+ * logs under `home` for exact `sourceHash` matches.
+ */
+export async function findOriginalDescriptions({
+  home,
+  policy,
+  slim,
+  preset,
+  baselineEvents,
+  excludePath,
+  sessionLogs,
+  maxScanFiles = 60,
+} = {}) {
+  const result = {};
+  const policyPresets = policy?.presets;
+  const slimEntries = slim?.entries;
+  if (!policyPresets || typeof policyPresets !== 'object' || !slimEntries || typeof slimEntries !== 'object') {
+    return result;
+  }
+  const normalizedPreset = typeof preset === 'string' && preset.trim().length > 0 ? preset.trim() : undefined;
+  const neededHashes = new Map();
+  const slimTexts = new Map();
+  for (const [presetId, presetCfg] of Object.entries(policyPresets)) {
+    if (normalizedPreset !== undefined && presetId !== normalizedPreset) continue;
+    if (presetCfg?.mode !== 'governance' || !presetCfg.tools || typeof presetCfg.tools !== 'object') continue;
+    for (const [toolName, toolState] of Object.entries(presetCfg.tools)) {
+      if (toolState !== 'slim') continue;
+      const entry = Object.hasOwn(slimEntries, toolName) ? slimEntries[toolName] : undefined;
+      const slimText = normalizeDescription(entry?.description ?? '');
+      if (slimText.length === 0) continue;
+      slimTexts.set(toolName, slimText);
+      if (isValidSourceHash(entry?.sourceHash)) neededHashes.set(toolName, entry.sourceHash);
+    }
+  }
+  if (slimTexts.size === 0) return result;
+
+  const collectFromEvents = (events, allowUnverifiedFallback) => {
+    for (const event of events) {
+      if (event === null || typeof event !== 'object' || event.type !== 'request/header') continue;
+      const data = payloadOf(event);
+      const tools = data?.header?.tools ?? data?.tools;
+      if (!Array.isArray(tools)) continue;
+      for (const tool of tools) {
+        const name = tool?.name;
+        const desc = tool?.description;
+        if (typeof name !== 'string' || typeof desc !== 'string' || desc.length === 0) continue;
+        if (Object.hasOwn(result, name)) continue;
+        const expectedHash = neededHashes.get(name);
+        if (expectedHash !== undefined && hashSourceDescription(desc) === expectedHash) {
+          setOwn(result, name, desc);
+          neededHashes.delete(name);
+        } else if (allowUnverifiedFallback && slimTexts.has(name) && normalizeDescription(desc) !== slimTexts.get(name)) {
+          setOwn(result, name, desc);
+          neededHashes.delete(name);
+        }
+      }
+      if (neededHashes.size === 0 && !allowUnverifiedFallback) return;
+    }
+  };
+
+  if (Array.isArray(baselineEvents)) {
+    collectFromEvents(baselineEvents, true);
+  }
+  if (neededHashes.size === 0 || typeof home !== 'string' || home.length === 0) return result;
+
+  const excluded = typeof excludePath === 'string' && excludePath.length > 0 ? resolve(excludePath) : undefined;
+  const logs = Array.isArray(sessionLogs) ? sessionLogs : await listSessionLogs(home);
+  let scanned = 0;
+  for (const log of logs) {
+    if (neededHashes.size === 0 || scanned >= maxScanFiles) break;
+    if (excluded !== undefined && resolve(log.path) === excluded) continue;
+    if (typeof log.size === 'number' && log.size > MAX_SESSION_LOG_BYTES) continue;
+    scanned += 1;
+    let events;
+    try {
+      events = await readSessionEvents(log.path);
+    } catch {
+      continue;
+    }
+    collectFromEvents(events, false);
+  }
+  return result;
 }
 
 export function parseArgs(argv) {
@@ -375,6 +491,10 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--home=')) out.home = takeEquals(arg, '--home=');
     else if (arg === '--profile') { out.profile = takeValue('--profile', i); i += 1; }
     else if (arg.startsWith('--profile=')) out.profile = takeEquals(arg, '--profile=');
+    else if (arg === '--preset') { out.preset = takeValue('--preset', i); i += 1; }
+    else if (arg.startsWith('--preset=')) out.preset = takeEquals(arg, '--preset=');
+    else if (arg === '--baseline') { out.baseline = takeValue('--baseline', i); i += 1; }
+    else if (arg.startsWith('--baseline=')) out.baseline = takeEquals(arg, '--baseline=');
     else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`unknown argument ${arg}`);
   }
@@ -384,32 +504,38 @@ export function parseArgs(argv) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('usage: measure-usage.mjs (--session <path> | --latest) [--home <DSH_HOME>] [--json]');
+    console.log('usage: measure-usage.mjs (--session <path> | --latest) [--home <DSH_HOME>] [--profile <name>] [--preset <id>] [--baseline <path>] [--json]');
     return;
   }
-  const path = args.session ?? (args.latest ? await latestLog(args.home) : undefined);
+  const cachedLogs = args.session === undefined && args.latest ? await listSessionLogs(args.home) : undefined;
+  const path = args.session ?? cachedLogs?.[0]?.path;
   if (path === undefined) {
     console.error('no session log found; pass --session <path>');
     process.exitCode = 2;
     return;
   }
-  const buffer = await readFile(path);
-  const events = decodeZstdFrames(buffer)
-    .split('\n')
-    .filter(line => line.length > 0)
-    .flatMap(line => {
-      try {
-        const value = JSON.parse(line);
-        return value !== null && typeof value === 'object' ? [value] : [];
-      } catch {
-        return [];
-      }
-    });
+  const events = await readSessionEvents(path);
   const policyRes = readPolicy(policyPath(undefined, args.profile, args.home));
   const slimRes = readSlimDescriptions(slimPath(undefined, args.profile, args.home));
+  const policy = policyRes.exists && !policyRes.corrupt ? policyRes.policy : undefined;
+  const slim = slimRes.exists && !slimRes.corrupt ? slimRes : undefined;
+  const presetArg = typeof args.preset === 'string' && args.preset.trim().length > 0 ? args.preset.trim() : undefined;
+  const effectivePreset = presetArg ?? extractSessionPreset(events);
+  const baselineEvents = args.baseline ? await readSessionEvents(args.baseline) : undefined;
+  const originalDescriptions = await findOriginalDescriptions({
+    home: args.home,
+    policy,
+    slim,
+    preset: effectivePreset,
+    baselineEvents,
+    excludePath: path,
+    sessionLogs: cachedLogs,
+  });
   const result = measure(events, path, {
-    policy: policyRes.exists && !policyRes.corrupt ? policyRes.policy : undefined,
-    slim: slimRes.exists && !slimRes.corrupt ? slimRes : undefined,
+    policy,
+    slim,
+    preset: effectivePreset,
+    originalDescriptions,
   });
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
