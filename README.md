@@ -43,8 +43,8 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 环境要求：Node.js `>= 22.15.0`，DSH `>= 0.2.3-alpha.3 < 0.3.0`。
 
 ```bash
-# 1. 安装当前最新正式版（v2.5.0）；如使用其他 profile，将 web 替换即可
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.0/dsh-tool-governance-2.5.0.tgz
+# 1. 安装当前最新正式版（v2.5.1）；如使用其他 profile，将 web 替换即可
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.1/dsh-tool-governance-2.5.1.tgz
 
 # 2. （可选）检查挂载：输出中看到 id: tool-governance 即就绪
 dsh --profile web --dump-config
@@ -100,10 +100,10 @@ dsh --profile web --dump-config
 
 ```bash
 # 方式一：安装正式版安装包（推荐，速度快、版本固定）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.0/dsh-tool-governance-2.5.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.1/dsh-tool-governance-2.5.1.tgz
 
 # 方式二：从 GitHub 版本标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.1
 
 # 升级：将上方版本号替换为 Releases 页最新版，直接再次执行 add 覆盖即可
 # 卸载：移除插件挂载，重启 DSH 后恢复原状

@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.5.0`（2026-12-09）已发布——包含 **v2.5 AI 生成语言选项**（`055588c`，F01–F05：`source` 跟随原文 / `en` / `zh` 统一语言偏好、摘要挡位 `14/30/90` 一视同仁、主导语言自动判定、中英双套按需目录与 `tg_load_tools` 模板、`measure-usage` 英文目录兼容、设置页共享语言下拉与估算 token 展示）以及**热卸载插件即时清除缓存并隐藏失效行、常驻说明改用悬停即时浮窗**（`2a7dfa6`），经独立只读 Review 闭环修复，356/356 自动化测试与 `npm run check:counts` 通过，详见 `docs/handoffs/2026-12-09-v2.5-draft-language-option.md`。此前 v2.4.1（`a2b7c72`）、v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道。**最新进展**：`v2.5.1`（2026-12-10）已发布——包含**目录与 `tg_load_tools` 提示词职责正交去重、退订提示与调用卡片双语化、零折叠空挂抑制、`syncAgentSurfaces` 语言/提交态生命周期保护以及设置页切换生成语言静默刷新预览**（`8358c5a`），经零历史独立只读 Review 两轮闭环至 0 高 / 0 中，359/359 自动化测试与 `npm run check:counts` 通过，详见 `docs/handoffs/2026-12-10-loader-prompt-dedup-and-lifecycle.md`。此前 v2.5.0（`7438ee3` / `055588c` / `2a7dfa6`）、v2.4.1（`a2b7c72`）、v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -19,6 +19,7 @@
 - 禁止宣称插件「全程保护 Prompt Cache 不失效」 —— 后果：系统提示与目录文本可冻结，但工具解锁按名称顺序插入清单中部，插入点之后的前缀必重算；准确表述见 `docs/product-specs/deferred-tool-loading-investigation.md`。
 - 禁止在未确认路由 `toolUpdate` 有值时依赖 `deferLoading` —— 后果：路由未声明时宿主会剥离该字段后全量发送（`dsh-llm/lib/index.js` 的 `projectToolUpdates`），标记静默失效；须以 `ctx.llm.resolveModelInfo().toolUpdate` 判定。
 - 禁止在会话中途通过 `restrict({ deny })` 隐藏已可见工具，或试图通过翻转 `deferLoading: true → false` 激活已预标工具 —— 后果：前者在 `addition-only` 路由下触发 `tool-removal` 重建声明基线（`dsh-llm`），后者触发 `dsh-session-store` 的 `redeclared` 基线重置且 `dsh-agent-loop` 不会生成 `tool-addition`。
+- 禁止在同预设会话已提交后因策略编辑卸载或重注册 `tg_load_tools` 切换描述语言，或用 `state.restored !== 'none'` 判定会话已提交首轮提示词 —— 后果：前者触发 `redeclared` 基线重置，后者在真实 DSH 空事件流 `[]` 下恒为真导致首轮前预设切换退订语言刷新失效。
 - 禁止向 `src/` 引入独立 `node_modules` 依赖，或在 `src/client.js` 中输出未包装原生 ESM —— 后果：破坏 `dsh plugin add link:` 零构建加载约定（客户端须使用 `require('react')` + `React.createElement`）。
 - 禁止在 `src/client.js` 中把 `--dsw-alias-brand-primary` 当作填充背景色再硬编码白字，或使用宿主不存在的 `--dsw-alias-bg-primary` / `--dsw-alias-bg-secondary` / `--dsw-alias-bg-hover` —— 后果：深色主题下出现白底白字；应使用 `--dsw-alias-button-primary-fill`、`--dsw-alias-label-primary-foreground` 与 `--dsw-alias-bg-layer-1` / `--dsw-alias-bg-layer-2` / `--dsw-alias-interactive-bg-hover`。
 - 禁止在 PTC 模式下依赖 `requestHeader().tools` 恢复装载状态 —— 后果：PTC 请求头仅含 `run_code`，须走 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放。
@@ -30,7 +31,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（356 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（359 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -41,10 +42,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.0/dsh-tool-governance-2.5.0.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.1/dsh-tool-governance-2.5.1.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.0
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.1
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
@@ -74,8 +75,8 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.0
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-09-v2.5-draft-language-option.md` |
-| 更早的交接记录（v1.0.1–v2.4.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-10-loader-prompt-dedup-and-lifecycle.md` |
+| 更早的交接记录（v1.0.1–v2.5.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |
 

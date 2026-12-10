@@ -1,6 +1,6 @@
 {
   "name": "dsh-tool-governance",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness tool governance: per-preset passthrough / governance / preset-only, opt-in progressive disclosure and environment scan.",

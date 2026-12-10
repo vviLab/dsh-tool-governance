@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围。所有条款均与本仓库当前源码（`src/`）及 343 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架规格（见 `docs/product-specs/v2.5-draft-language-option.md`）并将常驻原因说明改为悬停即时浮窗；2026-12-10 完成目录与 `tg_load_tools` 提示词正交去重、双语退订与调用卡片标题及零折叠空挂抑制。所有条款均与本仓库当前源码（`src/`）及 359 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -29,18 +29,18 @@
 - **三态定义**：`governance` 模式下每个工具可选 `resident`（常驻，默认不写盘）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L20]。
 - **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L78-L114] [src/index.js#L1365-L1412]；上游自管工具在 `deferred` / `slim` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。Preset 级「自管」判定仅汇总完整预设作用域差集与受治理**主会话 Agent** 的 `upstreamHidden` 交集，不纳入子代理（避免子代理自身 `toolFilter` 裁剪把主会话正常工具误标为「自管」），且与工具是否已配置为 `deferred` 无关 [src/index.js#L2050-L2073]。
 - **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes ∪ 自有层豁免` 的差集施加 `deny`，不注册 `tg_load_tools`；上游自管工具与普通全局工具同属差集，面板「屏蔽」计数包含它们 [src/core/policy.js#L117-L137]。PTC 等不可枚举预设无法枚举自带绑定，面板禁止选择该模式；若手工把文件写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
-- **第三方自管预设边界**：在 `agent.ctx` 重注册同名工具的预设（如 `claude-code`）会让这些工具落入 Agent 自有层；治理对其配置的 `deferred` / `disabled` 只保留配置值，实际仍常驻，面板按「预设自管」展示、内联提示「预设自管，实际常驻」并禁用编辑，`slim` 通过能力表预置与后置调度自动让权，动态检测亦兜底未知预设的同名覆写（详见 `docs/product-specs/agent-preset-compatibility.md`）[src/index.js#L1353-L1403] [src/index.js#L1759-L1855] [src/client.js#L1774-L1827]。提示词自管预设（如 `liangshen`）在 `system-prompt/assemble` 后回读 `tool-governance:catalog` 段，缺失时告警且其同类加载器受防死锁保护保持常驻。
+- **第三方自管预设边界**：在 `agent.ctx` 重注册同名工具的预设（如 `claude-code`）会让这些工具落入 Agent 自有层；治理对其配置的 `deferred` / `disabled` 只保留配置值，实际仍常驻，面板按「预设自管」展示、悬停即时浮窗提示「预设自管，实际常驻」并禁用编辑，`slim` 通过能力表预置与后置调度自动让权，动态检测亦兜底未知预设的同名覆写（详见 `docs/product-specs/agent-preset-compatibility.md`）。提示词自管预设（如 `liangshen`）在 `system-prompt/assemble` 后回读 `tool-governance:catalog` 段，缺失时告警且其同类加载器受防死锁保护保持常驻。
 
 ### 2.2 静态分簇目录、摘要挡位与缓存保护
 
-- **内置分簇与导语**：内置 11 个工具簇及默认场景导语 [src/core/clusters.js#L10-L113]；目录头声明 `names`（≤ 20 项）与 `clusters`（整簇展开不限项）选用策略，簇头渲染对应导语 [src/core/policy.js#L293-L338]。
+- **内置分簇与导语**：内置 11 个工具簇及默认场景导语（`src/core/clusters.js`）；目录头声明优先按 `names` 精准加载、仅确需同簇多个配套工具时传 `clusters` 的选用策略（单批 20 项上限与整簇豁免配额在 `tg_load_tools` 参数 schema 声明），簇头渲染对应导语，且目录段退订文案 `catalogRetirementText()` 与加载器调用卡片标题 `presentCall()` 同步跟随有效目录语言输出中英双语（`src/core/policy.js`、`src/core/loader-tool.js`）。
 - **三级摘要回退**：按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验）→ 边界感知截断（`summarize()`，≤ 120 码点）」解析 [src/core/policy.js#L240-L293]。
 - **会话内冻结**：`attachAgent` 时快照摘要与簇导语表，运行中修改摘要仅对新会话生效，不重写当前会话目录段 [src/index.js#L1045-L1085]。
 - **模型联合起草**：支持 `compact`（14 字内）/ `standard`（30 字内）/ `detailed`（90 字内）三挡长度控制 [src/core/summaries.js#L33-L77]，按簇分组起草并可选回填候选簇导语（≤ 80 码点）；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次 [src/index.js#L560-L674]。
 
 ### 2.3 `tg_load_tools` 装载器与静态段撤回
 
-- **展开契约**：`names` 单批上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L9]，单项名称/簇标识长度上限 `MAX_NAME_LENGTH = 128`（超长项以 `reason: 'invalid'` 拒绝，不进入相似名扫描）[src/core/policy.js#L14-L16]，`clusters` 整簇展开豁免上限；合法项部分成功装载，未知项附带最多 3 条相似名建议 `suggestions`，全成功时 `available: []` [src/core/policy.js#L366-L559]。
+- **展开与按需挂载契约**：仅当当前 Preset 存在可加载的折叠工具（或同会话内已进入模型步/恢复过历史装载）时挂载 `tg_load_tools`，零折叠工具时不空挂注册；`names` 单批上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L13]，单项名称/簇标识长度上限 `MAX_NAME_LENGTH = 128`（超长项以 `reason: 'invalid'` 拒绝，不进入相似名扫描）[src/core/policy.js#L23]，`clusters` 整簇展开豁免上限；合法项部分成功装载，未知项附带最多 3 条相似名建议 `suggestions`，全成功时 `available: []` [src/core/policy.js#L455-L600]。
 - **静态段撤回与首次指南回执**：分组任一成员落入 `disabled ∪ deferred`，或工具定义的 `guidance.section` 指向被折叠工具的共享段，即以空文本撤回对应 `tool:*`（含 `tool:schedule`）与 MCP 服务器段 `mcp:<server>:tools` 静态段且解锁后不恢复 [src/core/policy.js#L569-L606]；原文指南在施加 `deny` 之前直接从工具定义捕获（宿主对已拒绝的工具返回空 `guidance`，不能在撤段后再取），同会话首次解锁该组工具时随 `tool_result.guidance` 一次性带回，掩码施加失败时回滚并不标记已投递 [src/core/loader-tool.js#L64-L163] [src/index.js#L248-L292]。
 
 ### 2.4 子代理分级与会话恢复
@@ -80,7 +80,7 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 356 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 359 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 

@@ -2,7 +2,7 @@
 
 > **一句话定位**：说明 `dsh-tool-governance` 在 DeepSeek Harness（DSH）中的分层架构、native/PTC 双模式裁剪机制、Prompt Cache 保护边界（含工具清单插入位置代价与原生 `deferLoading` 机制的可达范围）、`tg_load_tools` 协议契约、会话恢复语义与配置存储规范。
 >
-> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）、v2.1.0 精简常驻工具定义（独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）与 v2.1.1 子代理自管判定修复；同日完成 PTC 根下治理静默失效修复（接入宿主 `tools.visible()` / `tools.registered()` / `tools.names()` 并补充 PTC 提示语，见 [docs/handoffs/2026-12-07-ptc-governance-fix.md](handoffs/2026-12-07-ptc-governance-fix.md)），并修复同类加载器冲突提示按预设实际可见范围误报、统一设置页中文术语（见 [docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md](handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md)）；2026-12-08 完成第三方自管预设（`claude-code`、`liangshen` 等）兼容修复落地（见 [docs/product-specs/agent-preset-compatibility.md](product-specs/agent-preset-compatibility.md)），实现能力表预置让权、`slim` 后置调度、动态同名覆写识别、同类加载器防死锁与目录段丢失检测。所有机制均核对自本仓库 `src/` 当前源码、309 条自动化测试与真实 DSH PTC 端到端实测结果，不含本地私有凭据数据。
+> **版本与证据口径**：v1.0.0（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正恢复语义（`pinned` / `loaded` 拆分）与面板状态列（见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测能力（独立专题规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)）、v2.1.0 精简常驻工具定义（独立专题规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）与 v2.1.1 子代理自管判定修复；同日完成 PTC 根下治理静默失效修复（接入宿主 `tools.visible()` / `tools.registered()` / `tools.names()` 并补充 PTC 提示语，见 [docs/handoffs/2026-12-07-ptc-governance-fix.md](handoffs/2026-12-07-ptc-governance-fix.md)），并修复同类加载器冲突提示按预设实际可见范围误报、统一设置页中文术语（见 [docs/handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md](handoffs/2026-12-07-ui-conflict-scope-and-terms-fix.md)）；2026-12-08 完成第三方自管预设（`claude-code`、`liangshen` 等）兼容修复落地（见 [docs/product-specs/agent-preset-compatibility.md](product-specs/agent-preset-compatibility.md)），实现能力表预置让权、`slim` 后置调度、动态同名覆写识别、同类加载器防死锁与目录段丢失检测；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架（见 [docs/product-specs/v2.5-draft-language-option.md](product-specs/v2.5-draft-language-option.md)）及热卸载插件缓存清理；2026-12-10 完成目录与 `tg_load_tools` 提示词职责正交去重、退订与调用卡片双语化、零折叠空挂抑制及 `syncAgentSurfaces` 语言/提交态生命周期治理（见 [docs/handoffs/2026-12-10-loader-prompt-dedup-and-lifecycle.md](handoffs/2026-12-10-loader-prompt-dedup-and-lifecycle.md)）。所有机制均核对自本仓库 `src/` 当前源码、359 条自动化测试与真实 DSH PTC 端到端实测结果，不含本地私有凭据数据。
 
 ## 1. 系统分层与数据流
 
@@ -58,13 +58,13 @@
 
 ### 4.1 分簇与摘要三级回退
 
-- **内置簇与导语**：`src/core/clusters.js` 维护 11 个内置簇及其默认中英双语展示名与场景导语（`BASE_CLUSTERS`、`clusterNameOf()`、`clusterHintOf()`）。`resolveCatalogLanguage()` 按 `language` 配置（`source` / `en` / `zh`）判定目录框架语言（`source` 下按当前预设被折叠工具原文主导语言自动判定：英文占比 `>= 50%` 用英文框架，否则中文）；`catalogText()` 与 `createLoaderTool()` 均提供中英双套模板（区分 native / PTC），会话附着时冻结 `state.draftLanguage` 并在预设切换时同步重置 `state.catalogLanguage` 与加载器定义。
+- **内置簇与导语**：`src/core/clusters.js` 维护 11 个内置簇及其默认中英双语展示名与场景导语（`BASE_CLUSTERS`、`clusterNameOf()`、`clusterHintOf()`）。`resolveCatalogLanguage()` 按 `language` 配置（`source` / `en` / `zh`）判定目录框架语言（`source` 下按当前预设被折叠工具原文主导语言自动判定：英文占比 `>= 50%` 用英文框架，否则中文）；`catalogText()`、`catalogRetirementText()` 与 `createLoaderTool()`（含顶层描述、参数描述与 `presentCall` 卡片标题）均提供中英双套模板（目录头聚焦路由与生效纪律，参数配额下沉至 `tg_load_tools` 参数 schema；区分 native / PTC）。会话附着时冻结 `state.draftLanguage`；`applyAgentOnce()` 过滤完失效、上游隐藏与动态自有层工具后经 `syncAgentSurfaces()` 统一同步：首轮提示词提交前（以实际历史请求头工具、非空历史事件或本 Agent 的 `step/start` / `system-prompt/assemble` 判定 `promptCommitted`）动态对齐目录、`tg_load_tools` 与 `retirement` 三者语言，提交后在同预设内锁定 `catalogLanguage` 防止中途重声明，预设切换时重置并按新预设重新判定。
 - **摘要三级解析**：`summaryFor()` 按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验命中）→ 确定性边界截断规则（`summarize()`）」逐级回退 [src/core/policy.js#L240-L293]。
 - **按簇联合起草与三挡长度控制**：`src/core/summaries.js` 定义 `compact`（14 字以内）/ `standard`（30 字以内）/ `detailed`（90 字以内）三挡 `LENGTH_TIERS` 与对应的 `maxTokens`、单批上限 [src/core/summaries.js#L33-L77]。`POST /summaries/draft` 按簇分组组织提示词并可选回填候选簇导语（≤ 80 码点）；若推理模型返回空正文，自动以 `reasoningEffort: off` 重试一次 [src/index.js#L560-L674]。
 
 ### 4.2 `tg_load_tools` 展开与回滚契约
 
-- **入参形态**：接受 `names`（字符串数组，上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L9]）与 `clusters`（簇 ID 数组，整簇展开豁免 20 项上限）[src/core/policy.js#L435-L559]；单项名称与簇标识长度上限 `MAX_NAME_LENGTH = 128`，超长项以 `reason: 'invalid'` 拒绝且不进入相似名扫描，schema `maxLength` 同步声明。
+- **按需挂载与入参形态**：仅在当前预设存在可加载折叠工具（或同预设会话已进入模型步/恢复历史装载）时注册 `tg_load_tools`，避免零折叠场景空挂工具槽位且不在已提交会话中途触发 `tool-removal`；接受 `names`（字符串数组，上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L13]）与 `clusters`（簇 ID 数组，整簇展开豁免 20 项上限）；单项名称与簇标识长度上限 `MAX_NAME_LENGTH = 128`，超长项以 `reason: 'invalid'` 拒绝且不进入相似名扫描，schema `maxLength` 同步声明。
 - **部分成功与纠错**：同一请求中合法项照常装载，未知或禁用项进入 `rejected`；未知名称通过 `suggestNames()` 提供至多 3 条相似候选建议 [src/core/policy.js#L366-L401]。全部合法时返回 `available: []` 节约上下文，存在拒绝项时返回剩余可装载工具清单。
 - **失败回滚**：若 `applyAgent()` 施加新掩码失败，装载器回滚本次 `loaded` 变更且不标记 `guidance` 已投递，待恢复后重新投递 [src/core/loader-tool.js#L64-L163]。
 
@@ -147,7 +147,7 @@
 | `POST /api/plugins/tool-governance/rescan` | `src/index.js` | 强制重新扫描历史会话日志并刷新频次统计 |
 | `PUT /api/plugins/tool-governance/presets/:id` | `src/index.js` | 校验并保存单个 Preset 策略，触发活动 Agent 掩码重算 |
 | `POST /api/plugins/tool-governance/presets/:id/clean-stale` | `src/index.js` | 清理已消失 Preset 或失效工具条目（仅在作用域视图完整时允许） |
-| 核心策略与目录生成 | `src/core/policy.js` | `governanceSets`、`presetOnlySets`、`resolveCatalogLanguage`、`catalogText`、`expandLoadRequest`、`hiddenStaticSections` |
+| 核心策略与目录生成 | `src/core/policy.js` | `governanceSets`、`presetOnlySets`、`resolveCatalogLanguage`、`catalogText`、`catalogRetirementText`、`expandLoadRequest`、`hiddenStaticSections` |
 | 客户端设置页组件 | `src/client.js` | 初始化向导、单行紧凑配置栏、策略配置/按簇摘要/数据统计视图 |
 
 ### 修订记录
