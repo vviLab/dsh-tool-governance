@@ -395,8 +395,8 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
   if (rows.length === 0) return '';
   if (isEn) {
     const howToLoad = ptc === true
-      ? `How to load: call ${LOADER_TOOL} inside ${RESERVED_TOOL}. Prefer passing \`names\` to load one or a few specific tools (up to ${MAX_LOAD_BATCH} per batch); pass \`clusters\` only when a task needs multiple paired tools in the same cluster (cluster expansion is not limited by ${MAX_LOAD_BATCH}). Newly unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not immediately in the current step), so batch-load the tools needed for the task to avoid repeated SDK appends.`
-      : `How to load: call ${LOADER_TOOL}. Prefer passing \`names\` to load one or a few specific tools (up to ${MAX_LOAD_BATCH} per batch); pass \`clusters\` only when a task needs multiple paired tools in the same cluster (cluster expansion is not limited by ${MAX_LOAD_BATCH}) to avoid bloating the tool list. Unlocked tools can be called immediately.`;
+      ? `How to load: call ${LOADER_TOOL} inside ${RESERVED_TOOL}. Prefer \`names\` for specific tools; pass \`clusters\` only when multiple paired tools in the same cluster are needed. Unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not in the current step), so batch-load needed tools together.`
+      : `How to load: call ${LOADER_TOOL}. Prefer \`names\` for specific tools; pass \`clusters\` only when multiple paired tools in the same cluster are needed to avoid bloating the tool list. Unlocked tools can be called immediately.`;
     return [
       '## On-Demand Tool Catalog',
       'The full definitions of the following tools are not resident in this session and cannot be called until unlocked; load them only when needed.',
@@ -407,8 +407,8 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
     ].join('\n');
   }
   const howToLoad = ptc === true
-    ? `加载方式：在 ${RESERVED_TOOL} 内调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制）。解锁后的新绑定将在下一轮 ${RESERVED_TOOL} 生效（当前步不可立即调用），建议一次批量解锁本次任务所需工具以减少 SDK 声明重复追加。`
-    : `加载方式：调用 ${LOADER_TOOL}，优先按需传 names 精准加载单个或少量目标工具（单批最多 ${MAX_LOAD_BATCH} 项）；仅当任务明确需要同一簇内多个配套工具时再传 clusters（整簇展开不受 ${MAX_LOAD_BATCH} 项限制），避免无必要地膨胀工具列表。加载成功后可直接调用。`;
+    ? `加载方式：在 ${RESERVED_TOOL} 内调用 ${LOADER_TOOL}，优先按需传 names 精准加载目标工具；仅当任务明确需要同一簇内多个配套工具时再传 clusters。新绑定将在下一轮 ${RESERVED_TOOL} 生效（当前步不可直接调用），建议一次批量解锁所需工具。`
+    : `加载方式：调用 ${LOADER_TOOL}，优先按需传 names 精准加载目标工具；仅当任务明确需要同一簇内多个配套工具时再传 clusters，避免无必要地膨胀工具列表。加载成功后可直接调用。`;
   return [
     '## 按需加载工具目录',
     '以下工具的完整定义未在本次会话中常驻，未解锁前不可调用；需要时再加载。',
@@ -417,6 +417,17 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
     '',
     ...rows,
   ].join('\n');
+}
+
+/**
+ * Retirement notice emitted when `tool-governance:catalog` is withdrawn mid-session.
+ * @param {'en' | 'zh' | string} [language] - effective catalog language.
+ * @returns {string} localized retirement message.
+ */
+export function catalogRetirementText(language = 'zh') {
+  return language === 'en'
+    ? `Tool governance has stopped and the on-demand tool catalog no longer applies; use your current tool list and do not call ${LOADER_TOOL}.`
+    : `工具治理已停止，按需工具目录不再适用；请以当前工具列表为准，不再调用 ${LOADER_TOOL}。`;
 }
 
 /** Levenshtein edit distance between two strings, counted in code points. */

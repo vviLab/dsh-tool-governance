@@ -5309,3 +5309,148 @@ test('estimateTokens approximates ASCII at 0.3 and non-ASCII at 0.6 and shared d
   for (const select of selects) assert.equal(select.props.value, 'en');
   assert.match(textOf(element), /约 .* tok/, 'metric strip renders estimated tokens alongside character counts');
 });
+
+test('changing draft language silently refreshes /state to update catalog preview without clearing the confirmation message', async () => {
+  const state = v3State();
+  state.draft = { ...(state.draft ?? {}), language: 'source', languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }] };
+  for (const preset of state.presets) {
+    preset.catalog = { text: '## 按需加载工具目录\n\n- `read`：读取文件', chars: 26 };
+  }
+  const summariesData = {
+    entries: {},
+    clusters: {},
+    warnings: [],
+    corrupt: false,
+    exists: false,
+    draft: {
+      enabled: true,
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      source: 'profile',
+      lengthTier: 'standard',
+      language: 'source',
+      languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }],
+      options: { groups: [] },
+    },
+  };
+  const requests = [];
+  const element = await renderPanel(state, [
+    async tree => {
+      const select = collect(tree, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
+      if (select === undefined) return false;
+      for (const preset of state.presets) {
+        preset.catalog = { text: '## On-Demand Tool Catalog\n\n- `read`: Read file', chars: 44 };
+      }
+      await select.props.onChange({ target: { value: 'en' } });
+      return true;
+    },
+    async tree => {
+      // Idempotent selection of the current language must not send duplicate requests.
+      const select = collect(tree, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
+      if (select === undefined || select.props.value !== 'en') return false;
+      await select.props.onChange({ target: { value: 'en' } });
+      return true;
+    },
+  ], summariesData, requests);
+
+  const langReqs = requests.filter(entry => entry.url.endsWith('/draft-language') && entry.method === 'PUT');
+  assert.equal(langReqs.length, 1, 'changing draft language once and re-selecting same value must send exactly one PUT /draft-language');
+  const stateReqs = requests.filter(entry => entry.url.endsWith('/state'));
+  assert.equal(stateReqs.length, 2, 'silent refresh must run once on real change and skip idempotent re-selection');
+  const studioNode = collect(element, node => typeof node.type === 'function' && node.props?.catalog !== undefined)[0];
+  assert.ok(studioNode !== undefined, 'SummaryStudio must receive catalog prop');
+  assert.match(studioNode.props.catalog.text, /## On-Demand Tool Catalog/, 'catalog preview prop must reflect the refreshed language immediately');
+  const msgBar = collect(element, node => typeof node.type === 'function' && node.props?.message?.text !== undefined)[0];
+  assert.ok(msgBar !== undefined, 'silent refresh must preserve the language-change confirmation message');
+  assert.match(msgBar.props.message.text, /生成语言已改为「English」/);
+
+  // Verify SummaryStudio language switch invokes onSaved({ silent: true }), skips idempotent re-selection,
+  // and tolerates a silent refresh failure without overwriting the confirmation message.
+  let failState = false;
+  const studioReqs = [];
+  const studioEntry = loadClient({
+    fetch: async (url, init) => {
+      const target = String(url);
+      studioReqs.push({ url: target, method: init?.method ?? 'GET', body: init?.body });
+      if (target.endsWith('/state') && failState) return { ok: false, status: 500, text: async () => JSON.stringify({ error: 'boom' }) };
+      if (target.endsWith('/summaries')) return { ok: true, status: 200, text: async () => JSON.stringify(summariesData) };
+      if (target.endsWith('/draft-language')) {
+        const parsed = JSON.parse(init?.body ?? '{}');
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, language: parsed.language, draft: { ...summariesData.draft, language: parsed.language } }) };
+      }
+      return { ok: true, status: 200, text: async () => '{}' };
+    },
+  });
+  const hooks = [];
+  const deps = new Map();
+  const memos = new Map();
+  const effects = [];
+  let mounted = false;
+  let cursor = 0;
+  let dirty = false;
+  const React = {
+    Fragment: 'fragment',
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
+    },
+    useState(initial) {
+      const i = cursor++;
+      if (!mounted) hooks[i] = typeof initial === 'function' ? initial() : initial;
+      return [hooks[i], v => { hooks[i] = typeof v === 'function' ? v(hooks[i]) : v; dirty = true; }];
+    },
+    useEffect(fn, list) {
+      const i = cursor++;
+      const prev = deps.get(i);
+      const changed = !mounted || list === undefined || prev === undefined || list.length !== prev.length || list.some((v, k) => !Object.is(v, prev[k]));
+      deps.set(i, list);
+      if (changed) effects.push(fn);
+    },
+    useMemo(fn, list) {
+      const i = cursor++;
+      const prev = memos.get(i);
+      const changed = !mounted || prev === undefined || list === undefined || list.length !== prev.list.length || list.some((v, k) => !Object.is(v, prev.list[k]));
+      if (changed) memos.set(i, { list, value: fn() });
+      return memos.get(i).value;
+    },
+    useCallback(fn, list) { return React.useMemo(() => fn, list); },
+    useRef(initial) { const i = cursor++; if (!mounted) hooks[i] = { current: initial }; return hooks[i]; },
+  };
+  const { SummaryStudio: Studio } = studioEntry.factory(() => React).__test;
+  const onSavedCalls = [];
+  let studioEl;
+  const pumpStudio = async () => {
+    for (let r = 0; r < 8; r += 1) {
+      cursor = 0;
+      studioEl = Studio({
+        ...studioNode.props,
+        onDirtyChange() {},
+        onSaved: async opts => {
+          onSavedCalls.push(opts);
+          if (failState) return false;
+          return true;
+        },
+        actionsRef: { current: null },
+      });
+      mounted = true;
+      for (const eff of effects.splice(0)) eff();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!dirty) break;
+      dirty = false;
+    }
+  };
+  await pumpStudio();
+  failState = true;
+  const studioSelect = collect(studioEl, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
+  assert.ok(studioSelect !== undefined, 'SummaryStudio must render shared draft language select');
+  await studioSelect.props.onChange({ target: { value: 'zh' } });
+  await pumpStudio();
+  // Idempotent re-selection in SummaryStudio must also be ignored.
+  const studioSelect2 = collect(studioEl, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
+  await studioSelect2.props.onChange({ target: { value: 'zh' } });
+  await pumpStudio();
+  assert.equal(studioReqs.filter(r => r.url.endsWith('/draft-language')).length, 1, 'SummaryStudio must send PUT /draft-language only once');
+  assert.equal(onSavedCalls.length, 1, 'SummaryStudio language switch must call onSaved once');
+  assert.equal(onSavedCalls[0]?.silent, true, 'SummaryStudio language switch must pass { silent: true } to onSaved');
+  const studioMsg = collect(studioEl, node => typeof node.type === 'function' && node.props?.message?.text !== undefined)[0];
+  assert.ok(studioMsg !== undefined && /生成语言已改为「中文」/.test(studioMsg.props.message.text), 'SummaryStudio confirmation message must remain intact even when silent refresh returns false');
+});

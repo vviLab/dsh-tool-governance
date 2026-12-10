@@ -67,7 +67,7 @@ import {
   validateSlimDescription,
   writeSlimDescriptions,
 } from './core/slim.js';
-import { CONFLICT_LOADERS, catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, resolveCatalogLanguage, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
+import { CONFLICT_LOADERS, catalogRetirementText, catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, resolveCatalogLanguage, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
 import { extractCompositionModules, loadPresetCapabilities, resolvePresetCapability } from './core/preset-capabilities.js';
 import { clustersWithFrequency, describeTools } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
@@ -1189,7 +1189,17 @@ export function apply(ctx, config = {}) {
         if (typeof view?.evaluateState === 'function') {
           const fold = view.evaluateState(LOADED_STATE_DEFINITION);
           const materialized = materializeLoadedFold(fold, expand);
-          if (materialized.readable) return { readable: true, loaded: materialized.loaded, source: 'evaluateState' };
+          const eventCount = typeof view?.eventCount === 'number'
+            ? view.eventCount
+            : (typeof view?.length === 'number'
+                ? view.length
+                : (typeof view?.size === 'number' ? view.size : undefined));
+          const hasEvents = eventCount !== undefined
+            ? eventCount > 0
+            : materialized.loaded.size > 0
+              || fold?.pendingCalls?.size > 0
+              || (Array.isArray(fold?.unexpandedArgs) && fold.unexpandedArgs.length > 0);
+          if (materialized.readable) return { readable: true, loaded: materialized.loaded, hasEvents, source: 'evaluateState' };
         }
       } catch {
         // Fall through to the next reader.
@@ -1200,7 +1210,7 @@ export function apply(ctx, config = {}) {
         const value = await session.readEvents();
         if (Array.isArray(value)) {
           const replayed = replayLoads(value, expand);
-          if (replayed.readable) return { readable: true, loaded: replayed.loaded, source: 'readEvents' };
+          if (replayed.readable) return { readable: true, loaded: replayed.loaded, hasEvents: value.length > 0, source: 'readEvents' };
         }
       } catch {
         // Fall through to the next reader.
@@ -1211,7 +1221,7 @@ export function apply(ctx, config = {}) {
         const value = session.snapshotEvents();
         if (Array.isArray(value)) {
           const replayed = replayLoads(value, expand);
-          if (replayed.readable) return { readable: true, loaded: replayed.loaded, source: 'snapshotEvents' };
+          if (replayed.readable) return { readable: true, loaded: replayed.loaded, hasEvents: value.length > 0, source: 'snapshotEvents' };
         }
       } catch {
         // Fall through to the next reader.
@@ -1224,13 +1234,13 @@ export function apply(ctx, config = {}) {
         const value = session.events();
         if (Array.isArray(value)) {
           const replayed = replayLoads(value, expand);
-          if (replayed.readable) return { readable: true, loaded: replayed.loaded, source: 'events' };
+          if (replayed.readable) return { readable: true, loaded: replayed.loaded, hasEvents: value.length > 0, source: 'events' };
         }
       } catch {
         // Fall through to the unreadable result.
       }
     }
-    return { readable: false, loaded: new Set(), source: 'none' };
+    return { readable: false, loaded: new Set(), hasEvents: false, source: 'none' };
   }
 
   /** Expand one replayed loader call to the tool names that existed then. */
@@ -1351,9 +1361,15 @@ export function apply(ctx, config = {}) {
         // that request was sent as a resident one. Pin it instead of counting it
         // as loaded, so the mask keeps it exposed (prompt-cache safety) while
         // `loaded` stays an honest record of real unlocks.
+        if (declared.length > 0) state.promptCommitted = true;
         for (const tool of declared) {
+          if (tool?.name === LOADER_TOOL) {
+            state.loaderCommittedInSession = true;
+            state.catalogCommittedInSession = true;
+          }
           if (configuredDeferred.has(tool?.name)) state.pinned.add(tool.name);
         }
+        if (state.pinned.size > 0) state.catalogCommittedInSession = true;
         state.pinnedRestored = true;
         restoredByHeader = true;
       }
@@ -1367,6 +1383,13 @@ export function apply(ctx, config = {}) {
     if (state.disposed) return;
     if (replayed.readable) {
       for (const loadedName of replayed.loaded) state.loaded.add(loadedName);
+      if (replayed.hasEvents === true || state.loaded.size > 0 || state.pinned.size > 0) {
+        state.promptCommitted = true;
+      }
+      if (state.loaded.size > 0) {
+        state.loaderCommittedInSession = true;
+        state.catalogCommittedInSession = true;
+      }
       state.eventSource = replayed.source;
       state.restored = restoredByHeader ? 'header+events' : 'events';
       return;
@@ -1383,6 +1406,11 @@ export function apply(ctx, config = {}) {
       if (Array.isArray(stored)) {
         for (const loadedName of stored) {
           if (typeof loadedName === 'string') state.loaded.add(loadedName);
+        }
+        if (state.loaded.size > 0) {
+          state.promptCommitted = true;
+          state.loaderCommittedInSession = true;
+          state.catalogCommittedInSession = true;
         }
         state.eventSource = 'store';
         state.restored = 'store';
@@ -1530,7 +1558,10 @@ export function apply(ctx, config = {}) {
       hintEn: cluster.hintEn,
       tools: cluster.tools,
     }));
-    const catalogLanguage = catalogLanguageFor(state, deferredForCatalog);
+    const languageLocked = state.loaderCommittedInSession === true || state.catalogCommittedInSession === true;
+    const catalogLanguage = languageLocked && state.catalogLanguage !== undefined
+      ? state.catalogLanguage
+      : catalogLanguageFor(state, deferredForCatalog);
     state.catalogLanguage = catalogLanguage;
     const text = catalogText({
       clusters,
@@ -1726,6 +1757,7 @@ export function apply(ctx, config = {}) {
     }
 
     if (pending) {
+      state.maskPending = true;
       state.warning = warning;
       return false;
     }
@@ -1764,7 +1796,7 @@ export function apply(ctx, config = {}) {
         clearTimeout(state.retryTimer);
         state.retryTimer = undefined;
       }
-      syncAgentLoader(state);
+      syncAgentSurfaces(state);
       return true;
     }
 
@@ -1804,7 +1836,7 @@ export function apply(ctx, config = {}) {
       clearTimeout(state.retryTimer);
       state.retryTimer = undefined;
     }
-    syncAgentLoader(state);
+    syncAgentSurfaces(state);
 
     const previous = state.disposeMask;
     state.disposeMask = nextDispose;
@@ -2040,6 +2072,13 @@ export function apply(ctx, config = {}) {
       disposeMask: undefined,
       disposeLoader: undefined,
       loaderPtc: undefined,
+      loaderLanguage: undefined,
+      loaderCommittedInSession: false,
+      catalogCommittedInSession: false,
+      maskPending: false,
+      promptCommitted: false,
+      sectionLanguage: undefined,
+      disposeLoaderStep: undefined,
       disposeSection: undefined,
       disposeAssemble: undefined,
       hiddenSections: new Set(),
@@ -2063,25 +2102,72 @@ export function apply(ctx, config = {}) {
     if (state.disposed) return;
 
     const agentCtx = agent.ctx;
-    try {
-      const prompt = service(agentCtx, 'systemPrompt') ?? promptService;
-      if (prompt !== undefined && typeof prompt.section === 'function') {
+    const registerCatalogSection = () => {
+      try {
+        const prompt = service(agentCtx, 'systemPrompt') ?? promptService;
+        if (prompt === undefined || typeof prompt.section !== 'function') return;
+        const currentPolicy = presetPolicy(policy, state.preset);
+        const cached = warmOf(state.preset);
+        const livePool = cached?.reliable === true ? cached.presetNames : globalNames();
+        const candidateDeferred = currentPolicy.mode === 'governance'
+          ? Object.entries(currentPolicy.tools)
+              .filter(
+                ([toolName, toolMode]) => toolMode === 'deferred'
+                  && (livePool === undefined || livePool.has(toolName))
+                  && !state.ownLayer.has(toolName)
+                  && !(state.presetManaged?.has(toolName) === true)
+                  && !CONFLICT_LOADER_SET.has(toolName),
+              )
+              .map(([toolName]) => toolName)
+          : [];
+        const retirementLang = state.catalogLanguage ?? catalogLanguageFor(state, candidateDeferred);
+        if (state.disposeSection !== undefined && state.sectionLanguage === retirementLang) return;
+        const prevSection = state.disposeSection;
+        state.disposeSection = undefined;
+        prevSection?.();
+        state.sectionLanguage = retirementLang;
         state.disposeSection = prompt.section({
           name: 'tool-governance:catalog',
           order: 4900,
-          retirement: '工具治理已停止，按需工具目录不再适用；请以当前工具列表为准，不再调用 tg_load_tools。',
+          retirement: catalogRetirementText(retirementLang),
           text: context => {
             if (context?.agent !== undefined && context.agent.id !== agent.id) return '';
             return catalogFor(state);
           },
         });
+      } catch (error) {
+        logger(`catalog section registration failed: ${error?.message ?? error}`);
       }
-    } catch (error) {
-      logger(`catalog section registration failed: ${error?.message ?? error}`);
+    };
+    state.refreshCatalogSection = registerCatalogSection;
+    registerCatalogSection();
+
+    try {
+      const offStep = agentCtx?.on?.('step/start', payload => {
+        const targetId = payload?.agent?.id ?? payload?.id;
+        if (targetId !== undefined && targetId !== agent.id) return;
+        state.promptCommitted = true;
+        if (!state.maskPending) {
+          if (state.disposeLoader !== undefined) state.loaderCommittedInSession = true;
+          if (deferredForCatalogOf(state).length > 0) state.catalogCommittedInSession = true;
+        }
+      });
+      if (typeof offStep === 'function') state.disposeLoaderStep = offStep;
+    } catch {
+      // Hosts without step/start still mark commitment on system-prompt/assemble.
     }
 
     try {
       const off = agentCtx.on?.('system-prompt/assemble', async (assembly, _context, next) => {
+        const targetId = _context?.agent?.id ?? assembly?.agent?.id;
+        if (targetId !== undefined && targetId !== agent.id) return next();
+        if (!state.disposed) {
+          state.promptCommitted = true;
+          if (!state.maskPending) {
+            if (state.disposeLoader !== undefined) state.loaderCommittedInSession = true;
+            if (deferredForCatalogOf(state).length > 0) state.catalogCommittedInSession = true;
+          }
+        }
         if (!state.disposed && !state.slimApplied) flushSlimShadows(state);
         const result = await next();
         try {
@@ -2151,7 +2237,7 @@ export function apply(ctx, config = {}) {
       state.retryTimer = undefined;
     }
     clearSlimShadows(state);
-    for (const dispose of [state.disposeMask, state.disposeLoader, state.disposeSection, state.disposeAssemble]) {
+    for (const dispose of [state.disposeMask, state.disposeLoader, state.disposeLoaderStep, state.disposeSection, state.disposeAssemble]) {
       try {
         dispose?.();
       } catch {
@@ -2177,6 +2263,8 @@ export function apply(ctx, config = {}) {
         state.everVisible.clear();
         state.catalog = undefined;
         state.catalogLanguage = undefined;
+        state.loaderCommittedInSession = false;
+        state.catalogCommittedInSession = false;
         state.withdrawnSectionTexts.clear();
         state.deliveredSections.clear();
         state.view = detectAgentView(tools, agent);
@@ -2189,11 +2277,13 @@ export function apply(ctx, config = {}) {
       seedPresetCapability(state);
       const needsWarm = canPresets && warm.get(presetId) === undefined;
       applyAgent(state, true);
+      if (!state.promptCommitted) state.refreshCatalogSection?.();
       scheduleSlimShadows(state);
       if (needsWarm) {
         void ensureWarm(presetId)
           .then(() => {
             applyAgent(state, true);
+            if (!state.promptCommitted) state.refreshCatalogSection?.();
             scheduleSlimShadows(state);
           })
           .catch(error => logger(`preset warm failed: ${error?.message ?? error}`));
@@ -2319,12 +2409,30 @@ export function apply(ctx, config = {}) {
     });
   }
 
+  /** Align catalog language, loader registration, and pre-turn section retirement after mask updates. */
+  function syncAgentSurfaces(state) {
+    state.maskPending = false;
+    const languageLocked = state.loaderCommittedInSession === true || state.catalogCommittedInSession === true;
+    if (!languageLocked) {
+      state.catalog = undefined;
+      state.catalogLanguage = catalogLanguageFor(state);
+    } else if (state.catalogLanguage === undefined) {
+      state.catalogLanguage = catalogLanguageFor(state);
+    }
+    syncAgentLoader(state);
+    if (!state.promptCommitted) state.refreshCatalogSection?.();
+  }
+
   /** Keep one Agent's loader registration in step with its governed mode. */
   function syncAgentLoader(state) {
     if (!canRegister || state.syncingLoader) return;
     const agentTools = state.agent?.ctx?.tools;
     if (agentTools === undefined || typeof agentTools.register !== 'function') return;
-    const needed = loaderWanted() && state.mode === 'governance' && state.skipped !== true;
+    const hasDeferred = deferredForCatalogOf(state).length > 0;
+    const needed = loaderWanted()
+      && state.mode === 'governance'
+      && state.skipped !== true
+      && (hasDeferred || state.loaderCommittedInSession === true);
     state.syncingLoader = true;
     try {
       const isPtc = state.view === 'ptc' || (state.view === 'unknown' && warmOf(state.preset)?.isPtc === true);
@@ -2342,6 +2450,7 @@ export function apply(ctx, config = {}) {
         state.disposeLoader = undefined;
         state.loaderPtc = undefined;
         state.loaderLanguage = undefined;
+        state.loaderCommittedInSession = false;
         prevDispose();
       }
     } catch (error) {

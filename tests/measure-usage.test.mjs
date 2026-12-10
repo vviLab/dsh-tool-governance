@@ -6,6 +6,7 @@ import test from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { extractSessionPreset, findOriginalDescriptions, measure, parseArgs, toolDefinitionChars } from '../scripts/measure-usage.mjs';
 import { createLoaderTool } from '../src/core/loader-tool.js';
+import { catalogText } from '../src/core/policy.js';
 import { clustersWithFrequency, definitionChars } from '../src/core/scan.js';
 import { hashSourceDescription } from '../src/core/slim.js';
 
@@ -94,6 +95,24 @@ test('loader-tool handles missing agent, non-governance mode, render and present
   assert.equal(loader.parameters.properties.clusters.minItems, undefined);
   assert.match(loader.description, /按需加载工具目录/);
   assert.match(loader.description, /guidance/);
+  assert.doesNotMatch(loader.description, /20/);
+  assert.doesNotMatch(loader.description, /至少提供一项/);
+  assert.match(loader.parameters.properties.names.description, /单批最多 20 项/);
+  assert.match(loader.parameters.properties.clusters.description, /不受 20 项限制/);
+  assert.doesNotMatch(loader.parameters.properties.names.description, /至少提供一项/);
+  assert.doesNotMatch(loader.parameters.properties.clusters.description, /至少提供一项/);
+
+  const loaderZhPtc = createLoaderTool({
+    agentState: () => undefined,
+    applyAgent: () => true,
+    environment: () => ({ existing: new Set(), loadable: new Set(), disabled: new Set(), clusters: [] }),
+    record: () => {},
+    ptc: true,
+    language: 'zh',
+  });
+  assert.match(loaderZhPtc.description, /下一轮 run_code/);
+  assert.match(loaderZhPtc.description, /批量解锁/);
+  assert.doesNotMatch(loaderZhPtc.description, /20/);
 
   const noAgent = await loader.execute({ names: ['workflow'] }, {});
   assert.equal(noAgent.ok, false);
@@ -110,18 +129,25 @@ test('loader-tool handles missing agent, non-governance mode, render and present
   assert.equal(JSON.parse(rendered[0].text).ok, false);
 
   const card = loader.presentCall({ names: ['workflow'], clusters: ['jobs'] });
+  assert.equal(card.card.title, '按需加载工具');
   assert.equal(card.card.subtitle, 'workflow, jobs');
+
+  const loaderEn = createLoaderTool({
+    agentState: () => undefined,
+    applyAgent: () => true,
+    environment: () => ({ existing: new Set(), loadable: new Set(), disabled: new Set(), clusters: [] }),
+    record: () => {},
+    language: 'en',
+  });
+  assert.equal(loaderEn.presentCall({ names: ['workflow'] }).card.title, 'Load on-demand tools');
 });
 
 test('measure recognizes the new ## 按需加载工具目录 heading format', () => {
-  const catalogBlock = [
-    '## 按需加载工具目录',
-    '以下工具的完整定义未在本次会话中常驻，未解锁前不可调用；需要时再加载。',
-    '加载方式：调用 tg_load_tools，明确只需单个工具传 names（单批最多 20 项），涉及配套多步操作或整套扩展能力传 clusters（整簇展开不受 20 项限制）。加载成功后可直接调用。',
-    '已在当前工具列表中的工具无需重复加载。',
-    '',
-    '- 后台任务 Jobs [clusters: jobs]：job_list — 列出后台任务',
-  ].join('\n');
+  const catalogBlock = catalogText({
+    clusters: [{ id: 'jobs', name: '后台任务 Jobs', hint: '需要管理后台任务时加载', tools: ['job_list'] }],
+    summaries: { job_list: '列出后台任务' },
+    language: 'zh',
+  });
   const events = [
     { type: 'request/header', data: { header: { tools: [{ name: 'run_code' }] } } },
     { type: 'system/message', data: { message: { content: `## Persona\nHi.\n\n${catalogBlock}\n\n## Next\nOther.` } } },
@@ -129,14 +155,11 @@ test('measure recognizes the new ## 按需加载工具目录 heading format', ()
   const result = measure(events, '/tmp/new-heading.v4.jsonl.zstd');
   assert.equal(result.catalogChars, catalogBlock.length);
 
-  const enCatalog = [
-    '## On-Demand Tool Catalog',
-    'The full definitions of the following tools are not resident in this session and cannot be called until unlocked; load them only when needed.',
-    'How to load: call tg_load_tools. Prefer passing `names` to load one or a few specific tools (up to 20 per batch).',
-    'Do not reload tools that are already in your active tool list.',
-    '',
-    '- Background Jobs [clusters: jobs] (inspect or kill jobs): job_list — List background jobs',
-  ].join('\n');
+  const enCatalog = catalogText({
+    clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list'] }],
+    summaries: { job_list: 'List background jobs' },
+    language: 'en',
+  });
   const enEvents = [
     { type: 'request/header', data: { header: { tools: [{ name: 'run_code' }] } } },
     { type: 'system/message', data: { message: { content: `## Persona\nHi.\n\n${enCatalog}\n\n## Next\nOther.` } } },

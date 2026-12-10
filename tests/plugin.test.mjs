@@ -270,9 +270,10 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
     },
     systemPrompt: {
       section: options => {
-        sections.push({ ...options });
+        const record = { ...options };
+        sections.push(record);
         return () => {
-          const index = sections.indexOf(options);
+          const index = sections.indexOf(record);
           if (index !== -1) sections.splice(index, 1);
         };
       },
@@ -349,14 +350,18 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
       return ownOfAgent(agent.id).get('tg_load_tools');
     },
     catalog(agent) {
-      const section = sections.filter(item => item.name === 'tool-governance:catalog').at(-1);
-      if (section === undefined) return '';
-      return typeof section.text === 'function' ? section.text({ agent }) : section.text;
+      for (let i = sections.length - 1; i >= 0; i -= 1) {
+        const item = sections[i];
+        if (item.name !== 'tool-governance:catalog') continue;
+        const text = typeof item.text === 'function' ? item.text({ agent }) : item.text;
+        if (typeof text === 'string' && text.length > 0) return text;
+      }
+      return '';
     },
-    async assemble(assembly) {
+    async assemble(assembly, context = {}) {
       let current = assembly;
       for (const listener of listeners.get('system-prompt/assemble') ?? []) {
-        current = await listener(current, {}, async () => current);
+        current = await listener(current, context, async () => current);
       }
       return current;
     },
@@ -2159,7 +2164,7 @@ test('a deferred tool group loses its static section and keeps it withdrawn afte
     assert.match(catalog, /^## On-Demand Tool Catalog\n/);
     assert.match(catalog, /cannot be called until unlocked/);
     assert.match(catalog, /job_kill/);
-    assert.match(host.sections[0].retirement, /不再调用 tg_load_tools/);
+    assert.match(host.sections[0].retirement, /do not call tg_load_tools/);
 
     const loaded = await loader(host, agent).execute({ clusters: ['jobs'] }, { agent });
     assert.deepEqual(loaded.loaded.sort(), ['job_kill', 'job_list', 'job_output']);
@@ -3988,11 +3993,16 @@ test('tg_load_tools description prioritizes precise names loading and reserves c
     host.emitStepStart(agent);
     const loaderDef = host.loaderFor(agent);
     assert.ok(loaderDef !== undefined, 'tg_load_tools must be registered');
-    assert.match(loaderDef.description, /prefer passing target tool names \(`names`, up to 20 per batch\)/);
-    assert.match(loaderDef.description, /pass cluster ids \(`clusters`, exempt from the 20-item cap\)/);
-    assert.match(loaderDef.parameters.properties.names.description, /Preferred:/);
+    assert.match(loaderDef.description, /On-Demand Tool Catalog/);
+    assert.match(loaderDef.description, /guidance/);
+    assert.doesNotMatch(loaderDef.description, /20/, 'top-level description must not duplicate parameter batch quotas');
+    assert.doesNotMatch(loaderDef.description, /at least one/, 'top-level description must not duplicate parameter co-requirement');
+    assert.match(loaderDef.parameters.properties.names.description, /Preferred\./);
+    assert.match(loaderDef.parameters.properties.names.description, /max 20 per batch/);
+    assert.doesNotMatch(loaderDef.parameters.properties.names.description, /at least one/);
     assert.match(loaderDef.parameters.properties.clusters.description, /multiple paired tools/);
-    assert.match(loaderDef.parameters.properties.clusters.description, /no 20-item cap/);
+    assert.match(loaderDef.parameters.properties.clusters.description, /uncapped/);
+    assert.doesNotMatch(loaderDef.parameters.properties.clusters.description, /at least one/);
   } finally {
     host.dispose();
   }
@@ -4545,12 +4555,7 @@ test('claude-code capability table yields slim, keeps preset descriptions intact
     assert.equal(denied.has('read'), false);
     assert.equal(denied.has('edit'), false);
     assert.equal(host.catalog(agent), '');
-    const loader = host.loaderFor(agent);
-    if (loader !== undefined) {
-      const res = await loader.execute({ names: ['read', 'bash'] }, { agent });
-      assert.deepEqual(res.loaded, []);
-      assert.deepEqual(res.available, []);
-    }
+    assert.equal(host.loaderFor(agent), undefined, 'no eligible deferred tools means tg_load_tools must not hang empty');
 
     const st = await call('GET', '/state');
     assert.equal(st.status, 200);
@@ -4837,10 +4842,12 @@ test('PUT /draft-language persists preference, drives drafting prompts, and free
     assert.equal(putZh.status, 200);
     assert.equal(JSON.parse(putZh.body).draft.language, 'zh');
 
-    // Existing agent stays frozen at English catalog; newly attached agent gets Chinese catalog.
+    // Existing agent stays frozen at English catalog; newly attached agent gets Chinese catalog and retirement.
     assert.equal(host.catalog(agentEn), enCatalog);
+    assert.match(host.sections[0].retirement, /do not call tg_load_tools/);
     const agentZh = await host.createAgentAsync('lang-zh');
     assert.match(host.catalog(agentZh), /^## 按需加载工具目录\n/);
+    assert.match(host.sections.at(-1).retirement, /不再调用 tg_load_tools/);
 
     // Drafting uses saved language='zh' by default and allows per-request override='en'.
     const d1 = await call('POST', '/slim-descriptions/draft', { names: ['workflow'], preset: 'standard' });
@@ -4856,16 +4863,32 @@ test('PUT /draft-language persists preference, drives drafting prompts, and free
     // Invalid override language returns 400.
     assert.equal((await call('POST', '/summaries/draft', { names: ['workflow'], language: 'invalid' })).status, 400);
 
-    // Switching preset under source mode resets catalogLanguage so loader & catalog stay aligned.
+    // Switching preset under source mode on a real-host blank session (readEvents: [])
+    // resets catalogLanguage and refreshes section retirement without leaking disposed sections.
     await call('PUT', '/draft-language', { language: 'source' });
-    const switchAgent = await host.createAgentAsync('lang-switch');
+    const sectionsBeforeSwitch = host.sections.length;
+    const switchAgent = await host.createAgentAsync('lang-switch', { readEvents: [] });
+    assert.equal(host.sections.length, sectionsBeforeSwitch + 1);
     assert.match(host.catalog(switchAgent), /^## On-Demand Tool Catalog\n/);
     assert.match(host.loaderFor(switchAgent).description, /On-Demand Tool Catalog/);
+    assert.equal(host.loaderFor(switchAgent).presentCall({ names: ['workflow'] }).card.title, 'Load on-demand tools');
+    assert.match(host.sections.at(-1).retirement, /do not call tg_load_tools/);
     host.setPreset('minimal');
     host.emit('agent-preset/selected', switchAgent.session.id, 'minimal');
     await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.sections.length, sectionsBeforeSwitch + 1, 'pre-turn refresh must dispose the replaced section');
     assert.match(host.catalog(switchAgent), /^## 按需加载工具目录\n/);
     assert.match(host.loaderFor(switchAgent).description, /按需加载工具目录/);
+    assert.equal(host.loaderFor(switchAgent).presentCall({ names: ['cn_tool'] }).card.title, '按需加载工具');
+    assert.match(host.sections.at(-1).retirement, /不再调用 tg_load_tools/);
+
+    // Once committed by a step, switching presets must NOT destroy/recreate the already-admitted section.
+    const committedSection = host.sections.at(-1);
+    host.emitStepStart(switchAgent);
+    host.setPreset('standard');
+    host.emit('agent-preset/selected', switchAgent.session.id, 'standard');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.sections.at(-1), committedSection, 'committed section must not be disposed and recreated mid-session');
   } finally {
     host.dispose();
   }
@@ -4921,6 +4944,155 @@ test('uninstalling a plugin drops its unconfigured tools from /state and marks c
     assert.equal(after.rows.find(r => r.name === 'plugin_ephemeral'), undefined, 'unconfigured removed tool must vanish from warm cache and /state');
     assert.equal(after.rows.find(r => r.name === 'plugin_configured')?.stale, true, 'configured removed tool must be marked stale immediately');
     assert.equal(after.rows.find(r => r.name === 'workflow')?.stale, false, 'still-installed deferred tool must remain live');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('governance without eligible deferred tools omits tg_load_tools until deferred tools exist and preserves committed loader mid-session', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { bash: 'disabled' } },
+        minimal: { mode: 'governance', tools: {} },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+
+    // 1. Disabled-only governance has an empty catalog and must not expose tg_load_tools.
+    const agent = await host.createAgentAsync('no-deferred');
+    host.emitStepStart(agent);
+    assert.equal(host.catalog(agent), '');
+    assert.equal(host.loaderFor(agent), undefined);
+    assert.equal(host.visibleNames(agent).includes('tg_load_tools'), false);
+
+    // 2. Adding a deferred tool registers tg_load_tools on the live Agent.
+    const addDeferred = await call('PUT', '/presets/standard', {
+      mode: 'governance',
+      tools: { bash: 'disabled', workflow: 'deferred' },
+    });
+    assert.equal(addDeferred.status, 200);
+    assert.notEqual(host.loaderFor(agent), undefined);
+    assert.match(host.catalog(agent), /workflow/);
+
+    // 3. Once a step starts with tg_load_tools active, un-deferring workflow in the same preset
+    // keeps tg_load_tools registered to avoid mid-session tool-removal baseline resets.
+    host.emitStepStart(agent);
+    const undeferSamePreset = await call('PUT', '/presets/standard', {
+      mode: 'governance',
+      tools: { bash: 'disabled' },
+    });
+    assert.equal(undeferSamePreset.status, 200);
+    assert.notEqual(host.loaderFor(agent), undefined);
+
+    // 4. Turning governance off on the same preset unregisters the committed loader.
+    const toPassthrough = await call('PUT', '/presets/standard', { mode: 'passthrough' });
+    assert.equal(toPassthrough.status, 200);
+    assert.equal(host.loaderFor(agent), undefined);
+
+    // Re-enable deferred workflow, commit via step, then switch to zero-deferred minimal preset -> drops loader.
+    await call('PUT', '/presets/standard', { mode: 'governance', tools: { workflow: 'deferred' } });
+    assert.notEqual(host.loaderFor(agent), undefined);
+    host.emitStepStart(agent);
+    host.setPreset('minimal');
+    host.emit('agent-preset/selected', agent.session.id, 'minimal');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.loaderFor(agent), undefined);
+
+    // 5. Resumed sessions (requestHeader with tg_load_tools, event replay, and state store fallback)
+    // preserve tg_load_tools even when current policy has zero deferred tools.
+    await call('PUT', '/presets/standard', { mode: 'governance', tools: { bash: 'disabled' } });
+    host.setPreset('standard');
+    const fromHeader = await host.createAgentAsync('resumed-header', {
+      requestHeader: { tools: [{ name: 'read' }, { name: 'tg_load_tools' }] },
+      readEvents: [],
+    });
+    assert.notEqual(host.loaderFor(fromHeader), undefined, 'requestHeader carrying tg_load_tools must keep loader registered');
+
+    const fromEvents = await host.createAgentAsync('resumed-events', {
+      readEvents: [
+        { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["workflow"]}' } },
+        {
+          type: 'tool/result',
+          data: {
+            message: {
+              isError: false,
+              source: { callId: 'c1' },
+              content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['workflow'], alreadyLoaded: [], rejected: [], available: [] }) }],
+            },
+          },
+        },
+      ],
+    });
+    assert.notEqual(host.loaderFor(fromEvents), undefined, 'event-replayed unlock must keep loader registered');
+
+    writeFileSync(join(host.dir, 'tool-governance-state.json'), JSON.stringify({ 'session-resumed-store': ['workflow'] }));
+    const fromStore = await host.createAgentAsync('resumed-store');
+    assert.notEqual(host.loaderFor(fromStore), undefined, 'store-restored unlock must keep loader registered');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('catalogLanguage synchronizes before first turn, freezes after commitment, and isolates multi-agent assemble events', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'cn_one', 'cn_two', 'en_upstream'],
+    scopeHidden: ['en_upstream'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { en_upstream: 'deferred', web_fetch: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    host.definitions.set('cn_one', { name: 'cn_one', description: '读取本地中文知识库并生成结构化摘要。' });
+    host.definitions.set('cn_two', { name: 'cn_two', description: '检索本地中文归档记录并校验索引一致性。' });
+    host.definitions.set('en_upstream', { name: 'en_upstream', description: 'Upstream gated English tool hidden from preset scope.' });
+    apply(host.ctx, {});
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+
+    // Attach two blank real-host agents (readEvents: []).
+    const agentA = await host.createAgentAsync('iso-a', { readEvents: [] });
+    const agentB = await host.createAgentAsync('iso-b', { readEvents: [] });
+
+    // Assembling for agentA must NOT commit agentB.
+    await host.assemble({ sections: [{ name: 'persona', text: 'hi', order: 1 }] }, { agent: agentA });
+    const loaderA0 = host.loaderFor(agentA);
+    assert.match(loaderA0.description, /On-Demand Tool Catalog/);
+
+    // Trigger GET /state so catalogFor() runs on agentB before its first turn, then change policy to Chinese-dominant deferred tools.
+    assert.equal((await call('GET', '/state')).status, 200);
+    const putChinese = await call('PUT', '/presets/standard', {
+      mode: 'governance',
+      tools: { en_upstream: 'deferred', cn_one: 'deferred', cn_two: 'deferred' },
+    });
+    assert.equal(putChinese.status, 200);
+
+    // Uncommitted agentB updates catalog, tg_load_tools, and retirement to Chinese together (upstreamHidden English tool excluded).
+    assert.match(host.catalog(agentB), /^## 按需加载工具目录\n/);
+    assert.match(host.loaderFor(agentB).description, /按需加载工具目录/);
+    const sectionB = host.sections.filter(s => s.text({ agent: agentB }) !== '')[0];
+    assert.match(sectionB.retirement, /不再调用 tg_load_tools/);
+
+    // Committed agentA keeps its English catalog framework and exact same loader registration (no mid-session re-registration).
+    assert.equal(host.loaderFor(agentA), loaderA0, 'committed session must not unregister/re-register tg_load_tools on policy edit');
+    assert.match(host.catalog(agentA), /^## On-Demand Tool Catalog\n/);
   } finally {
     host.dispose();
   }

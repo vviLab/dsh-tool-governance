@@ -5,6 +5,7 @@ import {
   MAX_AVAILABLE_HINT,
   MAX_LOAD_BATCH,
   MAX_NAME_LENGTH,
+  catalogRetirementText,
   catalogText,
   expandLoadRequest,
   governanceSets,
@@ -289,9 +290,9 @@ test('catalogText renders cluster hints and names/clusters loading strategy', ()
     clusterHints: { 'mcp:gh': '需要操作 GitHub 仓库时加载' },
   });
   assert.match(text, /优先按需传 names 精准加载/);
-  assert.match(text, /单批最多 20 项/);
+  assert.doesNotMatch(text, /单批最多 20 项/);
   assert.match(text, /仅当任务明确需要同一簇内多个配套工具时再传 clusters/);
-  assert.match(text, /整簇展开不受 20 项限制/);
+  assert.doesNotMatch(text, /不受 20 项限制/);
   assert.match(text, /避免无必要地膨胀工具列表/);
   assert.match(text, /定时调度 \[clusters: schedule\]（需要创建、查看或管理定时提醒任务时加载）：/);
   assert.match(text, /MCP · gh \[clusters: mcp:gh\]（需要操作 GitHub 仓库时加载）：/);
@@ -562,4 +563,8 @@ test('resolveCatalogLanguage detects dominant source language and catalogText re
     language: 'en',
   });
   assert.match(enPtc, /next run_code turn/);
+  assert.doesNotMatch(enPtc, /up to 20/);
+
+  assert.match(catalogRetirementText('en'), /do not call tg_load_tools/);
+  assert.match(catalogRetirementText('zh'), /不再调用 tg_load_tools/);
 });

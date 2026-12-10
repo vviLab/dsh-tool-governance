@@ -2099,9 +2099,11 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         }
       }, [moreOpen])
 
-      const load = useCallback(async resetPreset => {
+      const load = useCallback(async (resetPreset, { silent = false } = {}) => {
         const seq = ++loadSeq.current
-        setState(previous => ({ ...previous, status: previous.data ? 'refreshing' : 'loading' }))
+        if (!silent) {
+          setState(previous => ({ ...previous, status: previous.data ? 'refreshing' : 'loading' }))
+        }
         try {
           const data = await request('/state')
           if (!alive.current || seq !== loadSeq.current) return false
@@ -2128,10 +2130,16 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             return next
           })
           setActiveId(current => current ?? data.presets?.[0]?.id)
-          setMessage(undefined)
+          if (!silent) setMessage(undefined)
           return true
         } catch (error) {
           if (!alive.current || seq !== loadSeq.current) return false
+          if (silent) {
+            if (dataRef.current !== undefined) {
+              setState(previous => (previous.status === 'refreshing' ? { status: 'ready', data: dataRef.current } : previous))
+            }
+            return false
+          }
           const text = String(error?.message ?? error)
           if (dataRef.current !== undefined) {
             setState({ status: 'ready', data: dataRef.current })
@@ -3441,6 +3449,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
       const chooseSlimDraftLanguage = async event => {
         const nextLang = event.target.value
+        if (nextLang === (draftPlan?.language ?? 'source')) return
         setDraftRouting(true)
         setMessage(undefined)
         try {
@@ -3452,6 +3461,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             tone: 'ok',
             text: t("生成语言已改为「{p0}」。已存或出厂文案需重新起草才会切换语言，新会话目录将自动应用。", { p0: labels[nextLang] ?? nextLang }),
           })
+          await load(undefined, { silent: true })
         } catch (error) {
           if (alive.current) setMessage({ tone: 'error', text: t("保存生成语言失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
@@ -3831,7 +3841,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           onDirtyChange: reportSummaryDirty,
           sharedPlan: draftPlan,
           onPlanChange: setDraftPlan,
-          onSaved: () => void load(),
+          onSaved: opts => load(undefined, opts),
         }),
       )
 
@@ -5243,12 +5253,13 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             tone: 'ok',
             text: t("生成语言已改为「{p0}」。已存或出厂文案需重新起草才会切换语言，新会话目录将自动应用。", { p0: labels[nextLang] ?? nextLang }),
           })
+          if (typeof onSaved === 'function') await onSaved({ silent: true })
         } catch (error) {
           if (alive.current) setMessage({ tone: 'error', text: t("保存生成语言失败：{p0}", { p0: String(error?.message ?? error) }) })
         } finally {
           if (alive.current) setRouting(false)
         }
-      }, [effectivePlan.language, onPlanChange])
+      }, [effectivePlan.language, onPlanChange, onSaved])
 
       // Dirty means "differs from what is stored", not "differs from the
       // factory text": an untouched override is already saved and must not
