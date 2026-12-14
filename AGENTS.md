@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道。**最新进展**：`v2.5.1`（2026-12-10）已发布——包含**目录与 `tg_load_tools` 提示词职责正交去重、退订提示与调用卡片双语化、零折叠空挂抑制、`syncAgentSurfaces` 语言/提交态生命周期保护以及设置页切换生成语言静默刷新预览**（`8358c5a`），经零历史独立只读 Review 两轮闭环至 0 高 / 0 中，359/359 自动化测试与 `npm run check:counts` 通过，详见 `docs/handoffs/2026-12-10-loader-prompt-dedup-and-lifecycle.md`。此前 v2.5.0（`7438ee3` / `055588c` / `2a7dfa6`）、v2.4.1（`a2b7c72`）、v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道（本次 `0.3.0` 兼容修复按 L1 单次降档闭环）。**最新进展**：`v2.5.2`（2026-12-14）适配 DeepSeek Harness `0.3.x`——放宽 `engines.dsh` 至 `>=0.2.3-alpha.3 <0.4.0`、`tg_load_tools` 声明 `host: 'independent'` 兼容远程执行宿主、新增 `isConflictLoader()` 豁免新版 MCP 按需加载器 `mcp__<server>__load_tools`，361/361 自动化测试与 `npm run check:counts` 通过。此前 v2.5.1（`35bd460` / `8358c5a`）、v2.5.0（`7438ee3` / `055588c` / `2a7dfa6`）、v2.4.1（`a2b7c72`）、v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
 
 ## 长期规则与禁区
 
@@ -31,7 +31,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（359 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（361 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -42,10 +42,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.1/dsh-tool-governance-2.5.1.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.2/dsh-tool-governance-2.5.2.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.1
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.2
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```

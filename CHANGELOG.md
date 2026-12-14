@@ -4,6 +4,14 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.5.2] - 2026-12-14
+
+### 兼容与修复
+
+- **完整兼容 DeepSeek Harness 0.3.x**：将支持范围放宽至 `>= 0.2.3-alpha.3 < 0.4.0`，避免升级到 DSH `0.3.0` 正式版后因版本门禁被拒绝安装或启用。
+- **支持远程执行宿主会话**：为按需加载工具 `tg_load_tools` 声明宿主无关属性（`host: 'independent'`），在 DSH `0.3.0` 的远程执行宿主（如 SSH 环境）会话中可正常解锁工具，不再触发 `HOST_UNSUPPORTED` 拒绝。
+- **保护新版 MCP 按需加载器不被误折叠**：自动识别并豁免 DSH `0.3.0` 原生 MCP 按需加载工具（`mcp__<server>__load_tools`），防止其被折叠、精简或屏蔽导致嵌套加载或无法展开，同时不对整个角色误报全局冲突警告。
+
 ## [v2.5.1] - 2026-12-10
 
 ### 优化

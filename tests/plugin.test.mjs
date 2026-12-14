@@ -5097,3 +5097,51 @@ test('catalogLanguage synchronizes before first turn, freezes after commitment, 
     host.dispose();
   }
 });
+
+test('DSH 0.3.0: tg_load_tools declares host independent and per-server MCP loaders stay exempt without global conflict warnings', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'mcp__notion__load_tools', 'mcp__notion__search'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: {
+            workflow: 'deferred',
+            mcp__notion__load_tools: 'deferred',
+            mcp__notion__search: 'deferred',
+          },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a-mcp-030');
+    host.emitStepStart(agent);
+
+    const loader = host.loaderFor(agent);
+    assert.ok(loader !== undefined);
+    assert.equal(loader.host, 'independent');
+
+    const denied = host.denyByAgent.get('a-mcp-030');
+    assert.equal(denied.has('mcp__notion__load_tools'), false, 'per-server MCP loader must never be denied');
+    assert.equal(denied.has('workflow'), true);
+    assert.equal(denied.has('mcp__notion__search'), true);
+
+    const res = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    assert.equal(res.status, 200);
+    const body = JSON.parse(res.body);
+    const std = body.presets.find(p => p.id === 'standard');
+    assert.deepEqual(std.warnings.filter(w => w.includes('同类加载器')), [], 'per-server MCP loader must not trigger global passthrough conflict warning');
+    const mcpLoaderRow = std.rows.find(t => t.name === 'mcp__notion__load_tools');
+    assert.equal(mcpLoaderRow?.state, 'resident');
+    assert.equal(mcpLoaderRow?.configuredState, 'deferred');
+    assert.equal(mcpLoaderRow?.conflictLoader, true);
+    assert.equal(mcpLoaderRow?.slimEligible, false);
+    assert.equal(mcpLoaderRow?.slimIneligibleReason, 'conflict-loader');
+  } finally {
+    host.dispose();
+  }
+});

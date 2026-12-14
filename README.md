@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![release](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml/badge.svg)](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml)
 ![node](https://img.shields.io/badge/node-%3E%3D22.15.0-brightgreen)
-![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--alpha.3%20%3C0.3.0-blue)
+![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--alpha.3%20%3C0.4.0-blue)
 
 DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
@@ -40,11 +40,11 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ## 快速开始
 
-环境要求：Node.js `>= 22.15.0`，DSH `>= 0.2.3-alpha.3 < 0.3.0`。
+环境要求：Node.js `>= 22.15.0`（若使用 DSH `0.3.x`，需同时满足其自身的 Node.js 版本要求），DSH `>= 0.2.3-alpha.3 < 0.4.0`。
 
 ```bash
-# 1. 安装当前最新正式版（v2.5.1）；如使用其他 profile，将 web 替换即可
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.1/dsh-tool-governance-2.5.1.tgz
+# 1. 安装当前最新正式版（v2.5.2）；如使用其他 profile，将 web 替换即可
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.2/dsh-tool-governance-2.5.2.tgz
 
 # 2. （可选）检查挂载：输出中看到 id: tool-governance 即就绪
 dsh --profile web --dump-config
@@ -100,10 +100,10 @@ dsh --profile web --dump-config
 
 ```bash
 # 方式一：安装正式版安装包（推荐，速度快、版本固定）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.1/dsh-tool-governance-2.5.1.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.2/dsh-tool-governance-2.5.2.tgz
 
 # 方式二：从 GitHub 版本标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.1
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.2
 
 # 升级：将上方版本号替换为 Releases 页最新版，直接再次执行 add 覆盖即可
 # 卸载：移除插件挂载，重启 DSH 后恢复原状
@@ -121,6 +121,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - **设置页展示的是规则配置，不是实时会话状态**：某条对话里已解锁哪些工具以该对话记录为准；失效工具或已删除角色可通过顶部「清理失效」按钮一键清理。
 - **极少数第三方 MCP 工具**：若名称被系统改写或截断，其附加说明文字可能有少量残留。
 - **第三方自管工具不会被真正折叠或屏蔽**：Claude Code 等预设会在 Agent 层自行改写工具说明，治理会保留预设原文并跳过精简与折叠，设置页以「预设自管」标注；对这些工具配置「按需披露」或「彻底屏蔽」不会实际生效。
+- **历史使用频率统计仅读取默认 JSONL 会话日志**：如果在 DSH `0.3.x` 中手动切换了实验性的 SQLite 会话存储，初始化向导与统计脚本暂不会计入 SQLite 中的新会话，日常工具治理本身不受影响。
 
 ---
 

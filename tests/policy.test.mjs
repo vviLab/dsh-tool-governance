@@ -10,6 +10,7 @@ import {
   expandLoadRequest,
   governanceSets,
   hiddenStaticSections,
+  isConflictLoader,
   isForkedSubagent,
   isSubagent,
   presetOnlySets,
@@ -20,7 +21,7 @@ import {
   summaryFor,
 } from '../src/core/policy.js';
 
-const existing = new Set(['bash', 'read', 'workflow', 'mcp__srv__lookup', 'mcp__srv__load_tools']);
+const existing = new Set(['bash', 'read', 'workflow', 'mcp__srv__lookup', 'mcp__srv__search']);
 
 test('governanceSets defers only tools absent from the loaded set', () => {
   const sets = governanceSets({
@@ -38,13 +39,13 @@ test('governanceSets defers only tools absent from the loaded set', () => {
 
 test('governanceSets yields to upstream disclosure when asked to defer', () => {
   const sets = governanceSets({
-    tools: { 'mcp__srv__lookup': 'deferred', 'mcp__srv__load_tools': 'deferred' },
+    tools: { 'mcp__srv__lookup': 'deferred', 'mcp__srv__search': 'deferred' },
     existing,
-    upstreamHidden: new Set(['mcp__srv__lookup', 'mcp__srv__load_tools']),
+    upstreamHidden: new Set(['mcp__srv__lookup', 'mcp__srv__search']),
     presetViewReliable: true,
     loaded: new Set(),
   });
-  assert.deepEqual(sets.upstream, ['mcp__srv__load_tools', 'mcp__srv__lookup']);
+  assert.deepEqual(sets.upstream, ['mcp__srv__lookup', 'mcp__srv__search']);
   assert.deepEqual([...sets.deny], []);
 });
 
@@ -567,4 +568,35 @@ test('resolveCatalogLanguage detects dominant source language and catalogText re
 
   assert.match(catalogRetirementText('en'), /do not call tg_load_tools/);
   assert.match(catalogRetirementText('zh'), /不再调用 tg_load_tools/);
+});
+
+test('isConflictLoader matches global loaders and DSH 0.3.0 per-server MCP loaders', () => {
+  assert.equal(isConflictLoader('tool_activate'), true);
+  assert.equal(isConflictLoader('load_tools'), true);
+  assert.equal(isConflictLoader('mcp__linear__load_tools'), true);
+  assert.equal(isConflictLoader('mcp__my_srv__load_tools'), true);
+  assert.equal(isConflictLoader('mcp__linear__list_issues'), false);
+  assert.equal(isConflictLoader('mcp__load_tools'), false);
+  assert.equal(isConflictLoader('mcp____load_tools'), false);
+  assert.equal(isConflictLoader('mcp__a__b__load_tools'), false);
+  assert.equal(isConflictLoader('tg_load_tools'), false);
+  assert.equal(isConflictLoader(null), false);
+  assert.equal(isConflictLoader(undefined), false);
+
+  const sets = governanceSets({
+    tools: {
+      mcp__srv__load_tools: 'deferred',
+      mcp__notion__load_tools: 'disabled',
+      mcp__linear__load_tools: 'slim',
+      workflow: 'deferred',
+    },
+    existing: new Set(['workflow', 'mcp__srv__load_tools', 'mcp__notion__load_tools', 'mcp__linear__load_tools']),
+    upstreamHidden: new Set(),
+    presetViewReliable: true,
+    loaded: new Set(),
+  });
+  assert.deepEqual([...sets.deny], ['workflow']);
+  assert.deepEqual(sets.deferred, ['workflow']);
+  assert.deepEqual(sets.disabled, []);
+  assert.deepEqual(sets.slim, []);
 });

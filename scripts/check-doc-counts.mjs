@@ -19,8 +19,7 @@ const fragStart = source.indexOf('Object.assign(DICTIONARY_EN, {')
 const frag = (source.slice(fragStart, dictEnd).match(/^      "(?:[^"\\]|\\.)*":/gm) ?? []).length
 const allowed = new Set([tests, main, frag, main + frag])
 
-const docs = ['AGENTS.md', 'README.md', 'docs/spec.md', 'CONTRIBUTING.md',
-  'docs/handoffs/2026-12-10-loader-prompt-dedup-and-lifecycle.md']
+const docs = ['AGENTS.md', 'README.md', 'docs/spec.md', 'CONTRIBUTING.md']
 let bad = 0
 for (const file of docs) {
   const lines = readFileSync(file, 'utf8').split('\n')

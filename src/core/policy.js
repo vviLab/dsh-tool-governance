@@ -5,9 +5,21 @@
  */
 import { RESERVED_TOOL, LOADER_TOOL } from './config.js';
 
-/** Known third-party loader tools that must not be folded/disabled to prevent self-lockout. */
+/** Known third-party global loader tools that must not be folded/disabled to prevent self-lockout. */
 export const CONFLICT_LOADERS = Object.freeze(['tool_activate', 'load_tools']);
 const CONFLICT_LOADER_SET = new Set(CONFLICT_LOADERS);
+/** Per-server MCP on-demand loader tool introduced in DSH 0.3.0 (`McpToolLoader`). */
+const MCP_LOADER_PATTERN = /^mcp__(?:(?!__).)+__load_tools$/;
+
+/**
+ * Whether a tool name is a host/third-party loader tool that must stay exempt
+ * from folding, slimming, and disabling to avoid nested loading or self-lockout.
+ * @param {unknown} name - candidate tool name.
+ * @returns {boolean} true for global conflict loaders and per-server MCP loaders.
+ */
+export function isConflictLoader(name) {
+  return typeof name === 'string' && (CONFLICT_LOADER_SET.has(name) || MCP_LOADER_PATTERN.test(name));
+}
 
 /** Loader batch ceiling from the catalog contract (docs/spec.md A05 / F05). */
 export const MAX_LOAD_BATCH = 20;
@@ -91,7 +103,7 @@ export function governanceSets({ tools, existing, upstreamHidden, presetViewReli
       stale.push(name);
       continue;
     }
-    if (name === RESERVED_TOOL || name === LOADER_TOOL || CONFLICT_LOADER_SET.has(name)) continue;
+    if (name === RESERVED_TOOL || name === LOADER_TOOL || isConflictLoader(name)) continue;
     const upstreamHiddenBySource = presetViewReliable && upstreamHidden.has(name);
     if (state === 'disabled') {
       deny.add(name);
@@ -719,7 +731,7 @@ export function sectionsForTools(toolNames) {
     if (names.some(name => set.has(name))) out.add(section);
   }
   for (const name of set) {
-    if (name === RESERVED_TOOL || name === LOADER_TOOL || CONFLICT_LOADER_SET.has(name)) continue;
+    if (name === RESERVED_TOOL || name === LOADER_TOOL || isConflictLoader(name)) continue;
     const mcp = mcpSectionOf(name);
     if (mcp !== undefined) out.add(mcp);
     out.add(`tool:${name}`);

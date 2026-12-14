@@ -76,6 +76,7 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         : '解锁系统提示「按需加载工具目录」中的已折叠工具。加载成功后可直接调用；若回执包含 guidance，后续调用须遵循。');
   return {
     name: LOADER_TOOL,
+    host: 'independent',
     description,
     parameters: {
       type: 'object',

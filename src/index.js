@@ -67,7 +67,7 @@ import {
   validateSlimDescription,
   writeSlimDescriptions,
 } from './core/slim.js';
-import { CONFLICT_LOADERS, catalogRetirementText, catalogText, governanceSets, hiddenStaticSections, isSubagent, presetOnlySets, resolveCatalogLanguage, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
+import { CONFLICT_LOADERS, catalogRetirementText, catalogText, governanceSets, hiddenStaticSections, isConflictLoader, isSubagent, presetOnlySets, resolveCatalogLanguage, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
 import { extractCompositionModules, loadPresetCapabilities, resolvePresetCapability } from './core/preset-capabilities.js';
 import { clustersWithFrequency, describeTools } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
@@ -100,7 +100,6 @@ function loadCatalogSummaries() {
 const CATALOG_SUMMARIES = loadCatalogSummaries();
 /** Preset compatibility capability table, resolved once per process. */
 const PRESET_CAPABILITIES = loadPresetCapabilities();
-const CONFLICT_LOADER_SET = new Set(CONFLICT_LOADERS);
 const SLIM_QUIET_WINDOW_MS = 50;
 const SLIM_MAX_WAIT_MS = 250;
 const MAX_BODY = 1 << 20;
@@ -849,7 +848,7 @@ export function apply(ctx, config = {}) {
   /** Determine whether a tool is eligible for `slim` resident shadowing. */
   function slimEligibilityOf(name, { exempt = false, upstream = false, conflictLoader = false, definition } = {}) {
     if (name === RESERVED_TOOL || name === LOADER_TOOL) return { eligible: false, reason: 'reserved' };
-    if (conflictLoader || CONFLICT_LOADER_SET.has(name)) return { eligible: false, reason: 'conflict-loader' };
+    if (conflictLoader || isConflictLoader(name)) return { eligible: false, reason: 'conflict-loader' };
     if (exempt) return { eligible: false, reason: 'exempt' };
     if (upstream) return { eligible: false, reason: 'upstream' };
     if (definition !== undefined && hasDynamicDescription(definition)) {
@@ -1711,11 +1710,11 @@ export function apply(ctx, config = {}) {
             for (const name of state.ownLayer) {
               deny.delete(name);
             }
-            for (const name of CONFLICT_LOADER_SET) {
-              deny.delete(name);
+            for (const name of [...deny]) {
+              if (isConflictLoader(name)) deny.delete(name);
             }
-            deferred = deferred.filter(name => !state.ownLayer.has(name) && !CONFLICT_LOADER_SET.has(name));
-            disabled = disabled.filter(name => !state.ownLayer.has(name) && !CONFLICT_LOADER_SET.has(name));
+            deferred = deferred.filter(name => !state.ownLayer.has(name) && !isConflictLoader(name));
+            disabled = disabled.filter(name => !state.ownLayer.has(name) && !isConflictLoader(name));
           }
         }
       } else if (mode === 'preset-only' && existing !== undefined) {
@@ -1880,7 +1879,7 @@ export function apply(ctx, config = {}) {
     const pp = presetPolicy(policy, state.preset);
     for (const [toolName, toolState] of Object.entries(pp.tools ?? {})) {
       if (toolState !== 'slim') continue;
-      if (toolName === RESERVED_TOOL || toolName === LOADER_TOOL || CONFLICT_LOADER_SET.has(toolName)) continue;
+      if (toolName === RESERVED_TOOL || toolName === LOADER_TOOL || isConflictLoader(toolName)) continue;
       if (state.ownLayer.has(toolName) || state.presetManaged?.has(toolName) === true) continue;
       return true;
     }
@@ -1951,7 +1950,7 @@ export function apply(ctx, config = {}) {
     const upstreamSet = new Set([...(state.upstreamHidden ?? []), ...(state.upstream ?? [])]);
     for (const [name, toolState] of Object.entries(pp.tools ?? {})) {
       if (toolState !== 'slim') continue;
-      if (name === RESERVED_TOOL || name === LOADER_TOOL || CONFLICT_LOADER_SET.has(name)) continue;
+      if (name === RESERVED_TOOL || name === LOADER_TOOL || isConflictLoader(name)) continue;
       if (state.ownLayer.has(name) || state.presetManaged?.has(name) === true || upstreamSet.has(name)) continue;
       const inheritedDef = definitionOf(tools, undefined, name) ?? cached?.scopeDefs?.get(name);
       const def = inheritedDef ?? definitionOf(tools, state.agent, name);
@@ -2116,7 +2115,7 @@ export function apply(ctx, config = {}) {
                   && (livePool === undefined || livePool.has(toolName))
                   && !state.ownLayer.has(toolName)
                   && !(state.presetManaged?.has(toolName) === true)
-                  && !CONFLICT_LOADER_SET.has(toolName),
+                  && !isConflictLoader(toolName),
               )
               .map(([toolName]) => toolName)
           : [];
@@ -2363,7 +2362,7 @@ export function apply(ctx, config = {}) {
           state.deferred.filter(
             item => !state.ownLayer.has(item)
               && !(state.presetManaged?.has(item) === true)
-              && !CONFLICT_LOADER_SET.has(item),
+              && !isConflictLoader(item),
           ),
         );
         const existing = new Set([...base, ...visible, ...loadable].filter(name =>
@@ -2718,14 +2717,14 @@ export function apply(ctx, config = {}) {
         // Existence must come from the preset cache, not the current Agent
         // view: a preset-scope tool is absent from `liveGlobal`, so the old
         // `liveGlobal.has` test reported its fold as never effective.
-        const isConflictLoader = CONFLICT_LOADER_SET.has(toolName);
-        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns && !exempt.has(toolName) && !isConflictLoader;
-        const effectiveState = (exempt.has(toolName) || isConflictLoader) && state !== 'resident' ? 'resident' : state;
+        const isConflictLoaderTool = isConflictLoader(toolName);
+        const deferredActive = pp.mode === 'governance' && state === 'deferred' && !upstream.has(toolName) && knownNames.has(toolName) && scopeGoverns && !exempt.has(toolName) && !isConflictLoaderTool;
+        const effectiveState = (exempt.has(toolName) || isConflictLoaderTool) && state !== 'resident' ? 'resident' : state;
         const liveDef = definitionOf(tools, undefined, toolName) ?? cached?.scopeDefs?.get(toolName);
         const elig = slimEligibilityOf(toolName, {
           exempt: exempt.has(toolName) || cap.denySlimAll === true,
           upstream: upstream.has(toolName),
-          conflictLoader: isConflictLoader,
+          conflictLoader: isConflictLoaderTool,
           definition: liveDef,
         });
         const origDesc = typeof description === 'string' && description.length > 0
@@ -2749,14 +2748,14 @@ export function apply(ctx, config = {}) {
           // The configured state stays visible in `configured`/the draft; the
           // reported `state` is the one the runtime actually applies.
           state: effectiveState,
-          ...((isExempt || isConflictLoader) && state !== 'resident' ? { configuredState: state } : {}),
+          ...((isExempt || isConflictLoaderTool) && state !== 'resident' ? { configuredState: state } : {}),
           // Factory text (shipped table, then deterministic rules) so the
           // panel can show what a cleared override falls back to. The local
           // override table is applied later, at catalog render time.
           summary: summaryFor(toolName, description, CATALOG_SUMMARIES, undefined),
           reserved: toolName === RESERVED_TOOL,
           exempt: isExempt,
-          conflictLoader: isConflictLoader,
+          conflictLoader: isConflictLoaderTool,
           presetManaged: isPresetManaged,
           exemptReason,
           upstream: upstream.has(toolName),
@@ -3003,7 +3002,7 @@ export function apply(ctx, config = {}) {
       const elig = slimEligibilityOf(toolName, {
         exempt: exemptSet.has(toolName) || cap.denySlimAll === true,
         upstream: upstreamSet.has(toolName),
-        conflictLoader: CONFLICT_LOADER_SET.has(toolName),
+        conflictLoader: isConflictLoader(toolName),
         definition: liveDef,
       });
       if (!elig.eligible) {
