@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（本次 `0.3.0` 兼容修复按 L1 单次降档闭环）。**最新进展**：`v2.5.2`（2026-12-14）适配 DeepSeek Harness `0.3.x`——放宽 `engines.dsh` 至 `>=0.2.3-alpha.3 <0.4.0`、`tg_load_tools` 声明 `host: 'independent'` 兼容远程执行宿主、新增 `isConflictLoader()` 豁免新版 MCP 按需加载器 `mcp__<server>__load_tools`，361/361 自动化测试与 `npm run check:counts` 通过。此前 v2.5.1（`35bd460` / `8358c5a`）、v2.5.0（`7438ee3` / `055588c` / `2a7dfa6`）、v2.4.1（`a2b7c72`）、v2.4.0（`9e20fa6`）、v2.3.0（`6fc47d8`）、v2.2.0（`d227755` / `cdda428`）、v2.1.1（`13243b0`）、v2.1.0（`8c9ee41`）、v2.0.0（`f0cbcb6`）、v1.0.2（`43e259f`）、v1.0.1（`1bbba3d`）、v1.0.0（`4be666d`）均已发布。
+- **当前档位**：L2 标准道（本次提示词控制面英文化与 DSH `0.3.0-rc.2` 适配修复按 L1 单次降档闭环）。**最新进展**：`v2.5.3`（2026-12-14）完成 5 项提示词注入治理、默认英文起草收口、实机浏览器与 `measure-usage` 验证及 `README.md` 重写——① `tool-governance:catalog` 补齐 `interpolate: false` 防 `{{...}}` 插值崩组装；② `hiddenStaticSections()` 补齐 `team:policy` 并区分 DSH `0.3.0` 原生 `McpToolLoader`（`mcp:<server>:tools`）与 eager 服务器指令（`mcp:<server>`）；③ 控制面固定文本统一为英文并补齐 native 并行调用批量解锁约束；④ `systemPromptUpdate === 'in-history'` 路由解锁后放行系统段走历史 `role: "system"` 追加；⑤ AI 起草默认语言改为 `'en'`、英文摘要上限 `28 / 60 / 120`、`src/data/summaries.json` 切换为英文出厂摘要，362/362 自动化测试与 `npm run check:counts` 通过。此前 v2.5.2–v1.0.0 均已发布。
 
 ## 长期规则与禁区
 
@@ -15,11 +15,11 @@
 - 禁止在未做能力探测的情况下调用 `ctx.tools.*` 的任一方法 —— 后果：DSH alpha 期 API 有增删，硬编码调用会抛 `TypeError` 且可能被上层吞掉导致插件静默失效。
 - 禁止假设 `AgentToolRegistry.set()` 会广播变化或可隐藏全局/父层工具 —— 后果：`set()` 不发 `tools/change` 且仅管辖自身注册的工具；裁剪继承工具须使用 `agent.ctx.tools.restrict()`。
 - 禁止把 `run_code` 或未核验存在的工具名传入 `restrict({ allow })`，或把 `run_code` 放入 `deny` —— 后果：`ToolsService.restrict()` 会直接抛错导致限制挂载失败。
-- 禁止在会话中途卸载已装载工具，或按「已装载集合」增删硬编码 `tool:*` 系统提示段 —— 后果：会破坏 Prompt Cache 前缀；`governance` 撤段只取 `disabled ∪ deferred` 且解锁后不恢复，改为首次解锁随 `tg_load_tools` 回执带回 `guidance` 原文。
+- 禁止在会话中途卸载已装载工具，或在 `leading-only` 路由下按「已装载集合」恢复已撤回的硬编码 `tool:*` 系统提示段 —— 后果：会破坏 Prompt Cache 前缀；`governance` 撤段只取 `disabled ∪ deferred`，在 `leading-only` / 未知路由下解锁后不恢复、改为首次解锁随 `tg_load_tools` 回执带回 `guidance` 原文，仅在 `ctx.llm.resolveModelInfo().systemPromptUpdate === 'in-history'` 路由下解锁后放行系统段走历史 `role: "system"` 追加（不破坏前序缓存且抗压缩）。
 - 禁止宣称插件「全程保护 Prompt Cache 不失效」 —— 后果：系统提示与目录文本可冻结，但工具解锁按名称顺序插入清单中部，插入点之后的前缀必重算；准确表述见 `docs/product-specs/deferred-tool-loading-investigation.md`。
 - 禁止在未确认路由 `toolUpdate` 有值时依赖 `deferLoading` —— 后果：路由未声明时宿主会剥离该字段后全量发送（`dsh-llm/lib/index.js` 的 `projectToolUpdates`），标记静默失效；须以 `ctx.llm.resolveModelInfo().toolUpdate` 判定。
 - 禁止在会话中途通过 `restrict({ deny })` 隐藏已可见工具，或试图通过翻转 `deferLoading: true → false` 激活已预标工具 —— 后果：前者在 `addition-only` 路由下触发 `tool-removal` 重建声明基线（`dsh-llm`），后者触发 `dsh-session-store` 的 `redeclared` 基线重置且 `dsh-agent-loop` 不会生成 `tool-addition`。
-- 禁止在同预设会话已提交后因策略编辑卸载或重注册 `tg_load_tools` 切换描述语言，或用 `state.restored !== 'none'` 判定会话已提交首轮提示词 —— 后果：前者触发 `redeclared` 基线重置，后者在真实 DSH 空事件流 `[]` 下恒为真导致首轮前预设切换退订语言刷新失效。
+- 禁止在同预设会话已提交后因策略编辑卸载或重注册 `tg_load_tools`，或遗漏 `tool-governance:catalog` 的 `interpolate: false` —— 后果：前者触发 `redeclared` 基线重置，后者在折叠工具描述/摘要含 `{{...}}` 时会触发 DSH `0.3.0` 严格插值抛错中断组装。
 - 禁止向 `src/` 引入独立 `node_modules` 依赖，或在 `src/client.js` 中输出未包装原生 ESM —— 后果：破坏 `dsh plugin add link:` 零构建加载约定（客户端须使用 `require('react')` + `React.createElement`）。
 - 禁止在 `src/client.js` 中把 `--dsw-alias-brand-primary` 当作填充背景色再硬编码白字，或使用宿主不存在的 `--dsw-alias-bg-primary` / `--dsw-alias-bg-secondary` / `--dsw-alias-bg-hover` —— 后果：深色主题下出现白底白字；应使用 `--dsw-alias-button-primary-fill`、`--dsw-alias-label-primary-foreground` 与 `--dsw-alias-bg-layer-1` / `--dsw-alias-bg-layer-2` / `--dsw-alias-interactive-bg-hover`。
 - 禁止在 PTC 模式下依赖 `requestHeader().tools` 恢复装载状态 —— 后果：PTC 请求头仅含 `run_code`，须走 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放。
@@ -31,7 +31,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（361 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（362 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -42,10 +42,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.2/dsh-tool-governance-2.5.2.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.3/dsh-tool-governance-2.5.3.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.2
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.3
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
@@ -75,7 +75,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.2
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-10-loader-prompt-dedup-and-lifecycle.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-14-control-plane-english-and-dsh03-polish.md` |
 | 更早的交接记录（v1.0.1–v2.5.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |

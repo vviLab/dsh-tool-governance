@@ -35,6 +35,7 @@ export const LENGTH_TIERS = Object.freeze({
     id: 'compact',
     label: '紧凑',
     max: 14,
+    maxEn: 28,
     batch: 24,
     maxTokens: 1200,
     descriptionChars: 600,
@@ -48,6 +49,7 @@ export const LENGTH_TIERS = Object.freeze({
     id: 'standard',
     label: '标准',
     max: 30,
+    maxEn: 60,
     batch: 24,
     maxTokens: 1600,
     descriptionChars: 900,
@@ -62,6 +64,7 @@ export const LENGTH_TIERS = Object.freeze({
     id: 'detailed',
     label: '详细',
     max: 90,
+    maxEn: 120,
     batch: 12,
     maxTokens: 3200,
     descriptionChars: 1200,
@@ -113,6 +116,7 @@ export function lengthTierList() {
       id: spec.id,
       label: spec.label,
       max: spec.max,
+      maxEn: spec.maxEn,
       batch: spec.batch,
       maxTokens: spec.maxTokens,
       descriptionChars: spec.descriptionChars,
@@ -126,15 +130,16 @@ export function lengthTierList() {
  * @param {{ includeClusterHints?: boolean, language?: 'source' | 'en' | 'zh' }} [options] - optional cluster hint & language preference.
  * @returns {string} prompt text.
  */
-export function summaryDraftPrompt(tier = DEFAULT_LENGTH_TIER, { includeClusterHints = false, language = 'zh' } = {}) {
+export function summaryDraftPrompt(tier = DEFAULT_LENGTH_TIER, { includeClusterHints = false, language = 'en' } = {}) {
   const spec = LENGTH_TIERS[isLengthTier(tier) ? tier : DEFAULT_LENGTH_TIER];
+  const enMax = spec.maxEn ?? spec.max;
   let baseLines;
   if (language === 'en') {
     const styleLine = spec.id === 'compact'
-      ? `Rules: write in concise English; at most ${spec.max} characters; start with a verb or noun phrase; omit subjects already implied by the cluster and highlight action differences within the cluster; no parentheses, quotes, or trailing punctuation; do not repeat the tool name.`
+      ? `Rules: write in concise English; at most ${enMax} characters; start with a verb or noun phrase; omit subjects already implied by the cluster and highlight action differences within the cluster; no parentheses, quotes, or trailing punctuation; do not repeat the tool name.`
       : spec.id === 'detailed'
-        ? `Rules: write in concise English; at most ${spec.max} characters; fill with useful detail without padding synonyms; omit redundant cluster subjects and clearly separate boundaries within the cluster by covering input, action, return value, and typical use; no quotes or trailing punctuation; do not repeat the tool name.`
-        : `Rules: write in concise English; at most ${spec.max} characters; start with a verb or noun phrase; omit subjects already implied by the cluster and highlight action/boundary differences; no quotes or trailing punctuation; do not repeat the tool name; use at most one parenthetical for key input/output shape if needed.`;
+        ? `Rules: write in concise English; at most ${enMax} characters; fill with useful detail without padding synonyms; omit redundant cluster subjects and clearly separate boundaries within the cluster by covering input, action, return value, and typical use; no quotes or trailing punctuation; do not repeat the tool name.`
+        : `Rules: write in concise English; at most ${enMax} characters; start with a verb or noun phrase; omit subjects already implied by the cluster and highlight action/boundary differences; no quotes or trailing punctuation; do not repeat the tool name; use at most one parenthetical for key input/output shape if needed.`;
     baseLines = [
       'You are writing one-line summaries for DeepSeek Harness on-demand clustered tool catalogs. Input is grouped by tool cluster (with cluster name, hint, and tools).',
       styleLine,
@@ -150,7 +155,7 @@ export function summaryDraftPrompt(tier = DEFAULT_LENGTH_TIER, { includeClusterH
   const lines = baseLines.slice(0, -1);
   if (language === 'en') {
     lines.push(
-      'Also draft a short English usage hint for each cluster (at most 35 characters summarizing when to load it; no quotes or trailing punctuation).',
+      'Also draft a short English usage hint for each cluster (at most 55 characters summarizing when to load it; no quotes or trailing punctuation).',
       'Output ONLY a single JSON object shaped as {"tools":{"<toolName>":"<summary>"},"clusters":{"<clusterId>":"<usageHint>"}}, with no explanation or code fences.',
     );
   } else if (language === 'source') {

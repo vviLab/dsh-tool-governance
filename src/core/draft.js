@@ -15,11 +15,11 @@ import { DEFAULT_LENGTH_TIER, isLengthTier, resolveLengthTier } from './summarie
 /** Supported drafting-route schema version. */
 export const DRAFT_SCHEMA_VERSION = 1;
 
-/** Supported AI drafting language modes. */
-export const DRAFT_LANGUAGES = Object.freeze(['source', 'en', 'zh']);
+/** Supported AI drafting language modes (English recommended default). */
+export const DRAFT_LANGUAGES = Object.freeze(['en', 'source', 'zh']);
 
-/** Default AI drafting language mode: match each tool's original description language. */
-export const DEFAULT_DRAFT_LANGUAGE = 'source';
+/** Default AI drafting language mode: concise English to align with the English control plane and save tokens. */
+export const DEFAULT_DRAFT_LANGUAGE = 'en';
 
 /** Whether a value names a known drafting language mode. */
 export function isDraftLanguage(value) {

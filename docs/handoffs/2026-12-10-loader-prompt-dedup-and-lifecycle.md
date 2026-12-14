@@ -2,7 +2,7 @@
 
 <!-- 当后续新 Handoff 接棒时，在紧邻标题下方替换为：> 当前状态：已由 `docs/handoffs/YYYY-MM-DD-<新主题>.md` 接棒 -->
 
-> 当前状态：`v2.5.1`（2026-12-10）已完成全量实现、零历史独立只读 Review 两轮闭环（**0 高 / 0 中**）、隔离 `DSH_HOME` 本地 `.tgz` 真实打包试装与卸载验证，并推送 `origin/main` 触发自动 Release；包含两批增量——① `catalogText` 与 `tg_load_tools` 提示词职责正交去重、`retirement` 退订提示与 `presentCall` 调用卡片双语化、零折叠工具抑制空挂 `tg_load_tools` 及 `syncAgentSurfaces` 语言/提交态生命周期治理；② 设置页切换「生成语言」后静默刷新 `/state` 同步更新目录预览。自动化测试 **359/359 通过**，`npm run check:counts` 零差异（`tests=359 dict=511+22=533 mismatches=0`）。
+> 当前状态：已由 `docs/handoffs/2026-12-14-control-plane-english-and-dsh03-polish.md` 接棒
 
 ## 1. 本轮实际完成
 

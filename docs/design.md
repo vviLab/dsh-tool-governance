@@ -44,9 +44,10 @@
 
 1. **会话内只增不减**：`governance` 模式下，工具经 `tg_load_tools` 解锁后加入该会话的 `loaded` 集合且会话内不提供卸载操作，避免工具集反复抖动与 `tool-removal` 记录触发的声明重建 [src/core/policy.js#L77-L112]。
 2. **静态目录冻结**：`attachAgent` 时将当前生效的摘要覆盖表与簇导语表快照到 Agent 状态中，`catalogFor()` 仅读取该会话快照 [src/index.js#L1045-L1085] [src/index.js#L1353-L1486]；通过 `PUT /summaries` 保存新摘要不会清空运行中会话的目录缓存，仅对后续新建会话生效。
-3. **静态 `tool:*` 提示段撤回与首次回执补发**：
-   - 当某内置工具组（如 `jobs`、`goal`、`workflow`、`schedule`）的任一成员，或某 MCP 服务器的工具处于 `disabled ∪ deferred` 集合时，`hiddenStaticSections()` 判定撤回对应 `tool:*` 或 `mcp:<server>:tools` 静态段（以空文本覆盖，适配 DSH 增量提示词准入机制）[src/core/policy.js#L569-L606]；工具定义的 `guidance.section` 指向被折叠工具时（多个工具共享一个段，如 `tool:search`），该声明段一并撤回。
-   - `deferred` 工具解锁后**不恢复**已撤回的系统提示段，保持系统提示前缀不变；改为在同会话**首次解锁**该组任一工具时，随 `tg_load_tools` 的 `tool_result.guidance` 带回被撤回静态段的原文，并按段去重确保同会话仅投递一次 [src/core/loader-tool.js#L64-L163] [src/index.js#L1572-L1640]。
+3. **静态 `tool:*` / MCP 提示段撤回与解锁投递**：
+   - 当某内置工具组（如 `jobs`、`goal`、`workflow`、`schedule`、`team:policy`）的任一成员处于 `disabled ∪ deferred` 集合时，`hiddenStaticSections()` 判定撤回对应静态段；对 MCP 服务器，存在活跃 `mcp__<server>__load_tools`（DSH `0.3.0` 原生 `McpToolLoader`）时保留其 `mcp:<server>:tools` 与 `mcp:<server>`，普通（eager）MCP 服务器在其全部非 loader 工具被掩码时撤回 `mcp:<server>`（`preset-only` 掩码唯一 loader 时一并撤回）[src/core/policy.js]。工具定义的 `guidance.section` 指向被折叠工具时该声明段一并撤回。
+   - 解锁后按路由能力分流：若 `ctx.llm.resolveModelInfo().systemPromptUpdate === 'in-history'`（如 `deepseek-official / deepseek-flash`），将对应段加入 `state.releasedSections`，由下一次 `system-prompt/assemble` 放行走历史 `role: "system"` 追加（不破坏前序缓存且抗剪枝/压缩），会话恢复时对已装载工具同步放行；在 `leading-only` 或未知路由下维持不恢复原段，改为同会话首次解锁随 `tg_load_tools` 的 `tool_result.guidance` 带回原文并按段去重 [src/core/loader-tool.js] [src/index.js]。
+   - `tool-governance:catalog` 注册显式声明 `interpolate: false`，防止折叠工具描述/摘要中的 `{{...}}` 触发 DSH `0.3.0` 变量插值抛错。
    - 原文在施加 `deny` **之前**直接从工具定义捕获（`guidanceOf()` / `captureGuidanceBeforeMask()` [src/index.js#L248-L292]）：宿主对已被 `restrict()` 拒绝的工具返回空 `guidance`，掩码生效后再读只能得到空串，首次解锁回执将永远为空。
    - `tools/change` 只对尚无缓存的 preset 触发预热；缓存为空且策略文件存在时才整体 `refreshAllWarm()`，避免每次工具注册（含装载器自身）都重复申请作用域租约 [src/index.js#L1535-L1574]。
 
@@ -58,9 +59,9 @@
 
 ### 4.1 分簇与摘要三级回退
 
-- **内置簇与导语**：`src/core/clusters.js` 维护 11 个内置簇及其默认中英双语展示名与场景导语（`BASE_CLUSTERS`、`clusterNameOf()`、`clusterHintOf()`）。`resolveCatalogLanguage()` 按 `language` 配置（`source` / `en` / `zh`）判定目录框架语言（`source` 下按当前预设被折叠工具原文主导语言自动判定：英文占比 `>= 50%` 用英文框架，否则中文）；`catalogText()`、`catalogRetirementText()` 与 `createLoaderTool()`（含顶层描述、参数描述与 `presentCall` 卡片标题）均提供中英双套模板（目录头聚焦路由与生效纪律，参数配额下沉至 `tg_load_tools` 参数 schema；区分 native / PTC）。会话附着时冻结 `state.draftLanguage`；`applyAgentOnce()` 过滤完失效、上游隐藏与动态自有层工具后经 `syncAgentSurfaces()` 统一同步：首轮提示词提交前（以实际历史请求头工具、非空历史事件或本 Agent 的 `step/start` / `system-prompt/assemble` 判定 `promptCommitted`）动态对齐目录、`tg_load_tools` 与 `retirement` 三者语言，提交后在同预设内锁定 `catalogLanguage` 防止中途重声明，预设切换时重置并按新预设重新判定。
-- **摘要三级解析**：`summaryFor()` 按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验命中）→ 确定性边界截断规则（`summarize()`）」逐级回退 [src/core/policy.js#L240-L293]。
-- **按簇联合起草与三挡长度控制**：`src/core/summaries.js` 定义 `compact`（14 字以内）/ `standard`（30 字以内）/ `detailed`（90 字以内）三挡 `LENGTH_TIERS` 与对应的 `maxTokens`、单批上限 [src/core/summaries.js#L33-L77]。`POST /summaries/draft` 按簇分组组织提示词并可选回填候选簇导语（≤ 80 码点）；若推理模型返回空正文，自动以 `reasoningEffort: off` 重试一次 [src/index.js#L560-L674]。
+- **内置簇、全英文控制面与默认英文起草**：`src/core/clusters.js` 维护 11 个内置簇及英文目录名与场景导语。为对齐 DSH 宿主纯英文系统提示并消除中英切换与重注册抖动，`catalogText()`、`catalogRetirementText()`、`createLoaderTool()` 与 `expandLoadRequest()` 拒绝提示统一为英文（native 分支显式约束单次批量解锁、勿同轮并行直调折叠工具）。AI 起草语言（`tool-governance-draft.json` 的 `language`）默认为 `'en'`（可选 `'en'` / `'source'` / `'zh'`），用户切换后按用户所选语言起草；`src/data/summaries.json` 出厂摘要表已切换为英文。
+- **摘要三级解析**：`summaryFor()` 按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验命中）→ 确定性边界截断规则（`summarize()`）」逐级回退 [src/core/policy.js]。
+- **按簇联合起草与三挡长度控制**：`src/core/summaries.js` 定义 `compact`（中文 14 / 英文 28）/ `standard`（中文 30 / 英文 60）/ `detailed`（中文 90 / 英文 120）三挡 `LENGTH_TIERS` 与对应的 `maxTokens`、单批上限；`POST /summaries/draft` 按簇分组组织提示词并可选回填候选簇导语，空正文自动以 `reasoningEffort: off` 重试一次。
 
 ### 4.2 `tg_load_tools` 展开与回滚契约
 

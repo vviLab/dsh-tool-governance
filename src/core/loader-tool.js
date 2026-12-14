@@ -65,15 +65,10 @@ function render(_args, value) {
  * @param {boolean} [input.ptc] - true when registered for a PTC root (`run_code` program bindings).
  * @returns {object} registry-ready tool definition.
  */
-export function createLoaderTool({ agentState, applyAgent, environment, record, collectGuidance, ptc = false, language = 'zh' }) {
-  const isEn = language === 'en';
-  const description = isEn
-    ? (ptc === true
-        ? `Unlock folded tools from the "On-Demand Tool Catalog" system prompt section. Inside ${RESERVED_TOOL}, unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not in the current step), so batch-load needed tools in one call. Follow any returned \`guidance\` in subsequent calls.`
-        : 'Unlock folded tools from the "On-Demand Tool Catalog" system prompt section. Unlocked tools can be called immediately; follow any returned `guidance` in subsequent calls.')
-    : (ptc === true
-        ? `解锁系统提示「按需加载工具目录」中的已折叠工具。在 ${RESERVED_TOOL} 内解锁后，新绑定将在下一轮 ${RESERVED_TOOL} 生效（当前步不可直接调用），建议一次批量解锁所需工具。若回执包含 guidance，后续调用须遵循。`
-        : '解锁系统提示「按需加载工具目录」中的已折叠工具。加载成功后可直接调用；若回执包含 guidance，后续调用须遵循。');
+export function createLoaderTool({ agentState, applyAgent, environment, record, collectGuidance, ptc = false }) {
+  const description = ptc === true
+    ? `Unlock folded tools from the "On-Demand Tool Catalog" system prompt section. Inside ${RESERVED_TOOL}, unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not in the current step), so batch-load needed tools in one call. Follow any returned \`guidance\` in subsequent calls.`
+    : 'Unlock folded tools from the "On-Demand Tool Catalog" system prompt section. Batch-load needed tools in one call before invoking them (do not call folded tools in parallel in the same turn); follow any returned `guidance` in subsequent calls.';
   return {
     name: LOADER_TOOL,
     host: 'independent',
@@ -84,16 +79,12 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         names: {
           type: 'array',
           items: { type: 'string', maxLength: MAX_NAME_LENGTH },
-          description: isEn
-            ? `Preferred. Target tool names to unlock (max ${MAX_LOAD_BATCH} per batch).`
-            : `优先使用：要精准解锁的目标工具名（单批最多 ${MAX_LOAD_BATCH} 项）。`,
+          description: `Preferred. Target tool names to unlock (max ${MAX_LOAD_BATCH} per batch).`,
         },
         clusters: {
           type: 'array',
           items: { type: 'string', maxLength: MAX_NAME_LENGTH },
-          description: isEn
-            ? 'Cluster IDs to expand only when multiple paired tools in a cluster are needed (uncapped).'
-            : `仅当确需同簇多个配套工具时使用：要展开的工具簇标识（不受 ${MAX_LOAD_BATCH} 项限制）。`,
+          description: 'Cluster IDs to expand only when multiple paired tools in a cluster are needed (uncapped).',
         },
       },
       additionalProperties: false,
@@ -165,7 +156,7 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
       }
       if (applied === false) return rollback();
       record(state, result.targets);
-      const guidance = typeof collectGuidance === 'function' ? collectGuidance(state, result.targets) : [];
+      const guidance = typeof collectGuidance === 'function' ? await collectGuidance(state, result.targets) : [];
       const response = {
         ok: result.ok,
         loaded: result.loaded,
@@ -183,7 +174,7 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
       const clusters = Array.isArray(args?.clusters) ? args.clusters : [];
       return {
         card: {
-          title: isEn ? 'Load on-demand tools' : '按需加载工具',
+          title: 'Load on-demand tools',
           subtitle: [...names, ...clusters].join(', '),
         },
       };

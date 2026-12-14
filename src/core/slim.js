@@ -122,7 +122,7 @@ export function slimEntryStatus(entry, currentSourceHash) {
  * @param {{ language?: 'source' | 'en' | 'zh' }} [options] - output language preference.
  * @returns {string} prompt text.
  */
-export function slimDraftPrompt(maxLength = DEFAULT_SLIM_MAX_LENGTH, { language = 'source' } = {}) {
+export function slimDraftPrompt(maxLength = DEFAULT_SLIM_MAX_LENGTH, { language = 'en' } = {}) {
   const cap = resolveSlimMaxLength(maxLength).maxLength;
   if (language === 'en') {
     return [

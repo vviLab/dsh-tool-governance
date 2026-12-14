@@ -93,26 +93,23 @@ test('loader-tool handles missing agent, non-governance mode, render and present
 
   assert.equal(loader.parameters.properties.names.minItems, undefined);
   assert.equal(loader.parameters.properties.clusters.minItems, undefined);
-  assert.match(loader.description, /按需加载工具目录/);
+  assert.match(loader.description, /On-Demand Tool Catalog/);
+  assert.match(loader.description, /Batch-load needed tools in one call/);
   assert.match(loader.description, /guidance/);
   assert.doesNotMatch(loader.description, /20/);
-  assert.doesNotMatch(loader.description, /至少提供一项/);
-  assert.match(loader.parameters.properties.names.description, /单批最多 20 项/);
-  assert.match(loader.parameters.properties.clusters.description, /不受 20 项限制/);
-  assert.doesNotMatch(loader.parameters.properties.names.description, /至少提供一项/);
-  assert.doesNotMatch(loader.parameters.properties.clusters.description, /至少提供一项/);
+  assert.match(loader.parameters.properties.names.description, /max 20 per batch/);
+  assert.match(loader.parameters.properties.clusters.description, /uncapped/);
 
-  const loaderZhPtc = createLoaderTool({
+  const loaderPtc = createLoaderTool({
     agentState: () => undefined,
     applyAgent: () => true,
     environment: () => ({ existing: new Set(), loadable: new Set(), disabled: new Set(), clusters: [] }),
     record: () => {},
     ptc: true,
-    language: 'zh',
   });
-  assert.match(loaderZhPtc.description, /下一轮 run_code/);
-  assert.match(loaderZhPtc.description, /批量解锁/);
-  assert.doesNotMatch(loaderZhPtc.description, /20/);
+  assert.match(loaderPtc.description, /next run_code turn/);
+  assert.match(loaderPtc.description, /batch-load needed tools in one call/);
+  assert.doesNotMatch(loaderPtc.description, /20/);
 
   const noAgent = await loader.execute({ names: ['workflow'] }, {});
   assert.equal(noAgent.ok, false);
@@ -129,17 +126,8 @@ test('loader-tool handles missing agent, non-governance mode, render and present
   assert.equal(JSON.parse(rendered[0].text).ok, false);
 
   const card = loader.presentCall({ names: ['workflow'], clusters: ['jobs'] });
-  assert.equal(card.card.title, '按需加载工具');
+  assert.equal(card.card.title, 'Load on-demand tools');
   assert.equal(card.card.subtitle, 'workflow, jobs');
-
-  const loaderEn = createLoaderTool({
-    agentState: () => undefined,
-    applyAgent: () => true,
-    environment: () => ({ existing: new Set(), loadable: new Set(), disabled: new Set(), clusters: [] }),
-    record: () => {},
-    language: 'en',
-  });
-  assert.equal(loaderEn.presentCall({ names: ['workflow'] }).card.title, 'Load on-demand tools');
 });
 
 test('measure recognizes the new ## 按需加载工具目录 heading format', () => {

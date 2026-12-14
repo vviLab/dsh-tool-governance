@@ -1552,7 +1552,7 @@ test('POST /summaries/draft refuses without a model route and drafts with one', 
     // The default tier sets the prompt range and the output budget together.
     assert.equal(body.lengthTier, 'standard');
     assert.equal(captured[0].maxTokens, 1600);
-    assert.match(captured[0].system, /不超过 30 个字/u);
+    assert.match(captured[0].system, /at most 60 characters/u);
     // Drafts are candidates only: nothing is written before an explicit save.
     assert.equal(existsSync(join(host.dir, 'tool-governance-summaries.json')), false);
 
@@ -1706,7 +1706,7 @@ test('PUT /draft-tier persists the tier, resizes the batch and survives a route 
     await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }), drawn);
     assert.equal(drawn.status, 200);
     assert.equal(captured[captured.length - 1].maxTokens, 3200);
-    assert.match(captured[captured.length - 1].system, /不超过 90 个字/u);
+    assert.match(captured[captured.length - 1].system, /at most 120 characters/u);
     assert.equal(JSON.parse(drawn.body).lengthTier, 'detailed');
 
     // Resetting the model keeps the tier: the two preferences are independent.
@@ -4824,10 +4824,10 @@ test('PUT /draft-language persists preference, drives drafting prompts, and free
       return res;
     };
 
-    // Default /summaries exposes draft.language='source' and languages list.
+    // Default /summaries exposes draft.language='en' and languages list.
     const st0 = JSON.parse((await call('GET', '/summaries')).body);
-    assert.equal(st0.draft.language, 'source');
-    assert.deepEqual(st0.draft.languages.map(x => x.id), ['source', 'en', 'zh']);
+    assert.equal(st0.draft.language, 'en');
+    assert.deepEqual(st0.draft.languages.map(x => x.id), ['en', 'source', 'zh']);
 
     // Invalid language returns 400.
     assert.equal((await call('PUT', '/draft-language', { language: 'jp' })).status, 400);
@@ -4842,12 +4842,14 @@ test('PUT /draft-language persists preference, drives drafting prompts, and free
     assert.equal(putZh.status, 200);
     assert.equal(JSON.parse(putZh.body).draft.language, 'zh');
 
-    // Existing agent stays frozen at English catalog; newly attached agent gets Chinese catalog and retirement.
+    // Control plane (catalog, loader, retirement) stays unified English even when draft language switches to zh.
     assert.equal(host.catalog(agentEn), enCatalog);
+    assert.equal(host.sections[0].interpolate, false);
     assert.match(host.sections[0].retirement, /do not call tg_load_tools/);
     const agentZh = await host.createAgentAsync('lang-zh');
-    assert.match(host.catalog(agentZh), /^## 按需加载工具目录\n/);
-    assert.match(host.sections.at(-1).retirement, /不再调用 tg_load_tools/);
+    assert.match(host.catalog(agentZh), /^## On-Demand Tool Catalog\n/);
+    assert.equal(host.sections.at(-1).interpolate, false);
+    assert.match(host.sections.at(-1).retirement, /do not call tg_load_tools/);
 
     // Drafting uses saved language='zh' by default and allows per-request override='en'.
     const d1 = await call('POST', '/slim-descriptions/draft', { names: ['workflow'], preset: 'standard' });
@@ -4863,32 +4865,33 @@ test('PUT /draft-language persists preference, drives drafting prompts, and free
     // Invalid override language returns 400.
     assert.equal((await call('POST', '/summaries/draft', { names: ['workflow'], language: 'invalid' })).status, 400);
 
-    // Switching preset under source mode on a real-host blank session (readEvents: [])
-    // resets catalogLanguage and refreshes section retirement without leaking disposed sections.
+    // Switching presets keeps unified English control plane without disposing/recreating the registered section.
     await call('PUT', '/draft-language', { language: 'source' });
     const sectionsBeforeSwitch = host.sections.length;
     const switchAgent = await host.createAgentAsync('lang-switch', { readEvents: [] });
     assert.equal(host.sections.length, sectionsBeforeSwitch + 1);
+    const registeredSection = host.sections.at(-1);
+    assert.equal(registeredSection.interpolate, false);
     assert.match(host.catalog(switchAgent), /^## On-Demand Tool Catalog\n/);
     assert.match(host.loaderFor(switchAgent).description, /On-Demand Tool Catalog/);
     assert.equal(host.loaderFor(switchAgent).presentCall({ names: ['workflow'] }).card.title, 'Load on-demand tools');
-    assert.match(host.sections.at(-1).retirement, /do not call tg_load_tools/);
+    assert.match(registeredSection.retirement, /do not call tg_load_tools/);
     host.setPreset('minimal');
     host.emit('agent-preset/selected', switchAgent.session.id, 'minimal');
     await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(host.sections.length, sectionsBeforeSwitch + 1, 'pre-turn refresh must dispose the replaced section');
-    assert.match(host.catalog(switchAgent), /^## 按需加载工具目录\n/);
-    assert.match(host.loaderFor(switchAgent).description, /按需加载工具目录/);
-    assert.equal(host.loaderFor(switchAgent).presentCall({ names: ['cn_tool'] }).card.title, '按需加载工具');
-    assert.match(host.sections.at(-1).retirement, /不再调用 tg_load_tools/);
+    assert.equal(host.sections.length, sectionsBeforeSwitch + 1);
+    assert.equal(host.sections.at(-1), registeredSection);
+    assert.match(host.catalog(switchAgent), /^## On-Demand Tool Catalog\n/);
+    assert.match(host.loaderFor(switchAgent).description, /On-Demand Tool Catalog/);
+    assert.equal(host.loaderFor(switchAgent).presentCall({ names: ['cn_tool'] }).card.title, 'Load on-demand tools');
+    assert.match(registeredSection.retirement, /do not call tg_load_tools/);
 
-    // Once committed by a step, switching presets must NOT destroy/recreate the already-admitted section.
-    const committedSection = host.sections.at(-1);
+    // Once committed by a step, switching presets still keeps the exact same section registration.
     host.emitStepStart(switchAgent);
     host.setPreset('standard');
     host.emit('agent-preset/selected', switchAgent.session.id, 'standard');
     await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(host.sections.at(-1), committedSection, 'committed section must not be disposed and recreated mid-session');
+    assert.equal(host.sections.at(-1), registeredSection, 'committed section must not be disposed and recreated mid-session');
   } finally {
     host.dispose();
   }
@@ -5084,15 +5087,121 @@ test('catalogLanguage synchronizes before first turn, freezes after commitment, 
     });
     assert.equal(putChinese.status, 200);
 
-    // Uncommitted agentB updates catalog, tg_load_tools, and retirement to Chinese together (upstreamHidden English tool excluded).
-    assert.match(host.catalog(agentB), /^## 按需加载工具目录\n/);
-    assert.match(host.loaderFor(agentB).description, /按需加载工具目录/);
+    // Both uncommitted agentB and committed agentA keep unified English control plane without loader churn.
+    assert.match(host.catalog(agentB), /^## On-Demand Tool Catalog\n/);
+    assert.match(host.loaderFor(agentB).description, /On-Demand Tool Catalog/);
     const sectionB = host.sections.filter(s => s.text({ agent: agentB }) !== '')[0];
-    assert.match(sectionB.retirement, /不再调用 tg_load_tools/);
+    assert.equal(sectionB.interpolate, false);
+    assert.match(sectionB.retirement, /do not call tg_load_tools/);
 
     // Committed agentA keeps its English catalog framework and exact same loader registration (no mid-session re-registration).
     assert.equal(host.loaderFor(agentA), loaderA0, 'committed session must not unregister/re-register tg_load_tools on policy edit');
     assert.match(host.catalog(agentA), /^## On-Demand Tool Catalog\n/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('in-history systemPromptUpdate routes release withdrawn tool sections on unlock instead of duplicating them in tool_result', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'job_list', 'job_kill', 'mcp__eager__a', 'mcp__eager__b', 'mcp__ondemand__load_tools', 'mcp__ondemand__search'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: {
+            job_list: 'deferred',
+            job_kill: 'deferred',
+            mcp__eager__a: 'deferred',
+            mcp__eager__b: 'deferred',
+            mcp__ondemand__search: 'deferred',
+          },
+        },
+      },
+    },
+  });
+  try {
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? {
+          async resolveModelInfo(provider, model) {
+            if (provider === 'deepseek-official' && model === 'deepseek-flash') {
+              return { systemPromptUpdate: 'in-history', toolUpdate: 'addition-only' };
+            }
+            return { systemPromptUpdate: 'leading-only', toolUpdate: 'leading-only' };
+          },
+        }
+      : originalGet(name));
+    apply(host.ctx, {});
+
+    const agent = await host.createAgentAsync('in-history-1');
+    agent.model = { current: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) };
+
+    // Turn 1: tool:jobs and all-masked eager mcp:eager are withdrawn; on-demand mcp:ondemand:tools stays intact.
+    const turn1 = await host.assemble({
+      sections: [
+        { name: 'tool:jobs', text: 'Track every background job id.', order: 1600 },
+        { name: 'mcp:eager', text: 'Eager MCP server instructions.', order: 3100 },
+        { name: 'mcp:ondemand:tools', text: '### On-demand tools from MCP server ondemand', order: 3100 },
+      ],
+    }, { agent, modelSelection: { provider: 'deepseek-official', model: 'deepseek-flash' } });
+    assert.equal(turn1.sections.find(s => s.name === 'tool:jobs').text, '');
+    assert.equal(turn1.sections.find(s => s.name === 'mcp:eager').text, '');
+    assert.equal(turn1.sections.find(s => s.name === 'mcp:ondemand:tools').text, '### On-demand tools from MCP server ondemand');
+
+    // Unlock job_list and mcp__eager__a: on in-history route, tool_result omits duplicate guidance and releases sections for next assemble.
+    const loader = host.loaderFor(agent);
+    const unlock = await loader.execute({ names: ['job_list', 'mcp__eager__a'] }, { agent });
+    assert.equal(unlock.ok, true);
+    assert.equal(unlock.guidance, undefined);
+
+    const turn2 = await host.assemble({
+      sections: [
+        { name: 'tool:jobs', text: 'Track every background job id.', order: 1600 },
+        { name: 'mcp:eager', text: 'Eager MCP server instructions.', order: 3100 },
+      ],
+    }, { agent, modelSelection: { provider: 'deepseek-official', model: 'deepseek-flash' } });
+    assert.equal(turn2.sections.find(s => s.name === 'tool:jobs').text, 'Track every background job id.');
+    assert.equal(turn2.sections.find(s => s.name === 'mcp:eager').text, 'Eager MCP server instructions.');
+
+    // On a leading-only route, withdrawn guidance stays blanked in assemble and is delivered once in tool_result.guidance.
+    const agentLeading = await host.createAgentAsync('leading-only-1');
+    agentLeading.model = { current: () => ({ provider: 'deepseek-official', model: 'deepseek-v4-pro' }) };
+    const leadTurn1 = await host.assemble({
+      sections: [{ name: 'tool:jobs', text: 'Track every background job id.', order: 1600 }],
+    }, { agent: agentLeading, modelSelection: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } });
+    assert.equal(leadTurn1.sections.find(s => s.name === 'tool:jobs').text, '');
+
+    const leadUnlock = await host.loaderFor(agentLeading).execute({ names: ['job_list'] }, { agent: agentLeading });
+    assert.equal(leadUnlock.ok, true);
+    assert.deepEqual(leadUnlock.guidance, [{ section: 'tool:jobs', text: 'Track every background job id.' }]);
+    const leadTurn2 = await host.assemble({
+      sections: [{ name: 'tool:jobs', text: 'Track every background job id.', order: 1600 }],
+    }, { agent: agentLeading, modelSelection: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } });
+    assert.equal(leadTurn2.sections.find(s => s.name === 'tool:jobs').text, '');
+
+    // Resumed session with pre-loaded job_list on in-history route keeps tool:jobs un-blanked.
+    const resumed = await host.createAgentAsync('in-history-resumed', {
+      readEvents: async () => [
+        { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["job_list"]}' } },
+        {
+          type: 'tool/result',
+          data: {
+            message: {
+              isError: false,
+              source: { callId: 'c1' },
+              content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['job_list'], alreadyLoaded: [], rejected: [], available: [] }) }],
+            },
+          },
+        },
+      ],
+    });
+    resumed.model = { current: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) };
+    const resumedAssemble = await host.assemble({
+      sections: [{ name: 'tool:jobs', text: 'Track every background job id.', order: 1600 }],
+    }, { agent: resumed, modelSelection: { provider: 'deepseek-official', model: 'deepseek-flash' } });
+    assert.equal(resumedAssemble.sections.find(s => s.name === 'tool:jobs').text, 'Track every background job id.');
   } finally {
     host.dispose();
   }

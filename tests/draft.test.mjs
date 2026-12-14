@@ -39,22 +39,22 @@ test('writeDraftRoute round trips and clearing removes the file', () => {
       written: true,
       route: { provider: 'openai', model: 'gpt-5' },
       lengthTier: 'standard',
-      language: 'source',
+      language: 'en',
     });
     const saved = JSON.parse(readFileSync(file, 'utf8'));
     assert.equal(saved.schemaVersion, DRAFT_SCHEMA_VERSION);
     assert.deepEqual(saved.route, { provider: 'openai', model: 'gpt-5' });
     assert.equal(saved.lengthTier, 'standard');
-    assert.equal(saved.language, 'source');
+    assert.equal(saved.language, 'en');
 
     const read = readDraftRoute(file);
     assert.deepEqual(read.route, { provider: 'openai', model: 'gpt-5' });
     assert.equal(read.lengthTier, 'standard');
-    assert.equal(read.language, 'source');
+    assert.equal(read.language, 'en');
     assert.equal(read.exists, true);
     assert.equal(read.corrupt, false);
 
-    assert.deepEqual(writeDraftRoute(file, null), { written: false, lengthTier: 'standard', language: 'source' });
+    assert.deepEqual(writeDraftRoute(file, null), { written: false, lengthTier: 'standard', language: 'en' });
     assert.equal(readDraftRoute(file).exists, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -70,11 +70,11 @@ test('the length tier rides in the same file without disturbing the route', () =
 
     // Resetting the model clears only the route: an explicitly chosen tier
     // survives a reset instead of silently reverting to the default.
-    assert.deepEqual(writeDraftRoute(file, null, 'detailed'), { written: true, route: undefined, lengthTier: 'detailed', language: 'source' });
+    assert.deepEqual(writeDraftRoute(file, null, 'detailed'), { written: true, route: undefined, lengthTier: 'detailed', language: 'en' });
     const kept = readDraftRoute(file);
     assert.equal(kept.route, undefined);
     assert.equal(kept.lengthTier, 'detailed');
-    assert.equal(kept.language, 'source');
+    assert.equal(kept.language, 'en');
     assert.equal(kept.exists, true);
 
     // A file holding only a tier is still valid.
@@ -130,34 +130,34 @@ test('readDraftRoute degrades without rewriting broken bytes', () => {
 test('draft language persists independently, degrades unknown values safely, and clears on all-default', () => {
   const { dir, file } = tempFile();
   try {
-    assert.deepEqual(writeDraftRoute(file, null, 'standard', 'en'), {
+    assert.deepEqual(writeDraftRoute(file, null, 'standard', 'zh'), {
       written: true,
       route: undefined,
       lengthTier: 'standard',
-      language: 'en',
+      language: 'zh',
     });
-    assert.equal(readDraftRoute(file).language, 'en');
+    assert.equal(readDraftRoute(file).language, 'zh');
 
     // Changing model/tier preserves saved language.
-    writeDraftRoute(file, { provider: 'deepseek', model: 'deepseek-chat' }, 'compact', 'en');
+    writeDraftRoute(file, { provider: 'deepseek', model: 'deepseek-chat' }, 'compact', 'zh');
     const both = readDraftRoute(file);
-    assert.equal(both.language, 'en');
+    assert.equal(both.language, 'zh');
     assert.equal(both.lengthTier, 'compact');
     assert.deepEqual(both.route, { provider: 'deepseek', model: 'deepseek-chat' });
 
-    // Unknown language falls back to source with warning and does not overwrite file.
+    // Unknown language falls back to en with warning and does not overwrite file.
     const rawBad = JSON.stringify({ schemaVersion: 1, language: 'fr' });
     writeFileSync(file, rawBad);
     const badRead = readDraftRoute(file);
-    assert.equal(badRead.language, 'source');
+    assert.equal(badRead.language, 'en');
     assert.equal(badRead.warnings.length, 1);
     assert.equal(readFileSync(file, 'utf8'), rawBad);
 
     // Writing all defaults removes the file.
-    assert.deepEqual(writeDraftRoute(file, null, 'standard', 'source'), {
+    assert.deepEqual(writeDraftRoute(file, null, 'standard', 'en'), {
       written: false,
       lengthTier: 'standard',
-      language: 'source',
+      language: 'en',
     });
     assert.equal(readDraftRoute(file).exists, false);
   } finally {

@@ -101,7 +101,7 @@ test('writeSummaries and readSummaries persist cluster hints with cap and gracef
 
 test('summaryDraftPrompt supports cluster-aware mode and optional cluster hints', () => {
   const plain = summaryDraftPrompt('standard');
-  assert.match(plain, /省略同簇/);
+  assert.match(plain, /omit subjects already implied by the cluster/);
   const withHints = summaryDraftPrompt('standard', { includeClusterHints: true });
   assert.match(withHints, /"clusters"/);
   assert.match(withHints, /"tools"/);
@@ -174,8 +174,10 @@ test('length tiers bound the prompt, the batch and the output budget', () => {
     // A tier is a ceiling, never a floor: a tool with little to say stays short.
     assert.equal(spec.min, undefined);
     assert.ok(spec.max <= SUMMARY_MAX_LENGTH);
+    assert.ok(spec.maxEn <= SUMMARY_MAX_LENGTH);
     // The cap is stated in the prompt, the only place the model learns it.
-    assert.match(summaryDraftPrompt(id), new RegExp(`不超过 ${spec.max} 个字`, 'u'));
+    assert.match(summaryDraftPrompt(id), new RegExp(`at most ${spec.maxEn} characters`));
+    assert.match(summaryDraftPrompt(id, { language: 'zh' }), new RegExp(`不超过 ${spec.max} 个字`, 'u'));
   }
 });
 
@@ -191,10 +193,11 @@ test('an unknown or missing tier resolves to standard with a warning', () => {
   assert.equal(summaryDraftPrompt('verbose'), summaryDraftPrompt('standard'));
 });
 
-test('summaryDraftPrompt supports source/en/zh languages while keeping tier caps identical', () => {
+test('summaryDraftPrompt supports source/en/zh languages with token-aligned English tier caps', () => {
   for (const id of LENGTH_TIER_IDS) {
     const max = LENGTH_TIERS[id].max;
-    assert.match(summaryDraftPrompt(id, { language: 'en' }), new RegExp(`concise English; at most ${max} characters`));
+    const maxEn = LENGTH_TIERS[id].maxEn;
+    assert.match(summaryDraftPrompt(id, { language: 'en' }), new RegExp(`concise English; at most ${maxEn} characters`));
     assert.match(summaryDraftPrompt(id, { language: 'source' }), new RegExp(`不超过 ${max} 个字`, 'u'));
     assert.match(summaryDraftPrompt(id, { language: 'source' }), /原始语言/);
     assert.match(summaryDraftPrompt(id, { language: 'zh' }), new RegExp(`规则：中文；不超过 ${max} 个字`, 'u'));

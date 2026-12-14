@@ -67,7 +67,7 @@ import {
   validateSlimDescription,
   writeSlimDescriptions,
 } from './core/slim.js';
-import { CONFLICT_LOADERS, catalogRetirementText, catalogText, governanceSets, hiddenStaticSections, isConflictLoader, isSubagent, presetOnlySets, resolveCatalogLanguage, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
+import { CONFLICT_LOADERS, catalogRetirementText, catalogText, governanceSets, hiddenStaticSections, isConflictLoader, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
 import { extractCompositionModules, loadPresetCapabilities, resolvePresetCapability } from './core/preset-capabilities.js';
 import { clustersWithFrequency, describeTools } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
@@ -1360,15 +1360,12 @@ export function apply(ctx, config = {}) {
         // that request was sent as a resident one. Pin it instead of counting it
         // as loaded, so the mask keeps it exposed (prompt-cache safety) while
         // `loaded` stays an honest record of real unlocks.
-        if (declared.length > 0) state.promptCommitted = true;
         for (const tool of declared) {
           if (tool?.name === LOADER_TOOL) {
             state.loaderCommittedInSession = true;
-            state.catalogCommittedInSession = true;
           }
           if (configuredDeferred.has(tool?.name)) state.pinned.add(tool.name);
         }
-        if (state.pinned.size > 0) state.catalogCommittedInSession = true;
         state.pinnedRestored = true;
         restoredByHeader = true;
       }
@@ -1382,12 +1379,8 @@ export function apply(ctx, config = {}) {
     if (state.disposed) return;
     if (replayed.readable) {
       for (const loadedName of replayed.loaded) state.loaded.add(loadedName);
-      if (replayed.hasEvents === true || state.loaded.size > 0 || state.pinned.size > 0) {
-        state.promptCommitted = true;
-      }
       if (state.loaded.size > 0) {
         state.loaderCommittedInSession = true;
-        state.catalogCommittedInSession = true;
       }
       state.eventSource = replayed.source;
       state.restored = restoredByHeader ? 'header+events' : 'events';
@@ -1407,9 +1400,7 @@ export function apply(ctx, config = {}) {
           if (typeof loadedName === 'string') state.loaded.add(loadedName);
         }
         if (state.loaded.size > 0) {
-          state.promptCommitted = true;
           state.loaderCommittedInSession = true;
-          state.catalogCommittedInSession = true;
         }
         state.eventSource = 'store';
         state.restored = 'store';
@@ -1511,13 +1502,29 @@ export function apply(ctx, config = {}) {
     );
   }
 
-  /** Effective catalog & loader template language (`'en' | 'zh'`) for one Agent. */
-  function catalogLanguageFor(state, deferredNames = deferredForCatalogOf(state)) {
-    const cached = warmOf(state.preset);
-    const descriptions = deferredNames
-      .map(toolName => cached?.toolMap?.get(toolName)?.description ?? scanCache?.descriptions?.[toolName] ?? '')
-      .filter(desc => desc.length > 0);
-    return resolveCatalogLanguage(state.draftLanguage ?? draftState.language, descriptions);
+  /** Whether one Agent's active model route supports in-history system prompt updates. */
+  async function resolveInHistorySystemPrompt(state, context) {
+    try {
+      const llm = service(state.agent?.ctx, 'llm') ?? service(ctx, 'llm');
+      if (llm === undefined || typeof llm.resolveModelInfo !== 'function') return false;
+      const selection = context?.modelSelection ?? state.agent?.model?.current?.();
+      const provider = typeof selection?.provider === 'string' ? selection.provider : '';
+      const model = typeof selection?.model === 'string' ? selection.model : '';
+      if (provider.length === 0 || model.length === 0) {
+        return state.inHistorySystemPrompt === true;
+      }
+      const key = `${provider}\0${model}`;
+      if (state.inHistoryRouteKey === key && typeof state.inHistorySystemPrompt === 'boolean') {
+        return state.inHistorySystemPrompt;
+      }
+      const info = await llm.resolveModelInfo(provider, model);
+      const supported = info?.systemPromptUpdate === 'in-history';
+      state.inHistoryRouteKey = key;
+      state.inHistorySystemPrompt = supported;
+      return supported;
+    } catch {
+      return false;
+    }
   }
 
   /** Catalog text for one Agent; static with respect to the loaded set. */
@@ -1557,17 +1564,11 @@ export function apply(ctx, config = {}) {
       hintEn: cluster.hintEn,
       tools: cluster.tools,
     }));
-    const languageLocked = state.loaderCommittedInSession === true || state.catalogCommittedInSession === true;
-    const catalogLanguage = languageLocked && state.catalogLanguage !== undefined
-      ? state.catalogLanguage
-      : catalogLanguageFor(state, deferredForCatalog);
-    state.catalogLanguage = catalogLanguage;
     const text = catalogText({
       clusters,
       summaries,
       clusterHints: state.clusterHints ?? summaryState.clusters,
       ptc: isPtc,
-      language: catalogLanguage,
     });
     state.catalog = { signature, text };
     return text;
@@ -1641,6 +1642,7 @@ export function apply(ctx, config = {}) {
     let pending = false;
 
     const existing = globalNames();
+    let liveTools = existing;
     // Read the guidance of every visible tool while it is still resolvable:
     // once the new mask lands, the host renders those sections as empty text.
     captureGuidanceBeforeMask(state);
@@ -1694,9 +1696,10 @@ export function apply(ctx, config = {}) {
               }
             }
             upstreamHiddenList = [...upstreamHidden].sort();
+            liveTools = known2.size > 0 ? known2 : existing;
             const sets = governanceSets({
               tools: pp.tools,
-              existing: known2.size > 0 ? known2 : existing ?? new Set(),
+              existing: liveTools ?? new Set(),
               upstreamHidden,
               presetViewReliable: cached.reliable,
               loaded: state.loaded,
@@ -1785,7 +1788,7 @@ export function apply(ctx, config = {}) {
       state.kept = kept;
       state.warning = warning;
       state.staticDeny = staticDeny;
-      state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources);
+      state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources, liveTools);
       state.deny = deny;
       if (mode !== 'governance' || skipped || deferred.filter(item => !state.ownLayer.has(item) && !(state.presetManaged?.has(item) === true)).length === 0) {
         state.catalogMissingWarning = '';
@@ -1824,7 +1827,7 @@ export function apply(ctx, config = {}) {
     state.kept = kept;
     state.warning = warning;
     state.staticDeny = staticDeny;
-    state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources);
+    state.hiddenSections = hiddenStaticSections(staticDeny, state.guidanceSources, liveTools);
     state.signature = signature;
     state.deny = deny;
     if (mode !== 'governance' || skipped || deferred.filter(item => !state.ownLayer.has(item) && !(state.presetManaged?.has(item) === true)).length === 0) {
@@ -2044,8 +2047,6 @@ export function apply(ctx, config = {}) {
       // opened later, never this Agent's already-committed prompt section.
       summaries: { ...summaryState.entries },
       clusterHints: { ...summaryState.clusters },
-      draftLanguage: draftState.language,
-      catalogLanguage: undefined,
       withdrawnSectionTexts: new Map(),
       guidanceSources: new Map(),
       // Names in this Agent's view that neither the global nor the preset scope provides:
@@ -2063,6 +2064,9 @@ export function apply(ctx, config = {}) {
       slimStaleWarnings: [],
       catalogMissingWarning: '',
       deliveredSections: new Set(),
+      releasedSections: new Set(),
+      inHistoryRouteKey: undefined,
+      inHistorySystemPrompt: undefined,
       restored: 'none',
       eventSource: 'none',
       pinnedRestored: false,
@@ -2071,12 +2075,8 @@ export function apply(ctx, config = {}) {
       disposeMask: undefined,
       disposeLoader: undefined,
       loaderPtc: undefined,
-      loaderLanguage: undefined,
       loaderCommittedInSession: false,
-      catalogCommittedInSession: false,
       maskPending: false,
-      promptCommitted: false,
-      sectionLanguage: undefined,
       disposeLoaderStep: undefined,
       disposeSection: undefined,
       disposeAssemble: undefined,
@@ -2101,54 +2101,30 @@ export function apply(ctx, config = {}) {
     if (state.disposed) return;
 
     const agentCtx = agent.ctx;
-    const registerCatalogSection = () => {
-      try {
-        const prompt = service(agentCtx, 'systemPrompt') ?? promptService;
-        if (prompt === undefined || typeof prompt.section !== 'function') return;
-        const currentPolicy = presetPolicy(policy, state.preset);
-        const cached = warmOf(state.preset);
-        const livePool = cached?.reliable === true ? cached.presetNames : globalNames();
-        const candidateDeferred = currentPolicy.mode === 'governance'
-          ? Object.entries(currentPolicy.tools)
-              .filter(
-                ([toolName, toolMode]) => toolMode === 'deferred'
-                  && (livePool === undefined || livePool.has(toolName))
-                  && !state.ownLayer.has(toolName)
-                  && !(state.presetManaged?.has(toolName) === true)
-                  && !isConflictLoader(toolName),
-              )
-              .map(([toolName]) => toolName)
-          : [];
-        const retirementLang = state.catalogLanguage ?? catalogLanguageFor(state, candidateDeferred);
-        if (state.disposeSection !== undefined && state.sectionLanguage === retirementLang) return;
-        const prevSection = state.disposeSection;
-        state.disposeSection = undefined;
-        prevSection?.();
-        state.sectionLanguage = retirementLang;
+    try {
+      const prompt = service(agentCtx, 'systemPrompt') ?? promptService;
+      if (prompt !== undefined && typeof prompt.section === 'function') {
         state.disposeSection = prompt.section({
           name: 'tool-governance:catalog',
           order: 4900,
-          retirement: catalogRetirementText(retirementLang),
+          interpolate: false,
+          retirement: catalogRetirementText(),
           text: context => {
             if (context?.agent !== undefined && context.agent.id !== agent.id) return '';
             return catalogFor(state);
           },
         });
-      } catch (error) {
-        logger(`catalog section registration failed: ${error?.message ?? error}`);
       }
-    };
-    state.refreshCatalogSection = registerCatalogSection;
-    registerCatalogSection();
+    } catch (error) {
+      logger(`catalog section registration failed: ${error?.message ?? error}`);
+    }
 
     try {
       const offStep = agentCtx?.on?.('step/start', payload => {
         const targetId = payload?.agent?.id ?? payload?.id;
         if (targetId !== undefined && targetId !== agent.id) return;
-        state.promptCommitted = true;
-        if (!state.maskPending) {
-          if (state.disposeLoader !== undefined) state.loaderCommittedInSession = true;
-          if (deferredForCatalogOf(state).length > 0) state.catalogCommittedInSession = true;
+        if (!state.maskPending && state.disposeLoader !== undefined) {
+          state.loaderCommittedInSession = true;
         }
       });
       if (typeof offStep === 'function') state.disposeLoaderStep = offStep;
@@ -2160,14 +2136,19 @@ export function apply(ctx, config = {}) {
       const off = agentCtx.on?.('system-prompt/assemble', async (assembly, _context, next) => {
         const targetId = _context?.agent?.id ?? assembly?.agent?.id;
         if (targetId !== undefined && targetId !== agent.id) return next();
-        if (!state.disposed) {
-          state.promptCommitted = true;
-          if (!state.maskPending) {
-            if (state.disposeLoader !== undefined) state.loaderCommittedInSession = true;
-            if (deferredForCatalogOf(state).length > 0) state.catalogCommittedInSession = true;
-          }
+        if (!state.disposed && !state.maskPending && state.disposeLoader !== undefined) {
+          state.loaderCommittedInSession = true;
         }
         if (!state.disposed && !state.slimApplied) flushSlimShadows(state);
+        const useInHistory = !state.disposed && await resolveInHistorySystemPrompt(state, _context);
+        if (useInHistory && state.loaded.size > 0 && state.hiddenSections?.size > 0) {
+          for (const section of sectionsForTools(state.loaded)) {
+            if (state.hiddenSections.has(section) && !state.deliveredSections.has(section)) state.releasedSections.add(section);
+          }
+          for (const [section, source] of state.guidanceSources ?? []) {
+            if (state.loaded.has(source) && state.hiddenSections.has(section) && !state.deliveredSections.has(section)) state.releasedSections.add(section);
+          }
+        }
         const result = await next();
         try {
           if (state.disposed) return result;
@@ -2180,7 +2161,7 @@ export function apply(ctx, config = {}) {
             // name so a later switch back to resident can replace it again.
             let changed = false;
             const sections = result.sections.map(section => {
-              if (!hidden.has(section.name) || section.text === '') return section;
+              if (!hidden.has(section.name) || state.releasedSections.has(section.name) || section.text === '') return section;
               if (typeof section.text === 'string' && section.text.trim().length > 0) {
                 state.withdrawnSectionTexts.set(section.name, section.text);
               }
@@ -2261,11 +2242,12 @@ export function apply(ctx, config = {}) {
         state.catalogMissingWarning = '';
         state.everVisible.clear();
         state.catalog = undefined;
-        state.catalogLanguage = undefined;
         state.loaderCommittedInSession = false;
-        state.catalogCommittedInSession = false;
         state.withdrawnSectionTexts.clear();
         state.deliveredSections.clear();
+        state.releasedSections.clear();
+        state.inHistoryRouteKey = undefined;
+        state.inHistorySystemPrompt = undefined;
         state.view = detectAgentView(tools, agent);
         if (!canPresets && warm.get(presetId) === undefined) {
           seedWarmFromAgent(presetId, agent);
@@ -2276,13 +2258,11 @@ export function apply(ctx, config = {}) {
       seedPresetCapability(state);
       const needsWarm = canPresets && warm.get(presetId) === undefined;
       applyAgent(state, true);
-      if (!state.promptCommitted) state.refreshCatalogSection?.();
       scheduleSlimShadows(state);
       if (needsWarm) {
         void ensureWarm(presetId)
           .then(() => {
             applyAgent(state, true);
-            if (!state.promptCommitted) state.refreshCatalogSection?.();
             scheduleSlimShadows(state);
           })
           .catch(error => logger(`preset warm failed: ${error?.message ?? error}`));
@@ -2337,10 +2317,9 @@ export function apply(ctx, config = {}) {
     return Object.values(policy.presets ?? {}).some(preset => preset?.mode === 'governance');
   }
 
-  function buildLoader({ ptc = false, language = 'zh' } = {}) {
+  function buildLoader({ ptc = false } = {}) {
     return createLoaderTool({
       ptc,
-      language,
       agentState: agent => agentStates.get(agent.id),
       applyAgent: state => applyAgent(state),
       environment: state => {
@@ -2382,7 +2361,7 @@ export function apply(ctx, config = {}) {
         if (sessionId.length === 0) return;
         writeLoadedStore(sessionId, state.loaded);
       },
-      collectGuidance: (state, targets) => {
+      collectGuidance: async (state, targets) => {
         const out = [];
         // Candidate sections come from the registry-derived map, not only from
         // `sectionsForTools`: a tool may declare a shared `guidance.section`
@@ -2395,9 +2374,18 @@ export function apply(ctx, config = {}) {
         for (const [section, source] of state.guidanceSources ?? []) {
           if (targetSet.has(source) && !wanted.includes(section)) wanted.push(section);
         }
+        const useInHistory = await resolveInHistorySystemPrompt(state);
         for (const section of wanted) {
           if (!state.hiddenSections?.has(section)) continue;
-          if (state.deliveredSections.has(section)) continue;
+          if (state.deliveredSections.has(section) || state.releasedSections.has(section)) continue;
+          if (useInHistory) {
+            // Route supports in-history system prompt updates: release the
+            // section so the next system-prompt/assemble appends it at system
+            // role without breaking the leading cache or risking tool-result
+            // pruning/compaction loss.
+            state.releasedSections.add(section);
+            continue;
+          }
           const text = state.withdrawnSectionTexts.get(section);
           if (typeof text !== 'string' || text.trim().length === 0) continue;
           state.deliveredSections.add(section);
@@ -2408,18 +2396,10 @@ export function apply(ctx, config = {}) {
     });
   }
 
-  /** Align catalog language, loader registration, and pre-turn section retirement after mask updates. */
+  /** Align loader registration after mask updates. */
   function syncAgentSurfaces(state) {
     state.maskPending = false;
-    const languageLocked = state.loaderCommittedInSession === true || state.catalogCommittedInSession === true;
-    if (!languageLocked) {
-      state.catalog = undefined;
-      state.catalogLanguage = catalogLanguageFor(state);
-    } else if (state.catalogLanguage === undefined) {
-      state.catalogLanguage = catalogLanguageFor(state);
-    }
     syncAgentLoader(state);
-    if (!state.promptCommitted) state.refreshCatalogSection?.();
   }
 
   /** Keep one Agent's loader registration in step with its governed mode. */
@@ -2435,27 +2415,23 @@ export function apply(ctx, config = {}) {
     state.syncingLoader = true;
     try {
       const isPtc = state.view === 'ptc' || (state.view === 'unknown' && warmOf(state.preset)?.isPtc === true);
-      const loaderLang = state.catalogLanguage ?? catalogLanguageFor(state);
-      if (needed && (state.disposeLoader === undefined || state.loaderPtc !== isPtc || state.loaderLanguage !== loaderLang)) {
+      if (needed && (state.disposeLoader === undefined || state.loaderPtc !== isPtc)) {
         const prevDispose = state.disposeLoader;
         state.disposeLoader = undefined;
         if (prevDispose !== undefined) prevDispose();
         state.loaderPtc = isPtc;
-        state.loaderLanguage = loaderLang;
-        const off = agentTools.register(buildLoader({ ptc: isPtc, language: loaderLang }));
+        const off = agentTools.register(buildLoader({ ptc: isPtc }));
         state.disposeLoader = typeof off === 'function' ? off : () => {};
       } else if (!needed && state.disposeLoader !== undefined) {
         const prevDispose = state.disposeLoader;
         state.disposeLoader = undefined;
         state.loaderPtc = undefined;
-        state.loaderLanguage = undefined;
         state.loaderCommittedInSession = false;
         prevDispose();
       }
     } catch (error) {
       if (state.disposeLoader === undefined) {
         state.loaderPtc = undefined;
-        state.loaderLanguage = undefined;
       }
       logger(`loader registration failed: ${error?.message ?? error}`);
     } finally {
@@ -2819,10 +2795,6 @@ export function apply(ctx, config = {}) {
       // table they were attached with, so this can differ from a live prompt.
       const isPtcPreset = active[0]?.view === 'ptc' || cached?.isPtc === true;
       const deferredPreviewRows = rows.filter(row => row.state === 'deferred' && !row.upstream && !row.stale);
-      const previewLang = resolveCatalogLanguage(
-        draftState.language,
-        deferredPreviewRows.map(row => cached?.toolMap?.get(row.name)?.description ?? scan.descriptions?.[row.name] ?? ''),
-      );
       const catalog = pp.mode === 'governance'
         ? catalogText({
             clusters: buildClusters(deferredPreviewRows.map(row => row.name)).map(cluster => ({ ...cluster })),
@@ -2832,7 +2804,6 @@ export function apply(ctx, config = {}) {
             }).filter(entry => entry[1].length > 0)),
             clusterHints: summaryState.clusters,
             ptc: isPtcPreset,
-            language: previewLang,
           })
         : '';
       const isStalePreset = !registryIds.has(presetId) && configuredIds.includes(presetId);

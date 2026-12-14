@@ -359,8 +359,7 @@ export function resolveCatalogLanguage(language, descriptions = []) {
   return enCount * 2 >= samples ? 'en' : 'zh';
 }
 
-export function catalogText({ clusters, summaries, clusterHints = {}, ptc = false, language = 'zh' }) {
-  const isEn = language === 'en';
+export function catalogText({ clusters, summaries, clusterHints = {}, ptc = false }) {
   const rows = [];
   for (const cluster of clusters) {
     if (cluster.tools.length === 0) continue;
@@ -371,8 +370,8 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
       return summary !== undefined && summary.length > 0 ? `${name} — ${summary}` : name;
     });
     const override = clusterHints != null && Object.hasOwn(clusterHints, cluster.id) ? clusterHints[cluster.id] : undefined;
-    const defaultHint = isEn
-      ? (typeof cluster.hintEn === 'string' && cluster.hintEn.trim().length > 0 ? cluster.hintEn.trim() : (typeof cluster.hint === 'string' ? cluster.hint.trim() : ''))
+    const defaultHint = typeof cluster.hintEn === 'string' && cluster.hintEn.trim().length > 0
+      ? cluster.hintEn.trim()
       : (typeof cluster.hint === 'string' ? cluster.hint.trim() : '');
     const hint = typeof override === 'string' && override.trim().length > 0
       ? override.trim()
@@ -380,52 +379,28 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
     if (typeof cluster.id === 'string' && cluster.id.startsWith('auto:') && cluster.tools.length === 1) {
       rows.push(
         hint.length > 0
-          ? (isEn ? `- ${items[0]}; when to use: ${hint}` : `- ${items[0]}；适用场景：${hint}`)
+          ? `- ${items[0]}; when to use: ${hint}`
           : `- ${items[0]}`,
       );
       continue;
     }
-    const label = isEn
-      ? (typeof cluster.catalogNameEn === 'string' && cluster.catalogNameEn.trim().length > 0
-          ? cluster.catalogNameEn.trim()
-          : (typeof cluster.catalogName === 'string' && cluster.catalogName.trim().length > 0 ? cluster.catalogName.trim() : cluster.name))
-      : (typeof cluster.catalogName === 'string' && cluster.catalogName.trim().length > 0
-          ? cluster.catalogName.trim()
-          : cluster.name);
-    if (isEn) {
-      const head = hint.length > 0
-        ? `- ${label} [clusters: ${cluster.id}] (${hint})`
-        : `- ${label} [clusters: ${cluster.id}]`;
-      rows.push(`${head}: ${items.join('; ')}`);
-    } else {
-      const head = hint.length > 0
-        ? `- ${label} [clusters: ${cluster.id}]（${hint}）`
-        : `- ${label} [clusters: ${cluster.id}]`;
-      rows.push(`${head}：${items.join('；')}`);
-    }
+    const label = typeof cluster.catalogNameEn === 'string' && cluster.catalogNameEn.trim().length > 0
+      ? cluster.catalogNameEn.trim()
+      : (typeof cluster.catalogName === 'string' && cluster.catalogName.trim().length > 0 ? cluster.catalogName.trim() : cluster.name);
+    const head = hint.length > 0
+      ? `- ${label} [clusters: ${cluster.id}] (${hint})`
+      : `- ${label} [clusters: ${cluster.id}]`;
+    rows.push(`${head}: ${items.join('; ')}`);
   }
   if (rows.length === 0) return '';
-  if (isEn) {
-    const howToLoad = ptc === true
-      ? `How to load: call ${LOADER_TOOL} inside ${RESERVED_TOOL}. Prefer \`names\` for specific tools; pass \`clusters\` only when multiple paired tools in the same cluster are needed. Unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not in the current step), so batch-load needed tools together.`
-      : `How to load: call ${LOADER_TOOL}. Prefer \`names\` for specific tools; pass \`clusters\` only when multiple paired tools in the same cluster are needed to avoid bloating the tool list. Unlocked tools can be called immediately.`;
-    return [
-      '## On-Demand Tool Catalog',
-      'The full definitions of the following tools are not resident in this session and cannot be called until unlocked; load them only when needed.',
-      howToLoad,
-      'Do not reload tools that are already in your active tool list.',
-      '',
-      ...rows,
-    ].join('\n');
-  }
   const howToLoad = ptc === true
-    ? `加载方式：在 ${RESERVED_TOOL} 内调用 ${LOADER_TOOL}，优先按需传 names 精准加载目标工具；仅当任务明确需要同一簇内多个配套工具时再传 clusters。新绑定将在下一轮 ${RESERVED_TOOL} 生效（当前步不可直接调用），建议一次批量解锁所需工具。`
-    : `加载方式：调用 ${LOADER_TOOL}，优先按需传 names 精准加载目标工具；仅当任务明确需要同一簇内多个配套工具时再传 clusters，避免无必要地膨胀工具列表。加载成功后可直接调用。`;
+    ? `How to load: call ${LOADER_TOOL} inside ${RESERVED_TOOL}. Prefer \`names\` for specific tools; pass \`clusters\` only when multiple paired tools in the same cluster are needed. Unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not in the current step), so batch-load needed tools together.`
+    : `How to load: call ${LOADER_TOOL}. Prefer \`names\` for specific tools; pass \`clusters\` only when multiple paired tools in the same cluster are needed to avoid bloating the tool list. Do not call folded tools in parallel with ${LOADER_TOOL} in the same turn; batch-load all needed tools in one ${LOADER_TOOL} call first, then call them once unlocked.`;
   return [
-    '## 按需加载工具目录',
-    '以下工具的完整定义未在本次会话中常驻，未解锁前不可调用；需要时再加载。',
+    '## On-Demand Tool Catalog',
+    'The full definitions of the following tools are not resident in this session and cannot be called until unlocked; load them only when needed.',
     howToLoad,
-    '已在当前工具列表中的工具无需重复加载。',
+    'Do not reload tools that are already in your active tool list.',
     '',
     ...rows,
   ].join('\n');
@@ -433,13 +408,10 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
 
 /**
  * Retirement notice emitted when `tool-governance:catalog` is withdrawn mid-session.
- * @param {'en' | 'zh' | string} [language] - effective catalog language.
- * @returns {string} localized retirement message.
+ * @returns {string} English control-plane retirement message.
  */
-export function catalogRetirementText(language = 'zh') {
-  return language === 'en'
-    ? `Tool governance has stopped and the on-demand tool catalog no longer applies; use your current tool list and do not call ${LOADER_TOOL}.`
-    : `工具治理已停止，按需工具目录不再适用；请以当前工具列表为准，不再调用 ${LOADER_TOOL}。`;
+export function catalogRetirementText() {
+  return `Tool governance has stopped and the on-demand tool catalog no longer applies; use your current tool list and do not call ${LOADER_TOOL}.`;
 }
 
 /** Levenshtein edit distance between two strings, counted in code points. */
@@ -591,7 +563,7 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
     rejected.push({
       name: 'names',
       reason: 'batch_limit',
-      message: `单批最多传入 ${MAX_LOAD_BATCH} 个工具名（本次 ${explicitNames.length} 项），请分批调用或改传 clusters`,
+      message: `At most ${MAX_LOAD_BATCH} tool names per batch (received ${explicitNames.length}); split into multiple calls or pass clusters.`,
     });
   } else {
     for (const name of explicitNames) {
@@ -619,7 +591,7 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
     rejected.push({
       name: LOADER_TOOL,
       reason: 'empty_request',
-      message: '请至少提供一个有效的工具名（names）或工具簇标识（clusters）',
+      message: 'Provide at least one valid tool name (names) or cluster ID (clusters).',
     });
   }
   const targets = [];
@@ -663,21 +635,18 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
 }
 
 /**
- * Best-effort static section for one MCP tool.
- *
- * The host discloses a server's tools in `mcp:<server>:tools` and names each
- * tool `mcp__<server>__<raw>`. Parsing this back is explicitly outside the
- * host's contract (normalization/truncation is lossy), so a miss is harmless:
- * the candidate simply matches no section.
+ * Best-effort MCP server name parsed from `mcp__<server>__<raw>`.
+ * Parsing this back is outside the host's contract (normalization/truncation is
+ * lossy), so a miss is harmless: the candidate simply matches no section.
  * @param {string} name - tool name.
- * @returns {string | undefined} candidate section name.
+ * @returns {string | undefined} server segment.
  */
-function mcpSectionOf(name) {
+function mcpServerOf(name) {
   if (typeof name !== 'string' || !name.startsWith('mcp__')) return undefined;
   const rest = name.slice('mcp__'.length);
   const separator = rest.indexOf('__');
   if (separator <= 0) return undefined;
-  return `mcp:${rest.slice(0, separator)}:tools`;
+  return rest.slice(0, separator);
 }
 
 /** Prompt sections that exist independently of tool registration. */
@@ -691,18 +660,25 @@ const STATIC_SECTION_GROUPS = Object.freeze({
   'tool:ralph': ['ralph'],
   'tool:session-query': ['session_query'],
   'tool:schedule': ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit'],
+  'team:policy': ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update'],
 });
 
 /**
- * Static `tool:*` sections that name at least one masked tool.
- * A section is withdrawn whole: keeping it would advertise tools the Agent
- * cannot call (for example `tool:jobs` naming `job_kill` while `job_kill` is
- * deferred). The caller decides whether the mask covers `deferred` tools too.
+ * Static `tool:*` and MCP sections that name masked tools.
+ * A group section is withdrawn whole when any member is masked. For MCP
+ * servers:
+ * - When an active DSH 0.3.0 `McpToolLoader` (`mcp__<server>__load_tools`) is
+ *   present and not masked, `mcp:<server>:tools` belongs to that loader and is
+ *   never withdrawn.
+ * - When `existing` is supplied and every non-loader tool of an eager MCP
+ *   server is masked, the server-level instruction section `mcp:<server>` is
+ *   withdrawn too so stale server instructions do not advertise hidden tools.
  * @param {Set<string>} masked - names masked for this Agent.
  * @param {Iterable<[string, string]>} [declared] - `[section, toolName]` pairs read from tool definitions' `guidance.section`, covering shared sections the name-based derivation cannot know.
+ * @param {Iterable<string>} [existing] - live tool names visible to the Agent before masking, used to distinguish on-demand MCP loaders and all-masked eager servers.
  * @returns {Set<string>} section names to withdraw.
  */
-export function hiddenStaticSections(masked, declared) {
+export function hiddenStaticSections(masked, declared, existing) {
   const out = new Set();
   for (const [section, names] of Object.entries(STATIC_SECTION_GROUPS)) {
     if (names.some(name => masked.has(name))) out.add(section);
@@ -710,17 +686,53 @@ export function hiddenStaticSections(masked, declared) {
   for (const [section, source] of declared ?? []) {
     if (masked.has(source)) out.add(section);
   }
+  const activeMcpLoaders = new Set();
+  const maskedMcpLoaders = new Set();
+  let mcpServerTools;
+  if (existing !== undefined) {
+    mcpServerTools = new Map();
+    for (const name of existing) {
+      const server = mcpServerOf(name);
+      if (server === undefined) continue;
+      if (isConflictLoader(name)) {
+        if (masked.has(name)) maskedMcpLoaders.add(server);
+        else activeMcpLoaders.add(server);
+        continue;
+      }
+      let set = mcpServerTools.get(server);
+      if (set === undefined) {
+        set = new Set();
+        mcpServerTools.set(server, set);
+      }
+      set.add(name);
+    }
+  }
+  const maskedMcpServers = new Set();
   for (const name of masked) {
     if (name === RESERVED_TOOL) continue;
-    const mcp = mcpSectionOf(name);
-    if (mcp !== undefined) out.add(mcp);
+    const server = mcpServerOf(name);
+    if (server !== undefined) {
+      maskedMcpServers.add(server);
+      if (!activeMcpLoaders.has(server)) out.add(`mcp:${server}:tools`);
+    }
     out.add(`tool:${name}`);
+  }
+  if (mcpServerTools !== undefined) {
+    for (const server of maskedMcpServers) {
+      if (activeMcpLoaders.has(server)) continue;
+      const serverTools = mcpServerTools.get(server);
+      const allNonLoaderMasked = serverTools !== undefined && serverTools.size > 0 && [...serverTools].every(toolName => masked.has(toolName));
+      const loaderOnlyMasked = maskedMcpLoaders.has(server) && (serverTools === undefined || serverTools.size === 0 || allNonLoaderMasked);
+      if (allNonLoaderMasked || loaderOnlyMasked) {
+        out.add(`mcp:${server}`);
+      }
+    }
   }
   return out;
 }
 
 /**
- * Static `tool:*` section names associated with a newly loaded tool batch.
+ * Static `tool:*` and MCP section names associated with a newly loaded tool batch.
  * @param {Iterable<string>} toolNames - unlocked tool names.
  * @returns {string[]} sorted candidate section names.
  */
@@ -732,8 +744,11 @@ export function sectionsForTools(toolNames) {
   }
   for (const name of set) {
     if (name === RESERVED_TOOL || name === LOADER_TOOL || isConflictLoader(name)) continue;
-    const mcp = mcpSectionOf(name);
-    if (mcp !== undefined) out.add(mcp);
+    const server = mcpServerOf(name);
+    if (server !== undefined) {
+      out.add(`mcp:${server}`);
+      out.add(`mcp:${server}:tools`);
+    }
     out.add(`tool:${name}`);
   }
   return [...out].sort();

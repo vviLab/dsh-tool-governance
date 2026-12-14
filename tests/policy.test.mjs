@@ -284,26 +284,26 @@ test('expandLoadRequest allows a cluster with more than MAX_LOAD_BATCH tools', (
 test('catalogText renders cluster hints and names/clusters loading strategy', () => {
   const text = catalogText({
     clusters: [
-      { id: 'schedule', name: '定时调度', hint: '需要创建、查看或管理定时提醒任务时加载', tools: ['schedule_create'] },
+      { id: 'schedule', name: '定时调度', catalogNameEn: 'Scheduled Tasks', hint: '需要创建、查看或管理定时提醒任务时加载', hintEn: 'create, view, or edit scheduled tasks', tools: ['schedule_create'] },
       { id: 'mcp:gh', name: 'MCP · gh', hint: '', tools: ['mcp__gh__list'] },
     ],
     summaries: { schedule_create: '新建并到期投递', mcp__gh__list: '列举仓库' },
     clusterHints: { 'mcp:gh': '需要操作 GitHub 仓库时加载' },
   });
-  assert.match(text, /优先按需传 names 精准加载/);
-  assert.doesNotMatch(text, /单批最多 20 项/);
-  assert.match(text, /仅当任务明确需要同一簇内多个配套工具时再传 clusters/);
-  assert.doesNotMatch(text, /不受 20 项限制/);
-  assert.match(text, /避免无必要地膨胀工具列表/);
-  assert.match(text, /定时调度 \[clusters: schedule\]（需要创建、查看或管理定时提醒任务时加载）：/);
-  assert.match(text, /MCP · gh \[clusters: mcp:gh\]（需要操作 GitHub 仓库时加载）：/);
+  assert.match(text, /Prefer `names` for specific tools/);
+  assert.doesNotMatch(text, /max 20/);
+  assert.match(text, /pass `clusters` only when multiple paired tools in the same cluster are needed/);
+  assert.match(text, /Do not call folded tools in parallel with tg_load_tools in the same turn/);
+  assert.match(text, /batch-load all needed tools in one tg_load_tools call first/);
+  assert.match(text, /Scheduled Tasks \[clusters: schedule\] \(create, view, or edit scheduled tasks\):/);
+  assert.match(text, /MCP · gh \[clusters: mcp:gh\] \(需要操作 GitHub 仓库时加载\):/);
 });
 
 test('catalogText lists clusters with summaries and never reads the loaded set', () => {
   const first = catalogText({
     clusters: [
-      { id: 'core', name: '核心高频常驻候选', catalogName: '核心文件与命令', hint: '读写文件、执行命令或检索网页等核心操作', tools: ['bash'] },
-      { id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] },
+      { id: 'core', name: '核心高频常驻候选', catalogName: '核心文件与命令', catalogNameEn: 'Core Files & Shell', hint: '读写文件、执行命令或检索网页等核心操作', hintEn: 'read/write files, run commands, or search web', tools: ['bash'] },
+      { id: 'multi-agent', name: '多代理与工作流', catalogNameEn: 'Multi-Agent & Workflow', tools: ['workflow', 'subagent'] },
       { id: 'auto:solo', name: '自动归簇 · solo', tools: ['solo'] },
     ],
     summaries: {
@@ -312,10 +312,10 @@ test('catalogText lists clusters with summaries and never reads the loaded set',
       solo: '独立工具能力',
     },
   });
-  assert.match(first, /^## 按需加载工具目录\n/);
-  assert.match(first, /未解锁前不可调用/);
-  assert.match(first, /加载成功后可直接调用/);
-  assert.match(first, /核心文件与命令 \[clusters: core\]/);
+  assert.match(first, /^## On-Demand Tool Catalog\n/);
+  assert.match(first, /cannot be called until unlocked/);
+  assert.match(first, /call them once unlocked/);
+  assert.match(first, /Core Files & Shell \[clusters: core\]/);
   assert.doesNotMatch(first, /核心高频常驻候选/);
   assert.match(first, /bash — 执行 shell 命令（返回 stdout）/);
   assert.match(first, /multi-agent/);
@@ -325,8 +325,8 @@ test('catalogText lists clusters with summaries and never reads the loaded set',
   assert.match(first, /tg_load_tools/);
   const second = catalogText({
     clusters: [
-      { id: 'core', name: '核心高频常驻候选', catalogName: '核心文件与命令', hint: '读写文件、执行命令或检索网页等核心操作', tools: ['bash'] },
-      { id: 'multi-agent', name: '多代理与工作流', tools: ['workflow', 'subagent'] },
+      { id: 'core', name: '核心高频常驻候选', catalogName: '核心文件与命令', catalogNameEn: 'Core Files & Shell', hint: '读写文件、执行命令或检索网页等核心操作', hintEn: 'read/write files, run commands, or search web', tools: ['bash'] },
+      { id: 'multi-agent', name: '多代理与工作流', catalogNameEn: 'Multi-Agent & Workflow', tools: ['workflow', 'subagent'] },
       { id: 'auto:solo', name: '自动归簇 · solo', tools: ['solo'] },
     ],
     summaries: {
@@ -343,21 +343,21 @@ test('catalogText lists clusters with summaries and never reads the loaded set',
     summaries: { solo: '执行任务（支持参数）' },
     clusterHints: null,
   });
-  assert.match(withNullHints, /\n- solo — 执行任务（支持参数）；适用场景：独立场景$/);
+  assert.match(withNullHints, /\n- solo — 执行任务（支持参数）; when to use: 独立场景$/);
 });
 
-test('catalogText adds next-turn run_code and batch unlock guidance only when ptc is true', () => {
+test('catalogText adds next-turn run_code guidance only when ptc is true', () => {
   const input = {
     clusters: [{ id: 'web', name: '网页检索', tools: ['web_fetch'] }],
     summaries: { web_fetch: '抓取网页正文' },
   };
   const nativeText = catalogText(input);
   const ptcText = catalogText({ ...input, ptc: true });
-  assert.doesNotMatch(nativeText, /下一轮 run_code/);
-  assert.doesNotMatch(nativeText, /批量解锁/);
-  assert.match(ptcText, /在 run_code 内调用 tg_load_tools/);
-  assert.match(ptcText, /下一轮 run_code/);
-  assert.match(ptcText, /批量解锁/);
+  assert.doesNotMatch(nativeText, /next run_code turn/);
+  assert.match(nativeText, /Do not call folded tools in parallel with tg_load_tools/);
+  assert.match(ptcText, /call tg_load_tools inside run_code/);
+  assert.match(ptcText, /next run_code turn/);
+  assert.match(ptcText, /batch-load needed tools together/);
 });
 
 test('summarize keeps a first sentence that fits the character budget', () => {
@@ -414,7 +414,7 @@ test('shipped summaries are well formed and match their own prefix', () => {
     assert.equal(seen.has(entry.name), false, `duplicate ${entry.name}`);
     seen.add(entry.name);
     assert.ok(entry.prefix.length >= 10, `${entry.name} prefix too short`);
-    assert.ok(entry.summary.length > 0 && entry.summary.length <= 30, `${entry.name} summary length`);
+    assert.ok(entry.summary.length > 0 && entry.summary.length <= 60, `${entry.name} summary length`);
     assert.equal(/[（）()]/.test(entry.summary), false, `${entry.name} summary has parentheses`);
     assert.equal(entry.summary.includes(entry.name), false, `${entry.name} summary repeats the tool name`);
   }
@@ -436,6 +436,42 @@ test('hiddenStaticSections withdraws a group as soon as one member is masked', (
   assert.equal(mcp.has('mcp:srv:tools'), true);
   const loadedMcp = sectionsForTools(['mcp__srv__lookup']);
   assert.equal(loadedMcp.includes('mcp:srv:tools'), true);
+  assert.equal(loadedMcp.includes('mcp:srv'), true);
+  // DSH 0.3.0: team:policy is withdrawn when any team_task_* tool is masked.
+  const team = hiddenStaticSections(new Set(['team_task_create']));
+  assert.equal(team.has('team:policy'), true);
+  assert.equal(sectionsForTools(['team_task_create']).includes('team:policy'), true);
+  // DSH 0.3.0 eager MCP: hide mcp:<server> only when every tool of that server is masked.
+  const partialEager = hiddenStaticSections(
+    new Set(['mcp__gh__list']),
+    undefined,
+    new Set(['mcp__gh__list', 'mcp__gh__create']),
+  );
+  assert.equal(partialEager.has('mcp:gh'), false);
+  assert.equal(partialEager.has('mcp:gh:tools'), true);
+  const allEager = hiddenStaticSections(
+    new Set(['mcp__gh__list', 'mcp__gh__create']),
+    undefined,
+    new Set(['mcp__gh__list', 'mcp__gh__create']),
+  );
+  assert.equal(allEager.has('mcp:gh'), true);
+  // DSH 0.3.0 on-demand MCP: active McpToolLoader preserves mcp:<server>:tools and mcp:<server>.
+  const onDemandMcp = hiddenStaticSections(
+    new Set(['mcp__notion__search']),
+    undefined,
+    new Set(['mcp__notion__load_tools', 'mcp__notion__search']),
+  );
+  assert.equal(onDemandMcp.has('mcp:notion:tools'), false);
+  assert.equal(onDemandMcp.has('mcp:notion'), false);
+  assert.equal(onDemandMcp.has('tool:mcp__notion__search'), true);
+  // In preset-only mode, masking the sole on-demand MCP loader withdraws both mcp:<server>:tools and mcp:<server>.
+  const presetOnlyMaskedMcp = hiddenStaticSections(
+    new Set(['mcp__notion__load_tools']),
+    undefined,
+    new Set(['mcp__notion__load_tools']),
+  );
+  assert.equal(presetOnlyMaskedMcp.has('mcp:notion:tools'), true);
+  assert.equal(presetOnlyMaskedMcp.has('mcp:notion'), true);
 });
 
 test('isSubagent reads the session header without breaking on absence', () => {
@@ -541,7 +577,7 @@ test('presetOnlySets never denies an exempt own-layer name and does not count it
   assert.equal(sets.kept.includes('shadow_tool'), false);
 });
 
-test('resolveCatalogLanguage detects dominant source language and catalogText renders English templates', () => {
+test('resolveCatalogLanguage detects dominant source language and control plane stays unified English', () => {
   assert.equal(resolveCatalogLanguage('en', ['读取文件内容']), 'en');
   assert.equal(resolveCatalogLanguage('zh', ['Read file contents']), 'zh');
   assert.equal(resolveCatalogLanguage('source', ['Read file', 'Run shell', '搜索文件']), 'en');
@@ -551,23 +587,43 @@ test('resolveCatalogLanguage detects dominant source language and catalogText re
   const enNative = catalogText({
     clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list'] }],
     summaries: { job_list: 'List running jobs' },
-    language: 'en',
+    language: 'zh',
   });
   assert.match(enNative, /^## On-Demand Tool Catalog\n/);
   assert.match(enNative, /Background Jobs \[clusters: jobs\] \(inspect or kill jobs\): job_list — List running jobs/);
-  assert.match(enNative, /Unlocked tools can be called immediately/);
+  assert.match(enNative, /batch-load all needed tools in one tg_load_tools call first, then call them once unlocked/);
 
   const enPtc = catalogText({
     clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list'] }],
     summaries: { job_list: 'List running jobs' },
     ptc: true,
-    language: 'en',
+    language: 'zh',
   });
   assert.match(enPtc, /next run_code turn/);
   assert.doesNotMatch(enPtc, /up to 20/);
 
   assert.match(catalogRetirementText('en'), /do not call tg_load_tools/);
-  assert.match(catalogRetirementText('zh'), /不再调用 tg_load_tools/);
+  assert.match(catalogRetirementText('zh'), /do not call tg_load_tools/);
+
+  const emptyReq = expandLoadRequest({
+    names: [],
+    clusters: [],
+    clusterList: [],
+    existing: new Set(['workflow']),
+    loadable: new Set(['workflow']),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.match(emptyReq.rejected[0].message, /Provide at least one valid tool name/);
+  const overBatch = expandLoadRequest({
+    names: Array.from({ length: MAX_LOAD_BATCH + 1 }, (_, i) => `tool_${i}`),
+    clusterList: [],
+    existing: new Set(),
+    loadable: new Set(),
+    disabled: new Set(),
+    loaded: new Set(),
+  });
+  assert.match(overBatch.rejected[0].message, /At most 20 tool names per batch/);
 });
 
 test('isConflictLoader matches global loaders and DSH 0.3.0 per-server MCP loaders', () => {

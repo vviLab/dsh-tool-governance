@@ -67,6 +67,7 @@ window.__ModuleLoader__.load({
       "主会话与分叉子代理共用策略以保缓存；独立子代理不受限。": "The main session and forked subagents share one policy to preserve the prompt cache; standalone subagents are unrestricted.",
       "主会话与所有子代理共用本页策略，独立子代理也会按需披露并受彻底屏蔽限制。": "The main session and every subagent share this page's policy; standalone subagents also follow on-demand disclosure and blocking.",
       "标准模式": "Standard",
+      "聊天模式": "Chat",
       "PTC 模式": "PTC",
       "极简模式": "Minimal",
       "创造模式": "Create",
@@ -1073,6 +1074,7 @@ window.__ModuleLoader__.load({
       standard: 'governance',
       'claude-code': 'governance',
       ptc: 'governance',
+      chat: 'preset-only',
       minimal: 'preset-only',
     }
 
@@ -1189,6 +1191,7 @@ window.__ModuleLoader__.load({
     // the Chinese UI shows a localized name instead of the id.
     const presetDisplayNames = () => ({
       standard: t("标准模式"),
+      chat: t("聊天模式"),
       ptc: t("PTC 模式"),
       minimal: t("极简模式"),
       cordis: t("创造模式"),
@@ -1869,10 +1872,10 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
     function renderDraftLanguageSelect({ plan, routing, disabled, onChange, ariaLabel }) {
       const labels = draftLanguageLabels()
-      const current = plan?.language === 'en' || plan?.language === 'zh' ? plan.language : 'source'
+      const current = plan?.language === 'source' || plan?.language === 'zh' ? plan.language : 'en'
       const options = Array.isArray(plan?.languages) && plan.languages.length > 0
         ? plan.languages
-        : [{ id: 'source' }, { id: 'en' }, { id: 'zh' }]
+        : [{ id: 'en' }, { id: 'source' }, { id: 'zh' }]
       return h('div', { className: 'dsh-tg-field-atom' },
         h('span', null, t("生成语言")),
         h('select', {
@@ -3449,7 +3452,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
       const chooseSlimDraftLanguage = async event => {
         const nextLang = event.target.value
-        if (nextLang === (draftPlan?.language ?? 'source')) return
+        if (nextLang === (draftPlan?.language ?? 'en')) return
         setDraftRouting(true)
         setMessage(undefined)
         try {
@@ -5237,7 +5240,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
       const chooseLanguage = useCallback(async event => {
         const nextLang = event.target.value
-        if (nextLang === (effectivePlan.language ?? 'source')) return
+        if (nextLang === (effectivePlan.language ?? 'en')) return
         setRouting(true)
         setMessage(undefined)
         try {

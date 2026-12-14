@@ -525,6 +525,7 @@ test('presetLabel localizes built-in presets and keeps custom names', () => {
   const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
   const { presetLabel } = exported.__test;
   assert.equal(presetLabel({ id: 'standard', name: 'standard' }), '标准模式');
+  assert.equal(presetLabel({ id: 'chat' }), '聊天模式');
   assert.equal(presetLabel({ id: 'ptc', name: 'ptc' }), 'PTC 模式');
   assert.equal(presetLabel({ id: 'minimal', name: 'minimal' }), '极简模式');
   assert.equal(presetLabel({ id: 'cordis', name: 'cordis' }), '创造模式');
@@ -1760,7 +1761,7 @@ test('the wizard recommends governance only for known presets, deferring tools a
   const { recommendedPolicy, RECOMMENDED_DEFERRED_CHARS, RECOMMENDED_MODES } = exported.__test;
   const norm = value => JSON.parse(JSON.stringify(value));
   assert.equal(RECOMMENDED_DEFERRED_CHARS, 300);
-  assert.deepEqual(norm(RECOMMENDED_MODES), { standard: 'governance', 'claude-code': 'governance', ptc: 'governance', minimal: 'preset-only' });
+  assert.deepEqual(norm(RECOMMENDED_MODES), { standard: 'governance', 'claude-code': 'governance', ptc: 'governance', chat: 'preset-only', minimal: 'preset-only' });
 
   const state = initState({ scanned: true });
   const rows = state.presets[0].rows;
@@ -1770,6 +1771,7 @@ test('the wizard recommends governance only for known presets, deferring tools a
   // upstream-managed, exempt, stale and small tools are left alone.
   assert.deepEqual(norm(governed.tools), { bash: 'deferred', workflow: 'deferred' });
 
+  assert.deepEqual(norm(recommendedPolicy({ id: 'chat', rows })), { mode: 'preset-only', tools: {} });
   assert.deepEqual(norm(recommendedPolicy({ id: 'minimal', rows })), { mode: 'preset-only', tools: {} });
   assert.deepEqual(norm(recommendedPolicy({ id: 'cordis', rows })), { mode: 'passthrough', tools: {} });
   assert.deepEqual(norm(recommendedPolicy({ id: 'custom-preset', rows })), { mode: 'passthrough', tools: {} });
@@ -5142,6 +5144,7 @@ test('apply binds locale asynchronously via ctx.inject and subscribes to languag
   assert.ok(registered.has(api.LOCALE_NS), 'async locale attach registers the plugin dictionaries');
   assert.equal(sectionLabel(), 'Tool Governance', 'sidebar section label switches to English');
   assert.equal(api.presetLabel({ id: 'standard', name: 'standard' }), 'Standard');
+  assert.equal(api.presetLabel({ id: 'chat' }), 'Chat');
   assert.equal(listeners.size, 1, 'subscribes to host locale changes for live re-renders');
 
   activeLang = 'zh';
@@ -5275,14 +5278,14 @@ test('estimateTokens approximates ASCII at 0.3 and non-ASCII at 0.6 and shared d
   assert.deepEqual(Object.keys(draftLanguageLabels()), ['source', 'en', 'zh']);
 
   const state = v3State();
-  state.draft = { ...(state.draft ?? {}), language: 'source', languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }] };
+  state.draft = { ...(state.draft ?? {}), language: 'en', languages: [{ id: 'en' }, { id: 'source' }, { id: 'zh' }] };
   const requests = [];
   const element = await renderPanel(state, [
     async tree => {
       const select = collect(tree, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
       if (select === undefined) return false;
-      assert.equal(select.props.value, 'source');
-      await select.props.onChange({ target: { value: 'en' } });
+      assert.equal(select.props.value, 'en');
+      await select.props.onChange({ target: { value: 'zh' } });
       return true;
     },
   ], {
@@ -5292,29 +5295,29 @@ test('estimateTokens approximates ASCII at 0.3 and non-ASCII at 0.6 and shared d
       warnings: [],
       corrupt: false,
       exists: false,
-      draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'standard', language: 'source', languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }], options: { groups: [] } },
+      draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'standard', language: 'en', languages: [{ id: 'en' }, { id: 'source' }, { id: 'zh' }], options: { groups: [] } },
     }),
     '/draft-language': () => ({
       ok: true,
-      language: 'en',
-      draft: { ...state.draft, language: 'en' },
+      language: 'zh',
+      draft: { ...state.draft, language: 'zh' },
     }),
   }, requests);
 
   const langReq = requests.find(entry => entry.url.endsWith('/draft-language') && entry.method === 'PUT');
   assert.ok(langReq !== undefined, 'changing draft language must send PUT /draft-language');
-  assert.deepEqual(JSON.parse(langReq.body), { language: 'en' });
+  assert.deepEqual(JSON.parse(langReq.body), { language: 'zh' });
   const selects = collect(element, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined);
   assert.ok(selects.length >= 1, 'shared draft language select must render');
-  for (const select of selects) assert.equal(select.props.value, 'en');
+  for (const select of selects) assert.equal(select.props.value, 'zh');
   assert.match(textOf(element), /约 .* tok/, 'metric strip renders estimated tokens alongside character counts');
 });
 
 test('changing draft language silently refreshes /state to update catalog preview without clearing the confirmation message', async () => {
   const state = v3State();
-  state.draft = { ...(state.draft ?? {}), language: 'source', languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }] };
+  state.draft = { ...(state.draft ?? {}), language: 'en', languages: [{ id: 'en' }, { id: 'source' }, { id: 'zh' }] };
   for (const preset of state.presets) {
-    preset.catalog = { text: '## 按需加载工具目录\n\n- `read`：读取文件', chars: 26 };
+    preset.catalog = { text: '## On-Demand Tool Catalog\n\n- `read`: Read file', chars: 44 };
   }
   const summariesData = {
     entries: {},
@@ -5328,8 +5331,8 @@ test('changing draft language silently refreshes /state to update catalog previe
       model: 'deepseek-chat',
       source: 'profile',
       lengthTier: 'standard',
-      language: 'source',
-      languages: [{ id: 'source' }, { id: 'en' }, { id: 'zh' }],
+      language: 'en',
+      languages: [{ id: 'en' }, { id: 'source' }, { id: 'zh' }],
       options: { groups: [] },
     },
   };
@@ -5339,16 +5342,16 @@ test('changing draft language silently refreshes /state to update catalog previe
       const select = collect(tree, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
       if (select === undefined) return false;
       for (const preset of state.presets) {
-        preset.catalog = { text: '## On-Demand Tool Catalog\n\n- `read`: Read file', chars: 44 };
+        preset.catalog = { text: '## On-Demand Tool Catalog\n\n- `read`: 读取文件', chars: 38 };
       }
-      await select.props.onChange({ target: { value: 'en' } });
+      await select.props.onChange({ target: { value: 'source' } });
       return true;
     },
     async tree => {
       // Idempotent selection of the current language must not send duplicate requests.
       const select = collect(tree, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined)[0];
-      if (select === undefined || select.props.value !== 'en') return false;
-      await select.props.onChange({ target: { value: 'en' } });
+      if (select === undefined || select.props.value !== 'source') return false;
+      await select.props.onChange({ target: { value: 'source' } });
       return true;
     },
   ], summariesData, requests);
@@ -5362,7 +5365,7 @@ test('changing draft language silently refreshes /state to update catalog previe
   assert.match(studioNode.props.catalog.text, /## On-Demand Tool Catalog/, 'catalog preview prop must reflect the refreshed language immediately');
   const msgBar = collect(element, node => typeof node.type === 'function' && node.props?.message?.text !== undefined)[0];
   assert.ok(msgBar !== undefined, 'silent refresh must preserve the language-change confirmation message');
-  assert.match(msgBar.props.message.text, /生成语言已改为「English」/);
+  assert.match(msgBar.props.message.text, /生成语言已改为「跟随原文」/);
 
   // Verify SummaryStudio language switch invokes onSaved({ silent: true }), skips idempotent re-selection,
   // and tolerates a silent refresh failure without overwriting the confirmation message.
