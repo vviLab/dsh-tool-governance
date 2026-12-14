@@ -364,6 +364,11 @@ export async function listSessionLogs(root, limit) {
  * @param {string} input.root - sessions directory.
  * @param {number} input.limit - maximum sessions to sample.
  * @param {(done: number, total: number) => void} [input.onProgress] - progress callback.
+ * `visibleSessions` counts sessions where the tool was offered in a request
+ * header *or* called. A tool can be called without ever appearing in a header
+ * (PTC inner dispatch, or a deferred tool unlocked after the last sampled
+ * header), so dividing by the header-only count could produce rates above 100%.
+ *
  * @returns {Promise<{ available: boolean, sessions: number, sampled: number, files: number, failures: number, tools: Record<string, { visibleSessions: number, callSessions: number }> }>}
  */
 export async function scanHistory({ root, limit, onProgress }) {
@@ -395,7 +400,8 @@ export async function scanHistory({ root, limit, onProgress }) {
       // frequency table with sessions that contributed nothing.
       if (text.length === 0 && buffer.length > 0) throw new Error('session log could not be decoded');
       const { visible, called } = collectSessionTools(parseEventLines(text));
-      for (const name of visible) bump(name, 'visibleSessions');
+      const offered = new Set([...visible, ...called]);
+      for (const name of offered) bump(name, 'visibleSessions');
       for (const name of called) bump(name, 'callSessions');
       sampled += 1;
     } catch {

@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（本次簇导语治理与精简起草防截断按 L1 单次降档闭环）。**最新进展**：2026-12-15（基于 `v2.5.3`，本地已提交、未发版）完成 4 项交互与起草质量收口——① 移除 11 个内置簇硬编码默认导语（方案 B），内置簇与自动簇统一允许留空；② 单工具按需簇在目录注入、起草上下文、AI 起草生成与设置页 UI 四处省略簇导语（磁盘旧导语静默保留）；③ `POST /summaries/draft` 支持前端未保存 `clusterHints` 草稿透传与单行重起草同簇只读 `siblingTools` 参考；④ `POST /slim-descriptions/draft` 取消静默硬截断，提示词留约 85% 安全余量并对超限项自动定向压缩重试 1 次、仍超限项原样回填由 UI 标红拦截保存，365/365 自动化测试与 `npm run check:counts` 通过。此前 v2.5.3–v1.0.0 均已发布。
+- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复与热重载防僵尸/解锁可见性修复均按 L1 单次降档闭环）。**最新进展**：2026-12-15 发布 `v2.5.4`，完成全站估算 tokens 统计口径统一、UI 收口及热重载卸载防僵尸修复——① `scan.js` 新增 `estimateTokens()` / `definitionTokens()`，`/state` 兼容保留 `*Chars` 并补齐 `*Tokens` 与有符号 `slimSavedTokens`；② 全站体积与节省展示统一为估算 tokens（去掉 `~` 与 `tok` 单位，字符数退居副标与编辑硬上限校验），精简描述负优化标橙提示；③ 重分配工具列表与精简描述列宽防止表头截断与行折行，并补齐纯 CSS `[data-tg-tip]` 即时悬浮说明；④ 精简描述子视图按方案 A 收敛为仅展示策略草稿中选为「精简」的工具（无已选工具时给出空状态跳转）；⑤ `h` 包装统一保证同一元素只在 `title` 与 `data-tg-tip` 中保留一个提示源；⑥ 将 `[data-tg-tip]` 从绝对定位伪元素改为挂载 `body` 的 fixed 浮层，按视口夹紧并支持方向翻转，工具列表与统计页使用率表头/单元格纳入自定义提示；⑦ 使用率分母改为“采样窗口内可见或调用过该工具的会话数”（`scanHistory()` 取并集，聚类与预设行防御性夹紧，非数值频率字段按 0 处理）；⑧ 修复多 Agent 存活时插件热重载因 Cordis LIFO 销毁顺序反转导致 `onToolsChange` 异步重挂载僵尸实例，补齐 `pluginDisposed` 守卫、`attachingAgents` 防重入、`tg_load_tools` 解锁后真实可见性校验（含部分成功回滚与 `alreadyLoaded` 诚实拒绝）及 `tools.names()` 优先存活判定；382/382 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过。v2.5.3–v1.0.0 均已发布。
 
 ## 长期规则与禁区
 
@@ -20,6 +20,7 @@
 - 禁止在未确认路由 `toolUpdate` 有值时依赖 `deferLoading` —— 后果：路由未声明时宿主会剥离该字段后全量发送（`dsh-llm/lib/index.js` 的 `projectToolUpdates`），标记静默失效；须以 `ctx.llm.resolveModelInfo().toolUpdate` 判定。
 - 禁止在会话中途通过 `restrict({ deny })` 隐藏已可见工具，或试图通过翻转 `deferLoading: true → false` 激活已预标工具 —— 后果：前者在 `addition-only` 路由下触发 `tool-removal` 重建声明基线（`dsh-llm`），后者触发 `dsh-session-store` 的 `redeclared` 基线重置且 `dsh-agent-loop` 不会生成 `tool-addition`。
 - 禁止在同预设会话已提交后因策略编辑卸载或重注册 `tg_load_tools`，或遗漏 `tool-governance:catalog` 的 `interpolate: false` —— 后果：前者触发 `redeclared` 基线重置，后者在折叠工具描述/摘要含 `{{...}}` 时会触发 DSH `0.3.0` 严格插值抛错中断组装。
+- 禁止在 `src/index.js` 把 Agent 卸载清理 `ctx.effect` 注册在 `ctx.on('tools/change', ...)` 之后，或在异步续行与定时回调中遗漏 `pluginDisposed` 守卫 —— 后果：Cordis 按 LIFO 逆序销毁时卸载第二个 Agent 会同步触发仍在活跃的 `onToolsChange` 将第一个 Agent 异步重挂载成僵尸实例，新旧两套掩码/加载器互锁并导致 `tg_load_tools` 报告 `loaded` 后调用报 `UNKNOWN_TOOL`。
 - 禁止向 `src/` 引入独立 `node_modules` 依赖，或在 `src/client.js` 中输出未包装原生 ESM —— 后果：破坏 `dsh plugin add link:` 零构建加载约定（客户端须使用 `require('react')` + `React.createElement`）。
 - 禁止在 `src/client.js` 中把 `--dsw-alias-brand-primary` 当作填充背景色再硬编码白字，或使用宿主不存在的 `--dsw-alias-bg-primary` / `--dsw-alias-bg-secondary` / `--dsw-alias-bg-hover` —— 后果：深色主题下出现白底白字；应使用 `--dsw-alias-button-primary-fill`、`--dsw-alias-label-primary-foreground` 与 `--dsw-alias-bg-layer-1` / `--dsw-alias-bg-layer-2` / `--dsw-alias-interactive-bg-hover`。
 - 禁止在 PTC 模式下依赖 `requestHeader().tools` 恢复装载状态 —— 后果：PTC 请求头仅含 `run_code`，须走 `tool/call` 与 `tool/ptc-dispatch` 双通道事件重放。
@@ -31,7 +32,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（365 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（382 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -42,10 +43,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.3/dsh-tool-governance-2.5.3.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.4/dsh-tool-governance-2.5.4.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.3
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.4
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
@@ -75,7 +76,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.3
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-15-cluster-hints-and-slim-draft-fixes.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-15-hmr-zombie-teardown-and-loader-verify.md` |
 | 更早的交接记录（v1.0.1–v2.5.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |

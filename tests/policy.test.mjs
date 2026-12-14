@@ -670,3 +670,24 @@ test('isConflictLoader matches global loaders and DSH 0.3.0 per-server MCP loade
   assert.deepEqual(sets.disabled, []);
   assert.deepEqual(sets.slim, []);
 });
+
+test('expandLoadRequest rejects previously unlocked tools marked unavailable instead of reporting alreadyLoaded', () => {
+  const result = expandLoadRequest({
+    names: ['wait_agent', 'workflow'],
+    clusterList: [{ id: 'multi-agent', tools: ['wait_agent', 'workflow'] }],
+    existing: new Set(['workflow']),
+    loadable: new Set(['workflow']),
+    disabled: new Set(),
+    loaded: new Set(['wait_agent']),
+    unavailable: new Set(['wait_agent']),
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.loaded, ['workflow']);
+  assert.deepEqual(result.targets, ['workflow']);
+  assert.deepEqual(result.alreadyLoaded, []);
+  assert.equal(result.rejected.length, 1);
+  assert.equal(result.rejected[0].name, 'wait_agent');
+  assert.equal(result.rejected[0].reason, 'failed');
+  assert.match(result.rejected[0].message, /no longer exposed/i);
+  assert.equal(result.available.includes('wait_agent'), false);
+});

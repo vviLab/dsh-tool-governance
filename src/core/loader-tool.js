@@ -59,13 +59,14 @@ function render(_args, value) {
  * @param {object} input - runtime hooks.
  * @param {(agent: object) => object | undefined} input.agentState - per-Agent governance state.
  * @param {(state: object) => void} input.applyAgent - reapply the mask after a load.
- * @param {(state: object) => { existing: Set<string>, loadable?: Set<string>, disabled: Set<string>, clusters: Array<{ id: string, tools: string[] }> }} input.environment - live environment for one Agent.
+ * @param {(state: object) => { existing: Set<string>, loadable?: Set<string>, disabled: Set<string>, unavailable?: Set<string>, clusters: Array<{ id: string, tools: string[] }> }} input.environment - live environment for one Agent.
  * @param {(state: object, names: string[]) => void} input.record - persist the loaded set for fallback recovery.
+ * @param {(state: object, names: string[]) => string[]} [input.verifyVisible] - verify unlocked targets actually appear in the Agent's active tool view; returns names that stayed hidden.
  * @param {(state: object, names: string[]) => Array<{ section: string, text: string }>} [input.collectGuidance] - retrieve once-per-session withdrawn static guidance for newly loaded tools.
  * @param {boolean} [input.ptc] - true when registered for a PTC root (`run_code` program bindings).
  * @returns {object} registry-ready tool definition.
  */
-export function createLoaderTool({ agentState, applyAgent, environment, record, collectGuidance, ptc = false }) {
+export function createLoaderTool({ agentState, applyAgent, environment, record, verifyVisible, collectGuidance, ptc = false }) {
   const description = ptc === true
     ? `Unlock folded tools from the "On-Demand Tool Catalog" system prompt section. Inside ${RESERVED_TOOL}, unlocked bindings take effect on the next ${RESERVED_TOOL} turn (not in the current step), so batch-load needed tools in one call. Follow any returned \`guidance\` in subsequent calls.`
     : 'Unlock folded tools from the "On-Demand Tool Catalog" system prompt section. Batch-load needed tools in one call before invoking them (do not call folded tools in parallel in the same turn); follow any returned `guidance` in subsequent calls.';
@@ -114,6 +115,7 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         loadable: env.loadable,
         disabled: env.disabled,
         loaded: state.loaded,
+        unavailable: env.unavailable,
       });
       if (result.targets.length === 0) {
         const emptyResp = {
@@ -128,23 +130,33 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         return emptyResp;
       }
       for (const name of result.targets) state.loaded.add(name);
-      /** Undo the optimistic load and describe what is still available. */
-      const rollback = () => {
-        for (const name of result.targets) state.loaded.delete(name);
+      /** Build a rejected response for targets that could not be unlocked. */
+      const buildFailedResp = (succeededTargets, failedTargets, { message: failureMessage, excludeFailedFromAvailable = false } = {}) => {
+        const excluded = excludeFailedFromAvailable ? new Set(failedTargets) : new Set();
         const fallbackAvailable = [...(env.loadable ?? [])]
-          .filter(name => name !== RESERVED_TOOL && name !== LOADER_TOOL && !env.disabled.has(name) && !state.loaded.has(name))
+          .filter(name => name !== RESERVED_TOOL && name !== LOADER_TOOL && !env.disabled.has(name) && !env.unavailable?.has(name) && !state.loaded.has(name) && !excluded.has(name))
           .sort();
         const capped = capAvailable(fallbackAvailable, env.clusters);
+        const failedEntries = failedTargets.map(name => (
+          typeof failureMessage === 'string' && failureMessage.length > 0
+            ? { name, reason: 'failed', message: failureMessage }
+            : { name, reason: 'failed' }
+        ));
         const failedResp = {
           ok: false,
-          loaded: [],
+          loaded: succeededTargets,
           alreadyLoaded: result.alreadyLoaded,
-          rejected: [...result.rejected, ...result.targets.map(name => ({ name, reason: 'failed' }))],
+          rejected: [...result.rejected, ...failedEntries],
           available: capped.available,
         };
         if (capped.availableClusters !== undefined) failedResp.availableClusters = capped.availableClusters;
         if (capped.availableTruncated === true) failedResp.availableTruncated = true;
         return failedResp;
+      };
+      /** Undo the optimistic load and describe what is still available. */
+      const rollback = () => {
+        for (const name of result.targets) state.loaded.delete(name);
+        return buildFailedResp([], result.targets);
       };
       let applied;
       try {
@@ -155,6 +167,48 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         return rollback();
       }
       if (applied === false) return rollback();
+
+      let hiddenTargets = [];
+      if (typeof verifyVisible === 'function') {
+        try {
+          const missing = verifyVisible(state, result.targets);
+          if (Array.isArray(missing) && missing.length > 0) {
+            const targetSet = new Set(result.targets);
+            hiddenTargets = [...new Set(missing.filter(name => targetSet.has(name)))];
+          }
+        } catch {
+          hiddenTargets = [];
+        }
+      }
+      if (hiddenTargets.length > 0) {
+        const hiddenSet = new Set(hiddenTargets);
+        for (const name of hiddenTargets) state.loaded.delete(name);
+        const visibleTargets = result.targets.filter(name => !hiddenSet.has(name));
+        // Re-apply after dropping unexposed targets from `state.loaded`: because
+        // our deny mask no longer lists them while they remain absent from the
+        // live view, `applyAgent` classifies them as upstream-hidden instead of
+        // leaving them advertised in the catalog.
+        try {
+          applyAgent(state);
+        } catch {
+          // Best effort: failed targets are already rolled back from `state.loaded`.
+        }
+        if (visibleTargets.length > 0) record(state, visibleTargets);
+        const guidance = visibleTargets.length > 0 && typeof collectGuidance === 'function'
+          ? await collectGuidance(state, visibleTargets)
+          : [];
+        const failedResp = buildFailedResp(
+          visibleTargets,
+          hiddenTargets,
+          {
+            message: 'Tool did not appear in this Agent\'s active tool view after unlocking (hidden or withdrawn upstream).',
+            excludeFailedFromAvailable: true,
+          },
+        );
+        if (Array.isArray(guidance) && guidance.length > 0) failedResp.guidance = guidance;
+        return failedResp;
+      }
+
       record(state, result.targets);
       const guidance = typeof collectGuidance === 'function' ? await collectGuidance(state, result.targets) : [];
       const response = {

@@ -17,7 +17,7 @@ function definition(name) {
   return { name, description: `desc of ${name}`, parameters: { type: 'object', properties: { q: { type: 'string' } } } };
 }
 
-function makeHost({ preset = 'standard', presets: customPresets, compositions, kind = 'native', realPtcRoot = false, exposeToolsLookup = false, strictOwnLayerCollisions = false, tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
+function makeHost({ preset = 'standard', presets: customPresets, compositions, kind = 'native', realPtcRoot = false, exposeToolsLookup = false, strictOwnLayerCollisions = false, stackedRestricts = false, tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'tg-host-'));
   const dir = join(home, 'profiles', preset);
   const definitions = new Map(tools.map(name => [name, definition(name)]));
@@ -43,6 +43,20 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
   const unscopedGet = name => (presetScoped ? (registered.has(name) ? definitions.get(name) : undefined) : defOf(name));
   const extraNames = new Set(presetExtra);
   const denyByAgent = new Map();
+  const restrictMasksByAgent = new Map();
+  const effectiveDenied = agentId => {
+    if (!stackedRestricts) return denyByAgent.get(agentId) ?? new Set();
+    const out = new Set();
+    for (const mask of restrictMasksByAgent.get(agentId) ?? []) {
+      for (const name of mask) out.add(name);
+    }
+    return out;
+  };
+  const syncDenySummary = agentId => {
+    const union = effectiveDenied(agentId);
+    if (union.size > 0) denyByAgent.set(agentId, union);
+    else denyByAgent.delete(agentId);
+  };
   const ownByAgent = new Map();
   const restrictCalls = [];
   let restrictFailures = 0;
@@ -76,7 +90,7 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
   const agentVisible = agent => {
     const names = new Set(kind === 'ptc' ? [PTC_ENTRY] : [...definitions.keys()]);
     if (kind !== 'ptc') {
-      for (const name of denyByAgent.get(agent.id) ?? []) names.delete(name);
+      for (const name of effectiveDenied(agent.id)) names.delete(name);
       for (const name of hidden) names.delete(name);
       for (const name of hiddenByAgent.get(agent.id) ?? []) names.delete(name);
       for (const name of hiddenFromScope) names.delete(name);
@@ -90,7 +104,7 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
   // view. This is what a `tg_load_tools` call actually changes for a PTC Agent.
   const bindingsOf = agent => {
     if (kind !== 'ptc') return new Set();
-    const masked = denyByAgent.get(agent.id) ?? new Set();
+    const masked = effectiveDenied(agent.id);
     return new Set([...definitions.keys(), ...ownDefinitions.keys()].filter(name => !masked.has(name)));
   };
 
@@ -112,7 +126,7 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
       }
       return out;
     }
-    const denied = denyByAgent.get(scope.id) ?? new Set();
+    const denied = effectiveDenied(scope.id);
     for (const name of [...definitions.keys(), ...extraNames]) {
       if (denied.has(name) || hidden.has(name) || hiddenByAgent.get(scope.id)?.has(name) || hiddenFromScope.has(name)) continue;
       const def = definitions.get(name) ?? definition(name);
@@ -213,6 +227,22 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
       }
       restrictCalls.push({ agent: agent.id, deny: [...(deny ?? [])].sort() });
       const mask = new Set(deny);
+      if (stackedRestricts) {
+        let bucket = restrictMasksByAgent.get(agent.id);
+        if (bucket === undefined) {
+          bucket = new Set();
+          restrictMasksByAgent.set(agent.id, bucket);
+        }
+        bucket.add(mask);
+        syncDenySummary(agent.id);
+        emit('tools/change');
+        return () => {
+          bucket.delete(mask);
+          if (bucket.size === 0) restrictMasksByAgent.delete(agent.id);
+          syncDenySummary(agent.id);
+          emit('tools/change');
+        };
+      }
       denyByAgent.set(agent.id, mask);
       emit('tools/change');
       return () => {
@@ -237,7 +267,7 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
         if (realPtcRoot && kind === 'ptc') return name === PTC_ENTRY ? ownDefinitions.get(PTC_ENTRY) : undefined;
         return (scope === undefined
           ? unscopedGet(name)
-          : (ownOfAgent(scope.id).get(name) ?? (denyByAgent.get(scope.id)?.has(name) === true ? undefined : defOf(name))));
+          : (ownOfAgent(scope.id).get(name) ?? (effectiveDenied(scope.id).has(name) ? undefined : defOf(name))));
       },
       ...(realPtcRoot || exposeToolsLookup ? {
         visible: scope => underlyingVisibleMap(scope),
@@ -372,14 +402,20 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
       currentPreset = nextPreset;
     },
     emit,
-    dispose() {
-      for (const dispose of [...extra.disposers].reverse()) {
+    listenerCount(event) {
+      return (listeners.get(event) ?? []).length;
+    },
+    disposePlugin() {
+      for (const dispose of extra.disposers.splice(0).reverse()) {
         try {
           dispose();
         } catch {
           // Individual teardown failures do not mask others.
         }
       }
+    },
+    dispose() {
+      this.disposePlugin();
       // Every host owns a fresh profile directory; leaving them behind made a
       // long test run litter the system temp directory.
       try {
@@ -5425,6 +5461,463 @@ test('POST /slim-descriptions/draft retries oversized items once and never silen
       'still-oversized entry after shrink retry must be returned intact without hard truncation',
     );
     assert.deepEqual(body.overLimit, ['read']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('hot-reloading the plugin with multiple live Agents never leaks a zombie mask or loader', async () => {
+  const host = makeHost({
+    tools: ['bash', 'read', 'edit', 'subagent', 'read_image', 'browser_tabs', 'wait_agent', 'workflow'],
+    strictOwnLayerCollisions: true,
+    stackedRestricts: true,
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          subagents: 'all',
+          tools: {
+            subagent: 'deferred',
+            read_image: 'deferred',
+            browser_tabs: 'deferred',
+            wait_agent: 'deferred',
+            workflow: 'deferred',
+          },
+        },
+      },
+    },
+  });
+  let sessionEvents = [];
+  let delayReadEvents = false;
+  try {
+    // Instance 1 attaches to a main Agent (with async readEvents) and a governed subagent (exact d11f31b5 shape).
+    apply(host.ctx, {});
+    const main = await host.createAgentAsync('main-hot', {
+      readEvents: async () => {
+        if (delayReadEvents) await new Promise(resolve => setTimeout(resolve, 15));
+        return sessionEvents;
+      },
+    });
+    const child = await host.createAgentAsync('sub-hot', { origin: 'subagent', depth: 1 });
+    host.emitStepStart(main);
+    host.emitStepStart(child);
+
+    // Unlock subagent before HMR reload, matching session-d11f31b5 seq 191.
+    const firstLoad = await host.loaderFor(main).execute({ names: ['subagent'] }, { agent: main });
+    assert.equal(firstLoad.ok, true);
+    assert.equal(host.visibleNames(main).includes('subagent'), true);
+    assert.equal(host.visibleNames(main).includes('read_image'), false);
+    sessionEvents = [
+      { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: JSON.stringify({ names: ['subagent'] }) } },
+      { type: 'tool/result', data: { message: { source: { callId: 'c1' }, isError: false, content: [{ type: 'text', text: JSON.stringify(firstLoad) }] } } },
+    ];
+
+    // Dispose instance 1 (LIFO teardown with 2 live governed Agents) and let microtasks settle.
+    host.disposePlugin();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(host.denyByAgent.has(main.id), false, 'disposed plugin must leave no zombie deny mask on main Agent');
+    assert.equal(host.denyByAgent.has(child.id), false, 'disposed plugin must leave no zombie deny mask on subagent');
+    assert.equal(host.loaderFor(main), undefined, 'disposed plugin must unregister tg_load_tools on main Agent');
+    assert.equal(host.loaderFor(child), undefined, 'disposed plugin must unregister tg_load_tools on subagent');
+    assert.equal(host.sections.length, 0, 'disposed plugin must unregister catalog section cleanly');
+    assert.equal(host.listenerCount('tools/change'), 0);
+    assert.equal(host.listenerCount('system-prompt/assemble'), 0);
+    assert.equal(host.listenerCount('step/start'), 0);
+    assert.equal(host.listenerCount('agent/created'), 0);
+
+    // Mount instance 2 while main's async readEvents() lags behind child's attach and refreshAllWarm().
+    const callsBeforeReload = host.restrictCalls.length;
+    delayReadEvents = true;
+    apply(host.ctx, {});
+    await new Promise(resolve => setTimeout(resolve, 45));
+
+    assert.equal(
+      host.logs.some(line => line.includes('already registered')),
+      false,
+      `new plugin instance must not collide with a zombie loader: ${host.logs.join(' | ')}`,
+    );
+    const reloadMainMasks = host.restrictCalls.slice(callsBeforeReload).filter(call => call.agent === main.id);
+    assert.equal(
+      reloadMainMasks.some(call => call.deny.includes('subagent')),
+      false,
+      'initializing main Agent must not receive a premature mask denying already-loaded subagent',
+    );
+    assert.equal(host.visibleNames(main).includes('subagent'), true, 'previously loaded subagent must stay visible after reload');
+    const reloadedCatalog = host.catalog(main);
+    assert.match(reloadedCatalog, /\bread_image\b/, 'reloaded catalog must keep folded tools instead of shrinking to loaded-only');
+    assert.match(reloadedCatalog, /\bbrowser_tabs\b/);
+    assert.match(reloadedCatalog, /\bwait_agent\b/);
+
+    // Subsequent tg_load_tools calls must truly expose the unlocked tools on the Agent.
+    const loadImg = await host.loaderFor(main).execute({ names: ['read_image'] }, { agent: main });
+    assert.equal(loadImg.ok, true);
+    assert.deepEqual(loadImg.loaded, ['read_image']);
+    assert.equal(host.visibleNames(main).includes('read_image'), true, 'read_image must be visible after reload + load');
+
+    const loadWait = await host.loaderFor(main).execute({ names: ['browser_tabs', 'wait_agent'] }, { agent: main });
+    assert.equal(loadWait.ok, true);
+    assert.deepEqual(loadWait.loaded, ['browser_tabs', 'wait_agent']);
+    assert.equal(host.visibleNames(main).includes('browser_tabs'), true);
+    assert.equal(host.visibleNames(main).includes('wait_agent'), true);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('disposing the plugin while attachAgent is awaiting ensureWarm or restoreLoaded leaks nothing', async () => {
+  const host = makeHost({
+    strictOwnLayerCollisions: true,
+    stackedRestricts: true,
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  let releaseWarm;
+  let releaseReadEvents;
+  const origAcquire = host.ctx.get('agentPresets').acquireScope;
+  let blockWarm = true;
+  host.ctx.get('agentPresets').acquireScope = async id => {
+    if (blockWarm) {
+      await new Promise(resolve => {
+        releaseWarm = resolve;
+      });
+    }
+    return origAcquire(id);
+  };
+  try {
+    // 1. Dispose while awaiting ensureWarm.
+    apply(host.ctx, {});
+    const agentA = host.createAgent('a-in-flight-warm');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    host.disposePlugin();
+    releaseWarm?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(host.denyByAgent.has(agentA.id), false);
+    assert.equal(host.loaderFor(agentA), undefined);
+    assert.equal(host.sections.length, 0);
+
+    // 2. Dispose while awaiting async restoreLoaded (readEvents).
+    blockWarm = false;
+    apply(host.ctx, {});
+    const agentB = host.createAgent('a-in-flight-restore', {
+      readEvents: () => new Promise(resolve => {
+        releaseReadEvents = () => resolve([]);
+      }),
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    host.disposePlugin();
+    releaseReadEvents?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(host.denyByAgent.has(agentB.id), false);
+    assert.equal(host.loaderFor(agentB), undefined);
+    assert.equal(host.sections.length, 0);
+  } finally {
+    releaseWarm?.();
+    releaseReadEvents?.();
+    host.dispose();
+  }
+});
+
+test('synchronous disposal inside prompt.section, restrict, or register leaves no leaked handles', async () => {
+  // 1. Synchronous disposal triggered during prompt.section() in attachAgent.
+  const hostSection = makeHost({
+    strictOwnLayerCollisions: true,
+    stackedRestricts: true,
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    const origSection = hostSection.ctx.get('systemPrompt').section;
+    let triggerDispose = true;
+    hostSection.ctx.get('systemPrompt').section = opts => {
+      const dispose = origSection(opts);
+      if (triggerDispose) {
+        triggerDispose = false;
+        hostSection.disposePlugin();
+      }
+      return dispose;
+    };
+    apply(hostSection.ctx, {});
+    const agent = await hostSection.createAgentAsync('a-sync-section');
+    assert.equal(hostSection.sections.length, 0, 'section registered right before sync disposal must be torn down');
+    assert.equal(hostSection.denyByAgent.has(agent.id), false);
+    assert.equal(hostSection.loaderFor(agent), undefined);
+    assert.equal(hostSection.listenerCount('system-prompt/assemble'), 0);
+  } finally {
+    hostSection.dispose();
+  }
+
+  // 2. Synchronous disposal triggered by tools/change emitted inside restrict().
+  const hostRestrict = makeHost({
+    strictOwnLayerCollisions: true,
+    stackedRestricts: true,
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(hostRestrict.ctx, {});
+    const agent = await hostRestrict.createAgentAsync('a-sync-restrict');
+    let disposeOnNextChange = true;
+    hostRestrict.ctx.on('tools/change', () => {
+      if (disposeOnNextChange) {
+        disposeOnNextChange = false;
+        hostRestrict.disposePlugin();
+      }
+    });
+    const res = await hostRestrict.loaderFor(agent).execute({ names: ['workflow'] }, { agent });
+    assert.equal(res.ok, false);
+    assert.equal(hostRestrict.denyByAgent.has(agent.id), false, 'fresh restrict handle must be released when sync tools/change disposes plugin');
+    assert.equal(hostRestrict.loaderFor(agent), undefined);
+  } finally {
+    hostRestrict.dispose();
+  }
+
+  // 3. Re-entrant tools/change from refreshPolicyIfNeeded() during attachAgent does not double-attach.
+  const hostReentrant = makeHost({
+    strictOwnLayerCollisions: true,
+    stackedRestricts: true,
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(hostReentrant.ctx, {});
+    await hostReentrant.createAgentAsync('a-existing');
+    // Modify policy on disk so the next attachAgent triggers refreshPolicyIfNeeded() -> adoptPolicyFromDisk() -> tools/change.
+    writeFileSync(
+      join(hostReentrant.dir, 'tool-governance.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+      }),
+    );
+    const second = await hostReentrant.createAgentAsync('a-reentrant');
+    assert.equal(
+      hostReentrant.logs.some(line => line.includes('already registered')),
+      false,
+      `refreshPolicyIfNeeded re-entry must not double-attach: ${hostReentrant.logs.join(' | ')}`,
+    );
+    assert.equal(hostReentrant.loaderFor(second) !== undefined, true);
+  } finally {
+    hostReentrant.dispose();
+  }
+});
+
+test('tg_load_tools verifies post-load visibility, rolls back externally hidden targets, filters guidance, and supports partial success', async () => {
+  const host = makeHost({
+    tools: ['bash', 'read', 'edit', 'workflow', 'web_fetch', 'subagent'],
+    stackedRestricts: true,
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { workflow: 'deferred', web_fetch: 'deferred', subagent: 'deferred' },
+        },
+      },
+    },
+  });
+  host.definitions.get('workflow').guidance = { section: 'tool:workflow', text: 'WORKFLOW_GUIDE' };
+  host.definitions.get('web_fetch').guidance = { section: 'tool:web_fetch', text: 'WEBFETCH_GUIDE' };
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a-ext-restrict');
+    host.emitStepStart(agent);
+
+    // Another plugin independently restricts `workflow` and `subagent` after governance masked them.
+    const disposeExternal = agent.ctx.tools.restrict({ deny: ['workflow', 'subagent'] });
+
+    // Full-batch invisible load must roll back cleanly and must not persist a fallback state file.
+    const allHidden = await host.loaderFor(agent).execute({ names: ['subagent'] }, { agent });
+    assert.equal(allHidden.ok, false);
+    assert.deepEqual(allHidden.loaded, []);
+    assert.equal(allHidden.rejected[0].name, 'subagent');
+    assert.equal(allHidden.rejected[0].reason, 'failed');
+    await new Promise(resolve => setTimeout(resolve, 15));
+    assert.equal(existsSync(join(host.dir, 'tool-governance-state.json')), false, 'fully failed load must not persist loaded state');
+
+    // Mixed batch: workflow stays hidden (no guidance, rolled back), web_fetch succeeds (guidance delivered).
+    const res = await host.loaderFor(agent).execute({ names: ['workflow', 'web_fetch'] }, { agent });
+    assert.equal(res.ok, false, 'batch with an externally hidden tool must report ok:false');
+    assert.deepEqual(res.loaded, ['web_fetch'], 'genuinely exposed tools in the same batch still succeed');
+    assert.equal(res.rejected.length, 1);
+    assert.equal(res.rejected[0].name, 'workflow');
+    assert.equal(res.rejected[0].reason, 'failed');
+    assert.match(res.rejected[0].message, /did not appear/i);
+    assert.equal(res.available.includes('workflow'), false, 'unavailable target must not be recommended in available');
+    assert.deepEqual(res.guidance, [{ section: 'tool:web_fetch', text: 'WEBFETCH_GUIDE' }], 'guidance must only be delivered for actually visible tools');
+    assert.equal(host.visibleNames(agent).includes('web_fetch'), true);
+    assert.equal(host.visibleNames(agent).includes('workflow'), false);
+
+    // Persisted fallback store must record only the actually visible tool.
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const store = JSON.parse(readFileSync(join(host.dir, 'tool-governance-state.json'), 'utf8'));
+    assert.deepEqual(store[agent.session.id], ['web_fetch']);
+
+    // workflow was promoted to upstreamHidden so it no longer appears in the catalog or returns alreadyLoaded.
+    assert.doesNotMatch(host.catalog(agent), /\bworkflow\b/);
+    const retry = await host.loaderFor(agent).execute({ names: ['workflow'] }, { agent });
+    assert.equal(retry.ok, false);
+    assert.deepEqual(retry.alreadyLoaded, []);
+    assert.equal(retry.rejected[0].name, 'workflow');
+
+    disposeExternal();
+  } finally {
+    host.dispose();
+  }
+});
+
+test('modern PTC host with tools.visible() verifies post-load binding visibility', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    realPtcRoot: true,
+    exposeToolsLookup: true,
+    stackedRestricts: true,
+    tools: ['bash', 'read', 'edit', 'workflow', 'web_fetch'],
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a-modern-ptc');
+    host.emitStepStart(agent);
+
+    const disposeExternal = agent.ctx.tools.restrict({ deny: ['workflow'] });
+    const res = await host.loaderFor(agent).execute({ names: ['workflow', 'web_fetch'] }, { agent });
+    assert.equal(res.ok, false);
+    assert.deepEqual(res.loaded, ['web_fetch']);
+    assert.equal(res.rejected[0].name, 'workflow');
+    assert.equal(res.rejected[0].reason, 'failed');
+    disposeExternal();
+  } finally {
+    host.dispose();
+  }
+});
+
+test('tg_load_tools refuses to report alreadyLoaded when a previously unlocked tool is later hidden upstream', async () => {
+  const host = makeHost({
+    tools: ['bash', 'read', 'edit', 'workflow', 'web_fetch'],
+    stackedRestricts: true,
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { workflow: 'deferred', web_fetch: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a-withdrawn-after-load');
+    host.emitStepStart(agent);
+
+    const first = await host.loaderFor(agent).execute({ names: ['workflow'] }, { agent });
+    assert.equal(first.ok, true);
+    assert.equal(host.visibleNames(agent).includes('workflow'), true);
+
+    // Upstream restricts `workflow` later in the same session.
+    const disposeExternal = agent.ctx.tools.restrict({ deny: ['workflow'] });
+    assert.equal(host.visibleNames(agent).includes('workflow'), false);
+
+    const second = await host.loaderFor(agent).execute({ names: ['workflow'] }, { agent });
+    assert.equal(second.ok, false);
+    assert.deepEqual(second.alreadyLoaded, []);
+    assert.equal(second.rejected.length, 1);
+    assert.equal(second.rejected[0].name, 'workflow');
+    assert.equal(second.rejected[0].reason, 'failed');
+    assert.match(second.rejected[0].message, /no longer exposed/i);
+
+    disposeExternal();
+  } finally {
+    host.dispose();
+  }
+});
+
+test('deferred tool uninstalled mid-session drops out promptly without being misclassified as upstreamHidden', async () => {
+  const host = makeHost({
+    tools: ['bash', 'read', 'edit', 'workflow', 'web_fetch'],
+    exposeToolsLookup: true,
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { workflow: 'deferred', web_fetch: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a-uninstall-deferred');
+    host.emitStepStart(agent);
+    assert.match(host.catalog(agent), /\bworkflow\b/);
+
+    // Uninstall workflow from the host registry while it is deferred and masked.
+    host.definitions.delete('workflow');
+    host.emit('tools/change');
+    assert.doesNotMatch(host.catalog(agent), /\bworkflow\b/, 'uninstalled deferred tool must not linger via everVisible');
+    assert.equal(host.denyByAgent.get(agent.id)?.has('workflow') ?? false, false);
+
+    // GET /state must report workflow as stale, NOT upstream-managed.
+    const res = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), res);
+    assert.equal(res.status, 200);
+    const stateBody = JSON.parse(res.body);
+    const std = stateBody.presets.find(p => p.id === 'standard');
+    const row = std.rows.find(r => r.name === 'workflow');
+    assert.equal(row.stale, true, 'uninstalled tool must be marked stale');
+    assert.equal(row.upstream, false, 'uninstalled tool must not be misclassified as upstream-managed');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('older PTC host without tools.visible() skips post-load visibility rollback even with ownLayer and preset reselection', async () => {
+  const host = makeHost({
+    kind: 'ptc',
+    realPtcRoot: false,
+    exposeToolsLookup: false,
+    ownLayer: ['custom_own'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { workflow: 'deferred', web_fetch: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a-legacy-ptc');
+    host.emitStepStart(agent);
+
+    // Re-selecting the preset while tg_load_tools and ownLayer sit alongside run_code must keep PTC view detection intact.
+    host.emit('agent-preset/selected', agent.session.id, 'standard');
+    const res = await host.loaderFor(agent).execute({ names: ['workflow'] }, { agent });
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.loaded, ['workflow']);
+    assert.equal(host.bindingsOf(agent).includes('workflow'), true);
   } finally {
     host.dispose();
   }

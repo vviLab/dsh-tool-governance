@@ -43,10 +43,10 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ```bash
 # 方式一：安装正式版安装包（推荐，速度快、版本固定）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.3/dsh-tool-governance-2.5.3.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.4/dsh-tool-governance-2.5.4.tgz
 
 # 方式二：从 GitHub 版本标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.3
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.4
 ```
 
 ### 第 2 步：重启 DSH 并确认生效
@@ -93,7 +93,7 @@ dsh --profile web --dump-config
 
 ### 3. 统一的三视图管理与 AI 批量起草
 
-- **工具列表 / 精简描述 / 按需目录**：三个子页共用单行搜索栏与按分组折叠视图，可按工具名、分组名或文案内容实时筛选，点开任意一行即可就地修改；页面旁并列显示字符数与估算 Token，改动实时预览，点击「保存」才落盘。
+- **工具列表 / 精简描述 / 按需目录**：三个子页共用单行搜索栏与按分组折叠视图，可按工具名、分组名或文案内容实时筛选，点开任意一行即可就地修改；「精简描述」仅展示当前选为精简的工具，全站体积与节省统一按估算 Token 展示（悬停可查看估算规则与对应字符数），改动实时预览，点击「保存」才落盘。
 - **AI 批量起草与语言选择**：精简描述与按需目录共用起草模型和「生成语言」设置——系统固定引导语统一采用简洁英文（与 DSH 宿主提示语境一致，更省 Token），AI 起草默认推荐 **English**，你也可以随时切换为 **跟随原文** 或 **中文**，后续起草将严格按你选择的语言生成。
 - **数据统计与健康提醒**：横向对比各角色的常驻工具数与净节省比例，列出占用最高的 Top 10 工具；常驻工具超过 20 个时会给出温和提醒，帮助你照顾轻量或稀疏模型的选工具精度。
 - **跟随界面语言与窄屏适配**：设置面板跟随 DSH 的语言设置自动切换中英文，窗口调窄时自动换行，支持键盘操作。
@@ -116,7 +116,7 @@ dsh --profile web --dump-config
 
 ```bash
 # 升级：将版本号替换为 Releases 页最新版，直接再次执行 add 覆盖后重启 DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.3/dsh-tool-governance-2.5.3.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.4/dsh-tool-governance-2.5.4.tgz
 
 # 卸载：移除插件挂载，重启 DSH 后恢复原状
 dsh plugin --profile web remove dsh-tool-governance
@@ -133,6 +133,7 @@ dsh plugin --profile web remove dsh-tool-governance
 - **PTC 角色不支持「仅自带工具」**：界面会自动禁止选择；若手动写入配置，运行时会安全回退为不裁剪并提示。
 - **第三方自管预设工具不会被强行折叠**：Claude Code 等预设会在角色层自行改写工具定义，本插件会保留原文并在界面标为「预设自管」，对其设置「按需披露」或「彻底屏蔽」不会实际生效。
 - **DSH `0.3.x` 原生 MCP 按需加载器自动共存**：新版 MCP 服务器自带的 `mcp__<server>__load_tools` 加载器会自动豁免，避免嵌套加载或误删原生目录。
+- **估算 Token 只用于相对比较**：界面里的 Token 数是按 DeepSeek 官方平均换算（英文字符约 0.3、中文字符约 0.6 Token/字符）估算的，不是模型分词器的精确结果；不同模型、JSON 工具定义与特殊 Token 会带来偏差，实际用量以模型返回的用量统计（usage）为准。
 - **实验性 SQLite 会话存储暂不计入频次统计**：如果你在 DSH `0.3.x` 中手动开启了实验性 SQLite 会话存储，初始化向导的历史频率统计暂只读取默认 JSONL 日志；日常工具治理本身不受影响。
 
 ---

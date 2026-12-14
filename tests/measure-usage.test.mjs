@@ -230,6 +230,20 @@ test('scan helpers tolerate circular parameters and zero visibleSessions', () =>
   assert.equal(clustered[0].tools[0].rate, null);
 });
 
+test('clustersWithFrequency never reports a usage rate above 100%', () => {
+  const calledOnly = clustersWithFrequency(['workflow'], { workflow: { visibleSessions: 0, callSessions: 2 } });
+  assert.equal(calledOnly[0].tools[0].visibleSessions, 2, 'a call proves the tool was available in that session');
+  assert.equal(calledOnly[0].tools[0].rate, 1);
+  const ordinary = clustersWithFrequency(['bash'], { bash: { visibleSessions: 4, callSessions: 1 } });
+  assert.equal(ordinary[0].tools[0].rate, 0.25);
+  const malformed = clustersWithFrequency(['bash'], {
+    bash: { visibleSessions: Number.NaN, callSessions: Number.NaN },
+  });
+  assert.equal(malformed[0].tools[0].visibleSessions, 0);
+  assert.equal(malformed[0].tools[0].callSessions, 0);
+  assert.equal(malformed[0].tools[0].rate, null);
+});
+
 test('measure extracts governanceQuality across native tool/call+result and PTC dispatches', () => {
   const nativeEvents = [
     { type: 'request/header', data: { tools: [{ name: 'bash', description: 'shell', parameters: {} }] } },

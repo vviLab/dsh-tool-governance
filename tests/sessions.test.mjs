@@ -191,6 +191,25 @@ test('scanHistory aggregates frequency from a workspace of session logs', async 
   assert.deepEqual(result.tools.read, { visibleSessions: 1, callSessions: 0 });
 });
 
+test('scanHistory counts a called-but-unoffered tool in the denominator', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  const dir = join(root, '--ws--', 'session-called');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, 'session.v4.jsonl.zstd'),
+    frame([
+      { type: 'request/header', data: { header: { tools: [{ name: 'run_code' }] } } },
+      { type: 'tool/ptc-dispatch', data: { name: 'workflow' } },
+      { type: 'tool/call', data: { name: 'bash' } },
+    ]),
+  );
+  const result = await scanHistory({ root, limit: 10 });
+  assert.deepEqual(result.tools.workflow, { visibleSessions: 1, callSessions: 1 });
+  assert.deepEqual(result.tools.bash, { visibleSessions: 1, callSessions: 1 });
+  assert.deepEqual(result.tools.run_code, { visibleSessions: 1, callSessions: 0 });
+});
+
 test('scanHistory counts an undecodable log as a failure, not as an empty sample', async () => {
   // Regression: a log that decodeZstdFrames rejects (no zstd magic, magic
   // flood, or a bomb) came back as '' and was counted as a sampled session

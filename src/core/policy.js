@@ -515,9 +515,10 @@ export function capAvailable(names, clusterList, limit = MAX_AVAILABLE_HINT) {
  * @param {Set<string>} input.loadable - names whose definitions are folded away and can be unlocked.
  * @param {Set<string>} input.disabled - permanently denied names.
  * @param {Set<string>} input.loaded - names already unlocked.
+ * @param {Set<string>} [input.unavailable] - previously unlocked names that are no longer exposed to this Agent.
  * @returns {{ ok: boolean, loaded: string[], alreadyLoaded: string[], rejected: Array<{ name: string, reason: string, message?: string, suggestions?: string[] }>, available: string[], availableClusters?: string[], availableTruncated?: boolean, targets: string[] }}
  */
-export function expandLoadRequest({ names, clusters, clusterList, existing, loadable = new Set(), disabled, loaded }) {
+export function expandLoadRequest({ names, clusters, clusterList, existing, loadable = new Set(), disabled, loaded, unavailable = new Set() }) {
   const rejected = [];
   const requested = [];
   const pushName = raw => {
@@ -550,7 +551,7 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
   // Only names the model can still unlock belong in `available`: listing
   // resident tools invites pointless loads and dilutes the correction hint.
   const available = [...loadable]
-    .filter(name => name !== RESERVED_TOOL && name !== LOADER_TOOL && !disabled.has(name) && !loaded.has(name))
+    .filter(name => name !== RESERVED_TOOL && name !== LOADER_TOOL && !disabled.has(name) && !loaded.has(name) && !unavailable.has(name))
     .sort();
   const availableClusters = (clusterList ?? [])
     .filter(cluster => cluster.tools.some(name => available.includes(name)))
@@ -603,6 +604,14 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
     // view; the configuration, not the view, is what knows it exists.
     if (disabled.has(name)) {
       rejected.push({ name, reason: 'disabled' });
+      continue;
+    }
+    if (unavailable.has(name)) {
+      rejected.push({
+        name,
+        reason: 'failed',
+        message: 'Tool was previously unlocked but is no longer exposed to this Agent (hidden or withdrawn upstream).',
+      });
       continue;
     }
     if (!existing.has(name)) {

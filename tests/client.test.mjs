@@ -26,6 +26,7 @@ function loadClient(globals = {}) {
       return fn();
     },
   };
+  const { window: windowGlobals, ...restGlobals } = globals;
   const context = {
     window: {
       __ModuleLoader__: {
@@ -33,9 +34,10 @@ function loadClient(globals = {}) {
           loaded = entry;
         },
       },
+      ...(windowGlobals ?? {}),
     },
     console,
-    ...globals,
+    ...restGlobals,
   };
   context.window.window = context.window;
   vm.createContext(context);
@@ -162,7 +164,13 @@ async function renderPanel(stateData, steps = [], summariesData = {}, requests =
     fetch: async (url, init) => {
       const target = String(url)
       requests.push({ url: target, method: init?.method ?? 'GET', body: init?.body })
-      const body = target.endsWith('/state') ? stateData : target.endsWith('/summaries') ? summariesData : {};
+      const body = target.endsWith('/state')
+        ? stateData
+        : target.endsWith('/summaries')
+          ? summariesData
+          : target.endsWith('/slim-descriptions') && stateData?.slim?.entries !== undefined
+            ? stateData.slim
+            : {};
       return { ok: true, status: 200, text: async () => JSON.stringify(body) };
     },
   });
@@ -341,7 +349,7 @@ test('an upstream-managed row is wired to a two-option 上游自管 / 屏蔽 con
   const text = textOf(element).replace(/\s+/g, ' ');
   // v1.35 moves the compact live summary into the sub-view navigation row;
   // the upstream count stays visible without inflating the resident budget.
-  assert.ok(text.includes('常驻 0字 (约 0 tok) · 节省 0%'));
+  assert.ok(text.includes('常驻 0 （0 字） · 节省 0%'));
   assert.ok(text.includes('按需 0 · 禁用 0 · 内置 1'));
   assert.ok(text.includes('内置自管，由宿主按技能/状态放行'));
 });
@@ -401,7 +409,7 @@ test('an exempt row keeps the five-column layout with a disabled tri-state contr
   assert.ok(header !== undefined);
   assert.deepEqual(
     collect(header, node => node.props?.className?.includes?.('dsh-tg-col-head')).map(textOf),
-    ['工具', '字符', '使用率', '状态', '加载方式'],
+    ['工具', 'Tokens', '使用率', '状态', '加载方式'],
   );
 
   const shapeOf = node => node.props.children.map(child =>
@@ -417,7 +425,7 @@ test('an exempt row keeps the five-column layout with a disabled tri-state contr
   // clickable 「待补文案」 marker.
   assert.match(
     source,
-    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 48px 46px 76px 206px/,
+    /\.dsh-tg-tool\{[^}]*grid-template-columns:minmax\(0,1fr\) 56px 46px 70px 206px/,
   );
 
   const [normalControl, exemptControl] = rowNodes.map(node => node.props.children[4]);
@@ -789,7 +797,8 @@ test('presetStats covers governance, preset-only and passthrough and charges the
   assert.equal(gov.upstreamCount, 1);
   assert.equal(gov.totalChars, 1800, 'stale rows stay out of the budget');
   // The catalog itself is charged, so the true saving is lower than netSaving.
-  assert.ok(Math.abs(gov.trueSaving - (1 - 1120 / 1800)) < 1e-9);
+  const expectedTrueSaving = 1 - (gov.residentTokens + gov.catalogTokens) / gov.totalTokens;
+  assert.ok(Math.abs(gov.trueSaving - expectedTrueSaving) < 1e-9);
   assert.ok(gov.trueSaving < gov.netSaving);
 
   const poi = presetStats({ ...preset, mode: 'preset-only' }, {
@@ -840,7 +849,8 @@ test('presetStats covers governance, preset-only and passthrough and charges the
   assert.equal(guarded.disabledCount, 1);
   assert.equal(guarded.disabledChars, 500);
   assert.equal(guarded.residentChars, 130, 'reserved and exempt rows remain resident');
-  assert.ok(Math.abs(guarded.netSaving - (1 - 130 / 630)) < 1e-9);
+  const expectedGuardedSaving = 1 - guarded.residentTokens / guarded.totalTokens;
+  assert.ok(Math.abs(guarded.netSaving - expectedGuardedSaving) < 1e-9);
 });
 
 test('preset-only keeps characters, item counts and row badges on one population', () => {
@@ -925,7 +935,7 @@ test('v3 config view uses a preset dropdown, a mode segmented control and one su
   assert.equal(collect(subnav, node => node.props?.className === 'dsh-tg-subnav-metrics').length, 1);
   assert.equal(collect(element, node => node.props?.className === 'dsh-tg-summary-strip').length, 0);
   const text = textOf(element).replace(/\s+/g, ' ');
-  assert.ok(text.includes('常驻 2500字 (约 825 tok) · 节省 17%'));
+  assert.ok(text.includes('常驻 825 （2500 字） · 节省 17%'));
   assert.ok(text.includes('按需 1 · 禁用 0 · 内置 1'));
   assert.ok(text.includes('查看统计 →'));
 });
@@ -1307,11 +1317,11 @@ test('v3 single-preset analytics shows budget, diagnostics, clusters and Top 10'
   ]);
 
   const text = textOf(element).replace(/\s+/g, ' ');
-  assert.ok(text.includes('常驻定义字符'));
+  assert.ok(text.includes('常驻 Tokens'));
   assert.ok(text.includes('按需目录开销'));
   assert.ok(text.includes('真实净节省（扣目录，不含内置自管）'), 'the KPI names its denominator');
   assert.ok(text.includes('可治理') && text.includes('内置自管'), 'the stacked bar splits the two populations');
-  assert.ok(text.includes('内置自管 · 200'));
+  assert.ok(text.includes('内置自管 · 66'));
   const stack = collect(element, node => node.props?.role === 'img'
     && String(node.props?.['aria-label'] ?? '').includes('占比条'))[0];
   assert.ok(stack !== undefined, 'stacked budget bar is missing');
@@ -1320,9 +1330,12 @@ test('v3 single-preset analytics shows budget, diagnostics, clusters and Top 10'
   assert.ok(text.includes('read_pdf'));
   assert.ok(text.includes('切为常驻'));
   assert.ok(text.includes('按工具簇分布'));
-  assert.ok(text.includes('Top 10 最占字符工具'));
+  assert.ok(text.includes('Top 10 最占 Tokens 工具'));
   assert.ok(text.includes('配置该预设 →'));
   assert.ok(!text.includes('当前图表基于「策略」中的未保存草稿实时计算'));
+  const tipWithNativeChild = collect(element, node => typeof node.props?.['data-tg-tip'] === 'string'
+    && collect(node, child => typeof child.props?.title === 'string').length > 0);
+  assert.equal(tipWithNativeChild.length, 0, 'a data-tg-tip node must not wrap a child with its own native title tooltip');
 });
 
 test('a diagnostics fix writes a draft and the analytics view says so', async () => {
@@ -1465,17 +1478,29 @@ test('markdown rendering handles headings, inline spans and paragraphs', () => {
 
 test('tool rows carry a labelled column header, number tooltips and a badge column', async () => {
   const element = await renderPanel(v3State());
+  assert.equal(element.props?.['data-tg-scope'], '', 'the panel root carries the tooltip scope');
 
   const header = collect(element, node => String(node.props?.className ?? '').includes('dsh-tg-tool-head'))[0];
   assert.ok(header !== undefined, 'column header is missing');
   const heads = collect(header, node => String(node.props?.className ?? '').includes('dsh-tg-col-head'));
-  assert.deepEqual(heads.map(node => textOf(node)), ['工具', '字符', '使用率', '状态', '加载方式']);
-  assert.equal(heads.filter(node => typeof node.props.title === 'string' && node.props.title.length > 0).length, 5);
+  assert.deepEqual(heads.map(node => textOf(node)), ['工具', 'Tokens', '使用率', '状态', '加载方式']);
+  const tokensHead = heads.find(node => textOf(node) === 'Tokens');
+  assert.ok(tokensHead.props?.['data-tg-tip']?.includes('工具定义估算 tokens'));
+  assert.equal(tokensHead.props.title, undefined, 'Tokens header must not also trigger the native title tooltip');
+  assert.ok(heads.every(node => typeof node.props?.['data-tg-tip'] === 'string' && node.props['data-tg-tip'].length > 0),
+    'every tool-table header uses the custom tooltip');
+  assert.equal(heads.filter(node => node.props.title !== undefined).length, 0,
+    'no header keeps a native title alongside the custom tooltip');
+  const usageHead = heads.find(node => textOf(node) === '使用率');
+  assert.ok(usageHead.props?.['data-tg-tip']?.includes('可见或调用过该工具'));
   assert.match(source, /\.dsh-tg-tool-head\{[^}]*position:sticky/);
 
   const numbers = collect(element, node => node.props?.className === 'dsh-tg-num');
-  assert.ok(numbers.some(node => String(node.props.title).includes('工具定义字符数')));
-  assert.ok(numbers.some(node => String(node.props.title).includes('使用率')));
+  assert.ok(numbers.some(node => String(node.props['data-tg-tip']).includes('工具定义约')));
+  const usageCell = numbers.find(node => String(node.props?.['data-tg-tip']).includes('使用率：'));
+  assert.ok(usageCell !== undefined, 'usage-rate cells use the custom tooltip');
+  assert.equal(usageCell.props.title, undefined, 'usage-rate cells must not keep the native title');
+  assert.ok(usageCell.props['data-tg-tip'].includes('个会话可见或调用过'));
 
   const nameCell = collect(element, node => node.props?.className === 'dsh-tg-tool-name-cell')[0];
   assert.equal(collect(nameCell, node => node.props?.className === 'dsh-tg-tool-badges').length, 0,
@@ -1491,6 +1516,201 @@ test('tool rows carry a labelled column header, number tooltips and a badge colu
     collect(upstreamBadges[0], node => node.props?.key === 'upstream')[0].props.title,
     '自管：上游自管，由宿主按技能/状态放行，不受本插件按需折叠治理',
   );
+});
+
+test('floating tooltips position inside the viewport and no longer use a clipped pseudo-element', () => {
+  const { floatingTipPosition } = renderableClient();
+  const rect = { left: 400, right: 480, top: 100, bottom: 120 };
+  const tip = { width: 278, height: 60 };
+  const viewport = { width: 800, height: 600 };
+  const assertPlace = (actual, expected, message) => {
+    assert.equal(actual.left, expected.left, message);
+    assert.equal(actual.top, expected.top, message);
+  };
+  assertPlace(floatingTipPosition(rect, tip, viewport), { left: 202, top: 32 });
+  assertPlace(floatingTipPosition(rect, tip, viewport, 'left'), { left: 400, top: 32 });
+  assertPlace(floatingTipPosition(rect, tip, viewport, 'below'), { left: 202, top: 128 });
+  assertPlace(
+    floatingTipPosition({ left: -100, right: -20, top: 10, bottom: 30 }, tip, viewport, 'left below'),
+    { left: 8, top: 38 },
+    'the bubble is clamped to the viewport and flips back below when there is no room above',
+  );
+  assertPlace(
+    floatingTipPosition({ left: 500, right: 600, top: 570, bottom: 590 }, tip, viewport, 'below'),
+    { left: 322, top: 502 },
+    'a bubble without room below flips above the trigger',
+  );
+  assert.ok(!source.includes('[data-tg-tip]::after'), 'the clipping CSS pseudo-element is gone');
+  assert.ok(source.includes('.dsh-tg-floating-tip{position:fixed'), 'tooltips use a fixed body-level layer');
+});
+
+test('floating tooltip layer follows pointer events, live text updates and removes itself', () => {
+  const documentListeners = new Map();
+  const windowListeners = new Map();
+  const addListener = (store, type, fn) => {
+    const list = store.get(type) ?? [];
+    list.push(fn);
+    store.set(type, list);
+  };
+  const removeListener = (store, type, fn) => {
+    const list = store.get(type) ?? [];
+    const index = list.indexOf(fn);
+    if (index >= 0) list.splice(index, 1);
+    if (list.length === 0) store.delete(type);
+  };
+  let observerCallback = null;
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
+
+    observe(target) {
+      this.target = target;
+      observerCallback = this.callback;
+    }
+
+    disconnect() {
+      if (observerCallback === this.callback) observerCallback = null;
+    }
+  }
+  const makeNode = tag => ({
+    tagName: tag.toUpperCase(),
+    id: '',
+    className: '',
+    textContent: '',
+    style: {},
+    attributes: {},
+    children: [],
+    parentNode: null,
+    parentElement: null,
+    isConnected: false,
+    offsetWidth: 100,
+    offsetHeight: 40,
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    removeAttribute(name) { delete this.attributes[name]; },
+    appendChild(child) {
+      child.parentNode = this;
+      child.parentElement = this;
+      child.isConnected = true;
+      this.children.push(child);
+      return child;
+    },
+    remove() {
+      if (this.parentNode !== null) {
+        const index = this.parentNode.children.indexOf(this);
+        if (index >= 0) this.parentNode.children.splice(index, 1);
+      }
+      this.parentNode = null;
+      this.parentElement = null;
+      this.isConnected = false;
+    },
+    getBoundingClientRect() { return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }; },
+  });
+  const body = makeNode('body');
+  const document = {
+    body,
+    getElementById(id) { return this.body.children.find(node => node.id === id) ?? null; },
+    createElement: makeNode,
+    addEventListener: (type, fn) => addListener(documentListeners, type, fn),
+    removeEventListener: (type, fn) => removeListener(documentListeners, type, fn),
+  };
+  const window = {
+    innerWidth: 800,
+    innerHeight: 600,
+    addEventListener: (type, fn) => addListener(windowListeners, type, fn),
+    removeEventListener: (type, fn) => removeListener(windowListeners, type, fn),
+  };
+  const entry = loadClient({ window, document, MutationObserver: FakeMutationObserver });
+  const React = {
+    createElement() { return {}; },
+    useState(value) { return [value, () => {}]; },
+    useEffect() {},
+    useMemo(fn) { return fn(); },
+    useCallback(fn) { return fn; },
+    useRef(value) { return { current: value }; },
+  };
+  const exported = entry.factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const trigger = {
+    isConnected: true,
+    attributes: { 'data-tg-tip': '旧提示', 'data-tg-tip-pos': 'below' },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    removeAttribute(name) { delete this.attributes[name]; },
+    closest(selector) {
+      if (selector === '[data-tg-tip]') return this;
+      if (selector === '[data-tg-scope]') return {};
+      return null;
+    },
+    matches() { return true; },
+    contains() { return false; },
+    getBoundingClientRect() { return { left: 100, right: 140, top: 100, bottom: 120, width: 40, height: 20 }; },
+  };
+  const emit = (store, type, event) => {
+    for (const fn of [...(store.get(type) ?? [])]) fn(event);
+  };
+  const handle = exported.__test.installFloatingTips();
+  const tip = document.getElementById('dsh-tg-floating-tip');
+  assert.ok(tip !== null, 'the tooltip layer is mounted on body');
+  assert.equal(tip.parentNode, body);
+  assert.equal(tip.getAttribute('role'), 'tooltip');
+
+  emit(documentListeners, 'pointerover', { target: trigger });
+  assert.equal(tip.style.visibility, 'visible');
+  assert.equal(tip.textContent, '旧提示');
+  assert.equal(tip.style.left, '40px');
+  assert.equal(tip.style.top, '128px');
+  assert.ok(String(trigger.attributes['aria-describedby']).includes('dsh-tg-floating-tip'));
+
+  trigger.attributes['data-tg-tip'] = '新提示';
+  assert.equal(typeof observerCallback, 'function', 'the visible tooltip watches its trigger text');
+  observerCallback();
+  assert.equal(tip.textContent, '新提示');
+
+  emit(documentListeners, 'pointerout', { target: trigger, relatedTarget: null });
+  assert.equal(tip.style.visibility, 'hidden');
+  assert.equal(trigger.attributes['aria-describedby'], undefined);
+  assert.equal(observerCallback, null);
+
+  emit(documentListeners, 'pointerover', { target: trigger });
+  trigger.isConnected = false;
+  emit(windowListeners, 'scroll', {});
+  assert.equal(tip.style.visibility, 'hidden', 'a removed trigger does not strand the bubble in the viewport corner');
+
+  handle.dispose();
+  assert.equal(document.getElementById('dsh-tg-floating-tip'), null);
+  assert.equal(documentListeners.size, 0);
+  assert.equal(windowListeners.size, 0);
+});
+
+test('analytics usage tooltips sit inside the scope root and use the custom layer', async () => {
+  const element = await renderPanel(v3State(), [
+    tree => {
+      const tab = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (tab === undefined) return false;
+      tab.props.onClick();
+      return true;
+    },
+    tree => {
+      const select = collect(tree, node => node.type === 'select'
+        && node.props?.['aria-label'] === '选择统计分析的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'standard' } });
+      return true;
+    },
+  ]);
+  assert.equal(element.props?.['data-tg-scope'], '');
+  const headers = collect(element, node => node.type === 'th'
+    && String(node.props?.['data-tg-tip']).startsWith('使用率 ='));
+  const cells = collect(element, node => node.type === 'td'
+    && String(node.props?.['data-tg-tip']).startsWith('使用率：'));
+  assert.ok(headers.length > 0, 'analytics usage headers use data-tg-tip');
+  assert.ok(cells.length > 0, 'analytics usage cells use data-tg-tip');
+  assert.ok([...headers, ...cells].every(node => node.props.title === undefined),
+    'analytics usage tips do not duplicate the native title');
 });
 
 test('the status column renders only 豁免 and 自管, never session-level loaded or stale badges', async () => {
@@ -1542,9 +1762,10 @@ test('the status column renders only 豁免 and 自管, never session-level load
   assert.equal(collect(element, node => textOf(node) === '已失效').length, 0);
 
   const heads = collect(element, node => String(node.props?.className ?? '').includes('dsh-tg-col-head'));
-  assert.equal(heads.find(node => textOf(node) === '工具').props.title, '工具名；右侧标签标注豁免 / 自管');
+  assert.equal(heads.find(node => textOf(node) === '工具').props['data-tg-tip'], '工具名；右侧标签标注豁免 / 自管');
+  assert.equal(heads.find(node => textOf(node) === '工具').props.title, undefined);
   assert.equal(
-    heads.find(node => textOf(node) === '状态').props.title,
+    heads.find(node => textOf(node) === '状态').props['data-tg-tip'],
     '豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行',
   );
   // The stale row stays discoverable through the bulk action, its count, and its hover popover.
@@ -3078,7 +3299,7 @@ test('four-state governance rows gate slim on ready descriptions and deduct slim
   const slimSearch = collect(slimPane, node => node.type === 'input' && node.props?.['aria-label'] === '搜索精简描述工具')[0];
   assert.ok(slimSearch !== undefined, 'slim pane must expose search input');
   const slimRows = collect(slimPane, node => node.props?.['data-slim-row'] !== undefined);
-  assert.ok(slimRows.length >= 2, 'eligible recommended tools should render compact slim rows');
+  assert.deepEqual(slimRows.map(n => n.props['data-slim-row']), ['read_file'], 'only tools selected as slim appear in the slim descriptions sub-view');
   const slimSelect = collect(slimPane, node => node.type === 'select' && node.props?.['aria-label'] === '按精简状态筛选')[0];
   assert.ok(slimSelect !== undefined, 'slim pane must expose status filter select');
   const pendingOpt = collect(slimSelect, node => node.type === 'option' && node.props?.value === 'pending')[0];
@@ -3185,7 +3406,7 @@ test('Proposal A review regressions: single slim save preserves dirty policy dra
     name: `tool_${idx}`,
     chars: 900,
     descriptionChars: 700,
-    state: 'resident',
+    state: idx < 2 ? 'resident' : 'slim',
     slimEligible: true,
     slimStatus: 'missing',
     slimChars: null,
@@ -3194,7 +3415,7 @@ test('Proposal A review regressions: single slim save preserves dirty policy dra
     reserved: false,
     exempt: false,
     stale: false,
-    configured: false,
+    configured: idx >= 2,
   }));
   manyRows.push({
     name: 'ghost_tool',
@@ -3396,7 +3617,7 @@ test('recommendedPolicy keeps presets with recommendPassthrough=true at passthro
 test('unified Plan A slim pane supports search by name/cluster/copy, clear button, cluster auto-expand, and inline toggle', async () => {
   const rows = [
     { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'slim', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
-    { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+    { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'slim', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
   ];
   const statePayload = {
     profile: { policyPath: '/tmp/tool-governance.json' },
@@ -3794,7 +4015,7 @@ test('slim pane exposes shared draft model selector and persists route via PUT /
  */
 function twoPresetSlimState() {
   const makeRows = () => [
-    { name: 'write_file', chars: 1200, descriptionChars: 900, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+    { name: 'write_file', chars: 1200, descriptionChars: 900, state: 'slim', slimEligible: true, slimStatus: 'ready', slimChars: 6, slimSavedChars: 894, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
   ];
   const preset = (id, name) => {
     const rows = makeRows();
@@ -3812,13 +4033,13 @@ function twoPresetSlimState() {
       activeAgents: 0,
       rows,
       tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
-      metrics: { toolCount: 1, totalChars: 1200, residentChars: 1200, slimCount: 0, slimSavedChars: 0, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+      metrics: { toolCount: 1, totalChars: 1200, residentChars: 306, slimCount: 1, slimSavedChars: 894, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0.75 },
     };
   };
   return {
     profile: { policyPath: '/tmp/tool-governance.json' },
     config: { exists: true, updatedAt: '2026-12-08T00:00:00Z' },
-    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: {}, staleNames: [], warnings: [] },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: { write_file: { description: '已保存的精简文案', sourceHash: 'a'.repeat(64) } }, staleNames: [], warnings: [] },
     scan: { scanned: true, toolCount: 1, totalChars: 1200, sessions: 5 },
     presets: [preset('standard', 'Standard'), preset('cordis', 'Cordis')],
   };
@@ -4104,8 +4325,8 @@ test('the other-preset pill jumps to the preset holding an unsaved draft', async
 
 test('the slim view opens on 全部 so its tab count matches the list, and empty states quote real options', async () => {
   const rows = [
-    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'resident', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
-    { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'slim', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
+    { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'slim', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
   ];
   const statePayload = {
     profile: { policyPath: '/tmp/tool-governance.json' },
@@ -4233,7 +4454,7 @@ test('both tab strips support roving focus with the arrow keys, Home and End', (
 
 test('E batch: accessible names and roles on rows, dots, alerts, tabs and the wizard dialog', async () => {
   const rows = [
-    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'deferred', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true, summary: '读取文件' },
+    { name: 'read_file', chars: 1800, descriptionChars: 900, state: 'slim', slimEligible: true, slimStatus: 'ready', slimChars: 40, slimSavedChars: 860, upstream: false, reserved: false, exempt: false, stale: false, configured: true, summary: '读取文件' },
     { name: 'feishu_doc', chars: 2200, descriptionChars: 1100, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false, summary: '读取飞书文档' },
   ];
   const statePayload = {
@@ -4651,7 +4872,7 @@ test('F4: the stacked budget bar divides by exactly what it draws', () => {
   // disabled + upstream. Catalog cost was an extra slice (the segments could
   // exceed 100%), and slim savings had no slice at all.
   const segCalls = [...source.matchAll(/seg\(stats\.(\w+),/g)].map(match => match[1]);
-  assert.deepEqual(segCalls.slice().sort(), ['deferredChars', 'disabledChars', 'residentChars', 'slimSavedChars', 'upstreamChars'],
+  assert.deepEqual(segCalls.slice().sort(), ['deferredTokens', 'disabledTokens', 'residentTokens', 'slimSavedTokens', 'upstreamTokens'],
     'the bar draws each slice once and charges no extra component');
 
   // Sum the drawn segments for realistic presets and compare them with the
@@ -4684,8 +4905,8 @@ test('F4: the stacked budget bar divides by exactly what it draws', () => {
       { mode: item.draft.mode, tools: item.draft.tools, keep: [], keepPrefixes: [] },
     );
     const drawn = segCalls.reduce((sum, field) => sum + (stats[field] ?? 0), 0);
-    assert.equal(drawn, stats.budgetChars,
-      `${item.name}: the segments drawn (${drawn}) must equal the denominator (${stats.budgetChars})`);
+    assert.equal(drawn, stats.budgetTokens,
+      `${item.name}: the segments drawn (${drawn}) must equal the denominator (${stats.budgetTokens})`);
     assert.ok(drawn > 0, `${item.name}: the bar is not empty`);
   }
 
@@ -5107,8 +5328,8 @@ test('the analytics badges follow the same preset-only population as the KPI', a
 
   // The KPI must describe the same split: two upstream rows, one cropped row.
   const text = textOf(element).replace(/\s+/g, ' ');
-  assert.ok(text.includes('常驻定义字符'), 'the KPI label is missing');
-  assert.ok(text.includes('内置自管 · 1100'), 'the upstream band must hold both upstream rows (400 + 700)');
+  assert.ok(text.includes('常驻 Tokens'), 'the KPI label is missing');
+  assert.ok(text.includes('内置自管 · 363'), 'the upstream band must hold both upstream rows (132 + 231 tokens)');
 });
 
 test('apply binds locale asynchronously via ctx.inject and subscribes to language changes', () => {
@@ -5330,7 +5551,7 @@ test('estimateTokens approximates ASCII at 0.3 and non-ASCII at 0.6 and shared d
   const selects = collect(element, node => node.type === 'select' && node.props?.['data-draft-language'] !== undefined);
   assert.ok(selects.length >= 1, 'shared draft language select must render');
   for (const select of selects) assert.equal(select.props.value, 'zh');
-  assert.match(textOf(element), /约 .* tok/, 'metric strip renders estimated tokens alongside character counts');
+  assert.match(textOf(element), /常驻\s*[0-9.,k万]+\s*（[0-9.,k万]+\s*字）/, 'metric strip renders estimated token count alongside character count');
 });
 
 test('changing draft language silently refreshes /state to update catalog preview without clearing the confirmation message', async () => {
@@ -5607,4 +5828,187 @@ test('SummaryStudio hides hint row for single-tool deferred clusters, preserves 
   const putBody = JSON.parse(putReq.body);
   assert.deepEqual(putBody.clusters, { 'multi-agent': 'unsaved live hint' });
   assert.equal(putBody.removeClusters, undefined, 'hidden single-tool cluster saved hint must not be removed');
+});
+
+test('slim descriptions sub-view scores savings in estimated tokens and flags negative token savings', async () => {
+  const enOrigLong = 'a'.repeat(1000); // ~300 tok
+  const enOrigShort = 'b'.repeat(400); // ~120 tok
+  const zhSlimGood = '测'.repeat(300); // ~180 tok (saves 40% tokens, not 70% chars)
+  const zhSlimWorse = '试'.repeat(250); // ~150 tok (+25% tokens despite fewer chars)
+  const rows = [
+    {
+      name: 'tool_good',
+      chars: 1200,
+      tokens: 360,
+      description: enOrigLong,
+      descriptionChars: 1000,
+      descriptionTokens: 300,
+      state: 'slim',
+      configured: true,
+      upstream: false,
+      reserved: false,
+      exempt: false,
+      stale: false,
+      active: false,
+      slimEligible: true,
+      slimStatus: 'ready',
+      slimChars: 300,
+      slimSavedChars: 700,
+      slimTokens: 180,
+      slimSavedTokens: 120,
+      rate: 0.5,
+      visibleSessions: 2,
+      callSessions: 1,
+    },
+    {
+      name: 'tool_worse',
+      chars: 600,
+      tokens: 180,
+      description: enOrigShort,
+      descriptionChars: 400,
+      descriptionTokens: 120,
+      state: 'slim',
+      configured: true,
+      upstream: false,
+      reserved: false,
+      exempt: false,
+      stale: false,
+      active: false,
+      slimEligible: true,
+      slimStatus: 'ready',
+      slimChars: 250,
+      slimSavedChars: 150,
+      slimTokens: 150,
+      slimSavedTokens: -30,
+      rate: 0.5,
+      visibleSessions: 2,
+      callSessions: 1,
+    },
+  ];
+  const state = {
+    profile: { policyPath: '/tmp/tool-governance.json', configExists: true },
+    scan: { scanned: true, toolCount: 2, totalChars: 1800, totalTokens: 540, sessions: 2 },
+    slim: {
+      maxLength: 400,
+      minLength: 80,
+      maxLengthCap: 1200,
+      recommendMinDesc: 600,
+      exists: true,
+      corrupt: false,
+      warnings: [],
+      entries: {
+        tool_good: { description: zhSlimGood, sourceHash: '0'.repeat(64) },
+        tool_worse: { description: zhSlimWorse, sourceHash: '0'.repeat(64) },
+      },
+      draft: { enabled: false, reason: 'test', options: { groups: [] } },
+    },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      catalog: { text: '', chars: 0, tokens: 0 },
+      metrics: { toolCount: 2, totalChars: 1800, residentChars: 950, totalTokens: 540, residentTokens: 450, netSaving: 0.167 },
+    }],
+  };
+  const element = await renderPanel(state, [
+    tree => {
+      const tab = collect(tree, node => node.props?.role === 'tab' && textOf(node).includes('精简描述'))[0];
+      if (tab === undefined) return false;
+      tab.props.onClick();
+      return true;
+    },
+    tree => {
+      const filter = collect(tree, node => node.type === 'select' && node.props?.['aria-label'] === '按精简状态筛选')[0];
+      if (filter === undefined) return false;
+      filter.props.onChange({ target: { value: 'all' } });
+      return true;
+    },
+  ]);
+
+  const goodRow = collect(element, node => node.props?.['data-slim-row'] === 'tool_good')[0];
+  const worseRow = collect(element, node => node.props?.['data-slim-row'] === 'tool_worse')[0];
+  assert.ok(goodRow !== undefined && worseRow !== undefined);
+  assert.ok(textOf(goodRow).includes('180 · 省40%'), 'English->Chinese slimming reports 40% token saving without ~ or tok');
+  assert.ok(textOf(worseRow).includes('150 · 增25%'), 'shorter Chinese text that increases tokens is flagged as +25%');
+});
+
+test('scan.js estimateTokens and describeTools compute real text-based token estimates', async () => {
+  const { describeTools, definitionTokens, estimateTokens } = await import('../src/core/scan.js');
+  assert.equal(estimateTokens('a'.repeat(100)), 30);
+  assert.equal(estimateTokens('中'.repeat(100)), 60);
+  const enDef = { name: 'read_file', description: 'Read a file from disk.', parameters: { type: 'object', properties: {} } };
+  const zhDef = { name: 'read_file', description: '从磁盘读取指定路径的文件内容。', parameters: { type: 'object', properties: {} } };
+  const { tools } = describeTools([enDef]);
+  assert.equal(tools[0].tokens, definitionTokens(enDef));
+  assert.ok(definitionTokens(zhDef) > 0 && definitionTokens(enDef) > 0);
+});
+
+test('slim sub-view shows empty-state CTA when no tools are set to slim, and token metrics carry instant data-tg-tip popovers', async () => {
+  const rows = [
+    { name: 'read_file', chars: 1800, tokens: 540, description: 'Read file', descriptionChars: 900, descriptionTokens: 270, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
+  ];
+  const state = {
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-15T00:00:00Z' },
+    scan: { scanned: true, toolCount: 1, totalChars: 1800, totalTokens: 540, sessions: 2 },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: {}, staleNames: [], warnings: [] },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode: 'governance',
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: [],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [{ id: 'core', name: '核心', builtin: true, tools: rows }],
+      catalog: { text: '', chars: 0, tokens: 0 },
+      metrics: { toolCount: 1, totalChars: 1800, residentChars: 1800, totalTokens: 540, residentTokens: 540, netSaving: 0 },
+    }],
+  };
+
+  const element = await renderPanel(state, [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (slimTab === undefined) return false;
+      assert.ok(textOf(slimTab).includes('精简描述（0）'), 'slim tab count reflects only tools set to slim');
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      assert.equal(collect(slimPane, node => node.props?.['data-slim-row'] !== undefined).length, 0);
+      assert.ok(textOf(slimPane).includes('当前策略草稿中尚未选择「精简」工具'));
+      const jumpBtn = collect(slimPane, node => node.type === 'button' && textOf(node) === '前往工具列表 →')[0];
+      assert.ok(jumpBtn !== undefined);
+      jumpBtn.props.onClick();
+      return true;
+    },
+  ]);
+
+  const toolsTab = collect(element, node => node.props?.id === 'dsh-tg-tab-policy')[0];
+  assert.equal(toolsTab?.props?.['aria-selected'], true, 'empty-state button jumps back to Tool list');
+  const tipNodes = collect(element, node => typeof node.props?.['data-tg-tip'] === 'string' && node.props['data-tg-tip'].includes('0.3'));
+  assert.ok(tipNodes.length >= 3, 'token metric headers, strip, and cells expose instant data-tg-tip popovers');
+  const tokensHeader = collect(element, node => node.props?.['data-tg-tip']?.startsWith('工具定义估算 tokens'))[0];
+  assert.ok(tokensHeader !== undefined, 'tool-list Tokens header keeps its data-tg-tip hint');
+  assert.equal(
+    collect(element, node => node.props?.['data-tg-tip'] !== undefined && node.props?.title !== undefined).length,
+    0,
+    'styled data-tg-tip popovers never coexist with the native title tooltip',
+  );
 });

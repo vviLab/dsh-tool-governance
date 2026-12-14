@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架规格（见 `docs/product-specs/v2.5-draft-language-option.md`）并将常驻原因说明改为悬停即时浮窗；2026-12-10 完成目录与 `tg_load_tools` 提示词正交去重、双语退订与调用卡片标题及零折叠空挂抑制。所有条款均与本仓库当前源码（`src/`）及 359 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架规格（见 `docs/product-specs/v2.5-draft-language-option.md`）并将常驻原因说明改为悬停即时浮窗；2026-12-10 完成目录与 `tg_load_tools` 提示词正交去重、双语退订与调用卡片标题及零折叠空挂抑制；2026-12-15 完成全站估算 tokens 统一口径、fixed 浮层提示与使用率并集口径修复，以及多 Agent 热重载防僵尸卸载与 `tg_load_tools` 解锁后真实可见性校验修复（见 `docs/handoffs/2026-12-15-hmr-zombie-teardown-and-loader-verify.md`）。所有条款均与本仓库当前源码（`src/`）及 382 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -40,7 +40,7 @@
 
 ### 2.3 `tg_load_tools` 装载器与静态段撤回
 
-- **展开与按需挂载契约**：仅当当前 Preset 存在可加载的折叠工具（或同会话内已进入模型步/恢复过历史装载）时挂载 `tg_load_tools`，零折叠工具时不空挂注册；`names` 单批上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L13]，单项名称/簇标识长度上限 `MAX_NAME_LENGTH = 128`（超长项以 `reason: 'invalid'` 拒绝，不进入相似名扫描）[src/core/policy.js#L23]，`clusters` 整簇展开豁免上限；合法项部分成功装载，未知项附带最多 3 条相似名建议 `suggestions`，全成功时 `available: []` [src/core/policy.js#L455-L600]。
+- **展开与按需挂载契约**：仅当当前 Preset 存在可加载的折叠工具（或同会话内已进入模型步/恢复过历史装载）时挂载 `tg_load_tools`，零折叠工具时不空挂注册；`names` 单批上限 `MAX_LOAD_BATCH = 20` [src/core/policy.js#L13]，单项名称/簇标识长度上限 `MAX_NAME_LENGTH = 128`（超长项以 `reason: 'invalid'` 拒绝，不进入相似名扫描）[src/core/policy.js#L23]，`clusters` 整簇展开豁免上限；合法项部分成功装载，未知项附带最多 3 条相似名建议 `suggestions`，全成功时 `available: []` [src/core/policy.js#L455-L600]。当宿主可校验实时可见集（原生视图或暴露 `tools.visible()` 的 PTC 宿主）时，`tg_load_tools` 在重新施加掩码后校验目标是否真正进入 Agent 可见视图：被外部 `restrict()` 隐藏或上游撤回的目标会从 `loaded` 回滚、升级为 `upstreamHidden` 并以 `reason: 'failed'` 拒绝（支持同批其余可见项部分成功）；此前已解锁但后续不再暴露的工具亦以 `reason: 'failed'` 拒绝，不再谎报 `alreadyLoaded`（`createLoaderTool()` / `expandLoadRequest()` / `readLiveVisible()`）。
 - **静态段撤回与首次指南回执**：分组任一成员落入 `disabled ∪ deferred`，或工具定义的 `guidance.section` 指向被折叠工具的共享段，即以空文本撤回对应 `tool:*`（含 `tool:schedule`）与 MCP 服务器段 `mcp:<server>:tools` 静态段且解锁后不恢复 [src/core/policy.js#L569-L606]；原文指南在施加 `deny` 之前直接从工具定义捕获（宿主对已拒绝的工具返回空 `guidance`，不能在撤段后再取），同会话首次解锁该组工具时随 `tool_result.guidance` 一次性带回，掩码施加失败时回滚并不标记已投递 [src/core/loader-tool.js#L64-L163] [src/index.js#L248-L292]。
 
 ### 2.4 子代理分级与会话恢复
@@ -56,8 +56,10 @@
 - **状态列语义**：状态列只渲染配置事实徽标 ——「豁免」（注册在 agent 自有层，不受本插件治理）、「自管」（上游自管，由宿主按技能/状态放行，不受按需折叠治理）与「保护」（同类加载器由插件保护常驻，避免折叠后自锁死）。面板是 Preset 级配置面，不提供会话维度信息，因此不显示任何运行态徽标；判断单个会话是否已解锁须以该会话的请求头 / 上下文为准。失效配置（注册表中已不存在的名字）由顶部「清理失效（N）」按钮与计数体现，行级不再标注。
 - **界面语言（v2.4.0）**：以中文源码为键、经宿主 `locale` 服务注册中英双语字典；`apply()` 用能力探测读取 `ctx.get('locale')` 而非写入 `inject`，宿主无该服务时面板照常挂载并显示中文。所有标签表必须在渲染时求值——在模块加载期求值会冻结成中文（v2.4.0 曾因此让英文界面的下拉、徽标与预设名停在中文）。
 - **窄屏适配（v2.4.0）**：面板根建立 `container-type: inline-size`，按**面板宽度**而非视口宽度分 560px / 440px 两档；窄屏不隐藏关键数字，440px 档整行堆叠且表头收成单行可换行标签带。
-- **键盘与无障碍（v2.4.0）**：页签支持 ←/→/Home/End 的 roving tabindex，两层 tablist 均带 `id` / `aria-controls` / `tabIndex` 与对应 `role="tabpanel"`；消息条按语气输出 `role="alert"` / `role="status"`；「更多」菜单打开即聚焦首项、Escape 关闭并归还焦点。
-- **统计口径（v2.4.0）**：配置页与统计页对同一份草稿必须给出同一个节省率——被屏蔽的上游自管工具计为本层取得的节省，两处聚合函数共用同一分母规则；字符预算构成条各分段之和恒等于其分母，目录开销不计入比例条而计入「真实净节省」。`preset-only` 下屏蔽集合只由 `presetOnlyBlocked()` 派生一次（`presetOnlyProjection()` 逐行带 `blocked`），计数与统计页徽标共用这份投影；保留的上游自管行进「内置自管」条带，不得只加字符不加项数。
+- **键盘与无障碍（v2.4.0）**：页签支持 ←/→/Home/End 的 roving tabindex，两层 tablist 均带 `id` / `aria-controls` / `tabIndex` 与对应 `role="tabpanel"`；消息条按语气输出 `role="alert"` / `role="status"`；「更多」菜单打开即聚焦首项、Escape 关闭并归还焦点。估算口径等说明浮窗仅在鼠标悬停或可聚焦控件的 `focus-visible` 时显示；静态指标文本不额外加入 Tab 序列，读屏以可见标签文字为主要信息，`title` 与 `data-tg-tip` 不重复输出同一说明。带 `data-tg-tip` 的说明由挂载到 `body` 的 `position:fixed` 浮层呈现，不因所在滚动/裁剪容器而截断；浮层始终限制在视口内，空间不足时翻转方向；提示可见期间触发元素的 `data-tg-tip` 文案变化会同步更新；触发元素被移除后，在下一次布局或指针事件时隐藏，滚动/缩放不会把零尺寸提示留在视口角落。
+- **统计口径（v2.4.0；估算 tokens 统一口径与精简子视图收敛）**：全站工具列表、精简描述、按需目录、数据统计与向导的体积与节省展示统一以估算 tokens 为主口径（`estimateTokens()` 按 ASCII 0.3 / 非 ASCII 0.6 tok/char 对实际序列化定义与文案估算；可见数字省略 `~` 与 `tok` 单位，估算说明与对应字符数通过即时悬浮浮窗 `[data-tg-tip]` 或原生 `title` 呈现，同一元素不得同时具备两者，存在 `data-tg-tip` 时由它接管提示，编辑硬上限校验继续使用字符数）；精简描述子视图仅展示当前策略草稿中选为「精简」的工具（未选时提供空状态跳转，允许暴露字数变短但估算 tokens 反增的负优化）。配置页与统计页对同一份草稿必须给出同一个节省率——被屏蔽的上游自管工具计为本层取得的节省，两处聚合函数共用同一分母规则；估算 Token 预算构成条各分段之和恒等于其分母，目录开销不计入比例条而计入「真实净节省」。`preset-only` 下屏蔽集合只由 `presetOnlyBlocked()` 派生一次（`presetOnlyProjection()` 逐行带 `blocked`），计数与统计页徽标共用这份投影；保留的上游自管行进「内置自管」条带，不得只加体积不加项数。工具使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数；调用本身证明该会话可用该工具，因此使用率不超过 100%，簇内均值与 Top 10 同用此口径并经防御性夹紧；旧数据或异常频率表中的非数值会话计数按 0 处理，不输出 `NaN%`。
+
+- **估算 Token 口径边界（2026-12-15 核实）**：`estimateTokens()` 采用的 0.3 / 0.6 tok/char 近似 DeepSeek 官方[《Token 用量计算》](https://api-docs.deepseek.com/zh-cn/quick_start/token_usage/)的按字符平均换算（英文字符约 0.3、中文字符约 0.6；当前实现按 ASCII / 非 ASCII 区分）；官方同时说明不同模型分词不同，实际用量以模型返回的 `usage` 为准。该估算仅用于界面预算、节省率与相对比较，不作为精确计费或上下文硬上限依据；工具定义按 `name`、`description`、`parameters` 的序列化 JSON 估算，未计入每个工具的特殊 token 与外层包装，JSON 标点、英文键名与短词可能使实际值高于估算；旧数据缺 `tokens` 时界面按字符数 × 0.33 回退，中文可能进一步低估。
 
 **规格结论**：所有 UI 交互均在草稿态实时计算指标，仅在用户显式点击保存或完成向导后通过鉴权 API 原子落盘。
 
@@ -80,13 +82,14 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 365 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 382 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 
 **缺陷修复登记**：
 - A09 原「native 读请求头即记为已装载」会把仅出现在请求头里的工具误记为已装载，并连带点亮面板「已加载」徽标；现已拆分为 `pinned`（保持暴露）与 `loaded`（真实解锁），面板不再显示运行态徽标。实现记录与验收口径见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
 - Preset 级 `upstream` 原对同 Preset 下所有活动 Agent（含子代理）的 `state.upstream` 取并集，导致开启 `subagents: "all"` 时带 `toolFilter` 的子代理会把主会话可见工具（如 `browser_*`）在设为 `deferred` 保存后误标为「自管」，且 Agent 级门控在 `resident` 态下漏报；现已改为在 `state.upstreamHidden` 独立记录观测结果，并经 `presetUpstreamSet()` 仅对受治理主 Agent 取交集。
+- 热重载卸载多 Agent 僵尸重挂载与 `tg_load_tools` 虚假成功修复（2026-12-15）：原 `src/index.js` 将 Agent 清理 `ctx.effect` 注册在 `ctx.on('tools/change', onToolsChange)` 之后且缺少 `pluginDisposed` 守卫，Cordis LIFO 逆序销毁多 Agent（如主会话 + 受治理子代理）时触发 `onToolsChange` 把已卸载 Agent 异步重挂载到活着的 `agent.ctx`，导致新旧两套实例掩码/加载器互锁、`tg_load_tools` 返回 `loaded` 后调用报 `UNKNOWN_TOOL`。现已调整卸载 effect 顺序、补齐全路径 `pluginDisposed` / `attachingAgents` 守卫、在 `tg_load_tools` 补齐解锁后可见性实测校验与 `alreadyLoaded` 诚实拒绝，并在宿主提供 `tools.names()` 时以 `scopeKnown` 优先判定延迟工具存活。
 
 ## 4. 排障指引
 
@@ -100,6 +103,7 @@
 | 把工具从常驻改为按需后，存活会话下一轮请求不再带该工具 | 钉住集合在 attach 时冻结：attach 时该工具仍是常驻、不在钉住集合内，配置改为按需后即被折叠 | 属预期：配置变更即时作用于存活会话；请新建会话验证最新策略 |
 | 配置为「按需」或「屏蔽」的工具仍可见、可直接调用 | 工具由第三方预设注册在 Agent 自有层，`restrict()` 只裁剪继承层 [dsh-tools/lib/index.js#L562-L585] | 面板确认该行是否为「豁免」；属平台预期，改用直通或等待上游支持 |
 | Claude Code 会话中 `bash` 描述变成短中文，后续工具描述退回原生 | 旧版治理 `slim` 先于预设注册同名副本，预设注册循环在 `bash` 处抛错中断 [src/index.js#L1630-L1668] [dsh-claude-preset/index.js#L179-L195] | 升级至 v2.3.0+（已落地能力表让权与调度式后置，详见 `docs/product-specs/agent-preset-compatibility.md`） |
+| `tg_load_tools` 报告 `loaded` / `alreadyLoaded` 后调用仍报 `UNKNOWN_TOOL`（或现新版返回 `reason: 'failed'`） | 旧版多 Agent 热重载因 Cordis LIFO 卸载顺序残留僵尸实例致新旧掩码互锁；或存在外部 `restrict({ deny })` / 上游隐藏 | 升级后重启一次 `dsh web` 载入新卸载逻辑；若新版直接返回 `reason: 'failed'`，排查外部插件限制或该工具是否已上游隐藏/卸载 |
 
 ## 附录：测试覆盖索引
 

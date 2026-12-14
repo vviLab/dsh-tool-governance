@@ -9,8 +9,222 @@ window.__ModuleLoader__.load({
   id: 'dsh-tool-governance',
   factory(require) {
     const React = require('react')
-    const h = React.createElement
+    const createElement = React.createElement
+    // `title` renders the browser's native tooltip while `data-tg-tip` renders
+    // the panel's styled CSS tooltip. An element carrying both shows two
+    // tooltips on one hover, so data-tg-tip takes ownership and the native
+    // title is dropped centrally instead of at every call site.
+    const h = (type, props, ...children) => {
+      if (props && typeof props['data-tg-tip'] === 'string' && props['data-tg-tip'].length > 0 && props.title !== undefined) {
+        const { title: _title, ...rest } = props
+        return createElement(type, rest, ...children)
+      }
+      return createElement(type, props, ...children)
+    }
     const { useCallback, useEffect, useMemo, useRef, useState } = React
+
+    const TOOLTIP_LAYER_ID = 'dsh-tg-floating-tip'
+    const TOOLTIP_VIEWPORT_MARGIN = 8
+    const TOOLTIP_GAP = 8
+
+    /**
+     * Position the floating tooltip inside the viewport. `left` and `below`
+     * mirror the tokens the old CSS pseudo-element read from
+     * `data-tg-tip-pos`; without them the bubble sits above and right-aligns
+     * to its trigger.
+     *
+     * @param {{left:number,right:number,top:number,bottom:number}} rect
+     * @param {{width:number,height:number}} tip
+     * @param {{width:number,height:number}} viewport
+     * @param {string} [pos]
+     * @returns {{left:number,top:number}}
+     */
+    function floatingTipPosition(rect, tip, viewport, pos = '') {
+      const tokens = String(pos).split(/\s+/)
+      const alignLeft = tokens.includes('left')
+      const preferBelow = tokens.includes('below')
+      const maxLeft = viewport.width - tip.width - TOOLTIP_VIEWPORT_MARGIN
+      let left = alignLeft ? rect.left : rect.right - tip.width
+      left = Math.max(TOOLTIP_VIEWPORT_MARGIN, Math.min(left, maxLeft))
+      const above = rect.top - tip.height - TOOLTIP_GAP
+      const below = rect.bottom + TOOLTIP_GAP
+      let top = preferBelow ? below : above
+      if (top + tip.height > viewport.height - TOOLTIP_VIEWPORT_MARGIN) top = above
+      if (top < TOOLTIP_VIEWPORT_MARGIN) top = below
+      top = Math.max(TOOLTIP_VIEWPORT_MARGIN, Math.min(top, viewport.height - tip.height - TOOLTIP_VIEWPORT_MARGIN))
+      return { left: Math.round(left), top: Math.round(top) }
+    }
+
+    let floatingTips = undefined
+    let floatingTipUsers = 0
+
+    function createFloatingTips() {
+      if (typeof document === 'undefined' || document.body === null) return undefined
+      // Drop a node left behind by a module reload so the page ends up with
+      // exactly one visible bubble. Listeners from the old closure are gone
+      // with that closure, so they cannot drive this node.
+      const stale = document.getElementById(TOOLTIP_LAYER_ID)
+      if (stale !== null) stale.remove()
+      const tip = document.createElement('div')
+      tip.id = TOOLTIP_LAYER_ID
+      tip.className = 'dsh-tg-floating-tip'
+      tip.setAttribute('role', 'tooltip')
+      document.body.appendChild(tip)
+
+      let active = null
+      let previousDescribedBy = null
+      let tipObserver = null
+      const stopObserving = () => {
+        if (tipObserver === null) return
+        tipObserver.disconnect()
+        tipObserver = null
+      }
+      const restore = () => {
+        if (active === null) return
+        stopObserving()
+        if (previousDescribedBy === null) active.removeAttribute('aria-describedby')
+        else active.setAttribute('aria-describedby', previousDescribedBy)
+        active = null
+        previousDescribedBy = null
+      }
+      const hide = () => {
+        restore()
+        tip.style.visibility = 'hidden'
+        tip.style.opacity = '0'
+      }
+      const place = () => {
+        if (active === null) return
+        // A filter or refresh can remove the trigger while its tooltip is
+        // open. Without this guard the zero-sized detached rect would pin the
+        // next scroll/resize placement to the viewport's top-left corner.
+        if (!active.isConnected) {
+          hide()
+          return
+        }
+        const rect = active.getBoundingClientRect()
+        if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) {
+          hide()
+          return
+        }
+        const position = floatingTipPosition(
+          rect,
+          { width: tip.offsetWidth, height: tip.offsetHeight },
+          { width: window.innerWidth, height: window.innerHeight },
+          active.getAttribute('data-tg-tip-pos') ?? '',
+        )
+        tip.style.left = `${position.left}px`
+        tip.style.top = `${position.top}px`
+      }
+      const show = trigger => {
+        if (trigger === active) {
+          place()
+          return
+        }
+        restore()
+        const text = trigger.getAttribute('data-tg-tip')
+        if (typeof text !== 'string' || text.length === 0) return
+        active = trigger
+        previousDescribedBy = trigger.getAttribute('aria-describedby')
+        const ids = (previousDescribedBy ?? '').split(/\s+/).filter(Boolean)
+        if (!ids.includes(tip.id)) trigger.setAttribute('aria-describedby', [...ids, tip.id].join(' '))
+        tip.textContent = text
+        tip.style.visibility = 'visible'
+        tip.style.opacity = '1'
+        if (typeof MutationObserver === 'function') {
+          tipObserver = new MutationObserver(() => {
+            if (active === null) return
+            const nextText = active.getAttribute('data-tg-tip')
+            if (typeof nextText !== 'string' || nextText.length === 0) {
+              hide()
+              return
+            }
+            tip.textContent = nextText
+            place()
+          })
+          tipObserver.observe(trigger, { attributes: true, attributeFilter: ['data-tg-tip'] })
+        }
+        place()
+      }
+      const triggerOf = target => {
+        const element = target !== null && typeof target === 'object' && typeof target.closest === 'function'
+          ? target
+          : (target?.parentElement ?? null)
+        const trigger = element?.closest?.('[data-tg-tip]')
+        return trigger && trigger.closest('[data-tg-scope]') !== null ? trigger : null
+      }
+      const onPointerOver = event => {
+        if (active !== null && !active.isConnected) hide()
+        const trigger = triggerOf(event.target)
+        if (trigger !== null) show(trigger)
+      }
+      const onPointerOut = event => {
+        if (active === null) return
+        const next = event.relatedTarget ?? null
+        if (next !== null && typeof next.nodeType === 'number' && active.contains(next)) return
+        hide()
+      }
+      const onFocusIn = event => {
+        const trigger = triggerOf(event.target)
+        if (trigger === null) return
+        let visible = true
+        try {
+          visible = typeof trigger.matches !== 'function' || trigger.matches(':focus-visible')
+        } catch {
+          visible = true
+        }
+        if (visible) show(trigger)
+      }
+      const onFocusOut = event => {
+        if (active !== null && event.target === active) hide()
+      }
+      const onViewportChange = () => {
+        if (active !== null) place()
+      }
+      document.addEventListener('pointerover', onPointerOver, true)
+      document.addEventListener('pointerout', onPointerOut, true)
+      document.addEventListener('focusin', onFocusIn, true)
+      document.addEventListener('focusout', onFocusOut, true)
+      window.addEventListener('scroll', onViewportChange, true)
+      window.addEventListener('resize', onViewportChange)
+      return {
+        cleanup() {
+          hide()
+          document.removeEventListener('pointerover', onPointerOver, true)
+          document.removeEventListener('pointerout', onPointerOut, true)
+          document.removeEventListener('focusin', onFocusIn, true)
+          document.removeEventListener('focusout', onFocusOut, true)
+          window.removeEventListener('scroll', onViewportChange, true)
+          window.removeEventListener('resize', onViewportChange)
+          tip.remove()
+        },
+      }
+    }
+
+    function installFloatingTips() {
+      if (floatingTips === undefined) {
+        floatingTips = createFloatingTips()
+        if (floatingTips === undefined) return undefined
+      }
+      floatingTipUsers += 1
+      let disposed = false
+      return {
+        dispose() {
+          if (disposed) return
+          disposed = true
+          floatingTipUsers = Math.max(0, floatingTipUsers - 1)
+          if (floatingTipUsers > 0) return
+          floatingTips?.cleanup()
+          floatingTips = undefined
+        },
+      }
+    }
+
+    function useFloatingTips() {
+      useEffect(() => {
+        const layer = installFloatingTips()
+        return () => layer?.dispose()
+      }, [])
+    }
 
     const API = '/api/plugins/tool-governance'
     const SECTION_ID = 'tool-governance'
@@ -125,10 +339,14 @@ window.__ModuleLoader__.load({
       "已将「{p0}」的草稿改为「{p1}」；返回「策略」保存后生效。": "\"{p0}\" is now drafted as \"{p1}\"; go back to Policy and save to apply it.",
       "（预计 {p0}{p1}% / {p2}）": "(estimated {p0}{p1}% / {p2})",
       "当前草稿指标": "Current draft metrics",
+      "~{p0} tok": "~{p0} tok",
+      "（{p0} 字）": " ({p0} chars)",
       "{p0}字": "{p0} chars",
       "· 节省": " · saved",
       "{p0} / {p1} 项": "{p0} / {p1} tools",
       "（含精简 {p0}）": "(including {p0} slim)",
+      "· 精简省 {p0}": " · slim saves {p0}",
+      "· 精简省 ~{p0} tok": " · slim saves ~{p0} tok",
       "· 精简省 {p0}字": " · slim saves {p0} chars",
       "· 按需": " · on demand",
       "· 禁用": " · blocked",
@@ -152,9 +370,12 @@ window.__ModuleLoader__.load({
       "从配置中移除已卸载插件残留的失效条目：{p0}": "Remove stale entries left over from uninstalled plugins: {p0}",
       "工具名；右侧标签标注豁免 / 自管": "Tool name; the badges to the right mark exempt / preset-managed tools",
       "工具": "Tool",
+      "Tokens": "Tokens",
+      "工具定义估算 tokens（英文 0.3 / 中文 0.6 tok/字）：常驻时计入首轮上下文，数值越大越占预算": "Estimated tool definition tokens (0.3 ASCII / 0.6 non-ASCII tok/char): charged to the first turn while resident, so larger numbers cost more budget",
+      "估算 tokens": "Est. tokens",
       "工具定义字符数：常驻时计入首轮上下文，数值越大越占预算": "Tool definition size: charged to the first turn while resident, so larger numbers cost more budget",
       "字符": "Chars",
-      "使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见该工具的会话数；悬停行内数字可看具体样本": "Usage rate = sampled sessions that called this tool ÷ sampled sessions where it was visible; hover a number to see the sample",
+      "使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数；悬停行内数字可看具体样本": "Usage rate = sampled sessions that called this tool ÷ sampled sessions where it was visible or called; hover a number to see the sample",
       "使用率": "Usage",
       "豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行": "Exempt: registered on the agent's own layer, outside this plugin's governance. Managed: upstream-managed, released by the host per skill or state",
       "状态": "State",
@@ -187,12 +408,18 @@ window.__ModuleLoader__.load({
       "已保存配置对该工具不生效，当前会话实际常驻": "The saved configuration does not apply to this tool; the current session keeps it resident",
       "上游原描述已变更，已回退原版": "The upstream description changed, so the original is back in force",
       "精简已陈旧": "Slim copy is stale",
+      "顶层描述约 {p0} tok（{p1} 字，≥ {p2}），可前往「精简描述」优化": "Top-level description is ~{p0} tok ({p1} chars, ≥ {p2}); consider trimming it under Slim descriptions",
       "顶层描述 {p0} 字（≥ {p1}），可前往「精简描述」优化": "Top-level description is {p0} chars (≥ {p1}); consider trimming it under Slim descriptions",
+      "精简后约 {p0} tok（原约 {p1} tok，{p2}；字符数 {p3} / 原 {p4}）": "After slimming: ~{p0} tok (was ~{p1} tok, {p2}; {p3} / {p4} chars)",
+      "工具定义约 {p0} tok（{p1} 字符；常驻时计入首轮上下文，按英文 0.3 / 中文 0.6 tok/字估算）": "Tool definition ~{p0} tok ({p1} chars; charged to the first turn while resident, estimated at 0.3 ASCII / 0.6 non-ASCII tok/char)",
+      "工具定义估算 {p0} tokens": "Tool definition ~{p0} tokens",
+      "省约 {p0} tok": "saves ~{p0} tok",
+      "增约 {p0} tok": "adds ~{p0} tok",
       "精简后字符数：{p0}（原文 {p1}，省 {p2}）": "After slimming: {p0} chars (was {p1}, saving {p2})",
       "工具定义字符数：{p0}（本工具定义原文的长度，常驻时计入首轮上下文）": "Tool definition size: {p0} (the length of this definition; charged to the first turn while resident)",
       "工具定义字符数 {p0}": "Tool definition size {p0}",
       "使用率：采样窗口内该工具未出现过，暂无可比数据": "Usage: this tool never appeared in the sampling window, so there is nothing to compare",
-      "使用率：{p0}（{p1}/{p2} 个采样会话调用过该工具）": "Usage: {p0} ({p1}/{p2} sampled sessions called this tool)",
+      "使用率：{p0}（{p1} 个会话调用过 / {p2} 个会话可见或调用过）": "Usage: {p0} ({p1} sessions called / {p2} sessions visible or called)",
       "使用率 {p0}": "Usage {p0}",
       "保留项": "Kept",
       "{p0} 策略（{p1}，不可修改）": "{p0} strategy ({p1}, read-only)",
@@ -252,8 +479,12 @@ window.__ModuleLoader__.load({
       "保存文案并生效策略": "Save copy and apply the policy",
       "精简描述预览（点击行展开编辑）": "Slim description preview (click a row to edit)",
       "精简描述预览": "Slim description",
+      "Tokens / 节省": "Tokens / saved",
+      "估算 tokens / 节省": "Est. tokens / saved",
       "字数 / 节省": "Chars / saved",
       "操作": "Actions",
+      "当前策略草稿中尚未选择「精简」工具；可在「工具列表」中将常驻长描述工具切为「精简」后在此编写或 AI 起草。": "No tool is set to Slim in the current policy draft. Switch resident tools with long descriptions to Slim under Tool list first, then write or AI-draft copy here.",
+      "前往工具列表 →": "Go to Tool list →",
       "没有匹配「{p0}」的精简工具。": "No slimmable tool matches \"{p0}\".",
       "当前策略草稿中没有待补文案的「精简」工具（筛选：{p0}，{p1} 项）。": "The policy draft has no Slim tool awaiting copy (filter: {p0}, {p1} tools).",
       "已就绪": "Ready",
@@ -262,14 +493,27 @@ window.__ModuleLoader__.load({
       "策略草稿待精简": "Policy draft needs slim copy",
       "暂无精简文案，点击展开编写或 AI 起草": "No slim copy yet; expand to write it or draft with AI",
       "暂无精简文案，点击展开编写或 AI 起草…": "No slim copy yet; expand to write it or draft with AI…",
+      "{p0}{p1}": "{p0}{p1}",
+      "原 {p0}": "was {p0}",
+      "~{p0} tok{p1}": "~{p0} tok{p1}",
+      "原 ~{p0} tok": "was ~{p0} tok",
+      "精简后约 {p0} tok（{p1} 字）；原顶层描述约 {p2} tok（{p3} 字）": "After slimming: ~{p0} tok ({p1} chars); original top-level description: ~{p2} tok ({p3} chars)",
+      "原顶层描述约 {p0} tok（{p1} 字）": "Original top-level description: ~{p0} tok ({p1} chars)",
+      "字数变短但估算 tokens 反增（中文密度高于英文），建议改用更精炼的英文或进一步压缩": "Shorter in characters but higher in estimated tokens (non-ASCII is denser per char than ASCII); consider tighter English or further trimming",
       "{p0}字{p1}": "{p0} chars{p1}",
       "原 {p0}字": "was {p0} chars",
       "AI 起草": "AI draft",
       "{p0} {p1} 精简描述": "{p0} {p1} slim description",
       "收起": "Collapse",
       "编辑": "Edit",
+      "原顶层描述 {p0}（{p1} 字 · 上限 {p2} 字符）": "Original top-level description: {p0} ({p1} chars · limit {p2} chars)",
+      "原顶层描述约 {p0} tok（{p1} 字 · 上限 {p2} 字符）": "Original top-level description: ~{p0} tok ({p1} chars · limit {p2} chars)",
       "原顶层描述 {p0} 字（上限 {p1} 字符）": "Original top-level description: {p0} chars (limit {p1})",
       "{p0} / {p1} 字符": "{p0} / {p1} chars",
+      "· {p0}（省 {p1}%）": " · {p0} (-{p1}%)",
+      "· {p0}（增 {p1}%，未省 token）": " · {p0} (+{p1}%, no token saving)",
+      "· 约 {p0} tok（省 {p1}%）": " · ~{p0} tok (-{p1}%)",
+      "· 约 {p0} tok（增 {p1}%，未省 token）": " · ~{p0} tok (+{p1}%, no token saving)",
       "· 省 {p0} 字（{p1}%）": " · saves {p0} chars ({p1}%)",
       "{p0} 精简描述": "{p0} slim description",
       "手动输入或点击「AI 起草」生成精简描述（上限 {p0} 字符）…": "Type it, or click AI draft to generate a slim description (limit {p0} characters)…",
@@ -300,6 +544,8 @@ window.__ModuleLoader__.load({
       "Agent 预设": "Agent preset",
       "模式": "Mode",
       "常驻工具数": "Resident tools",
+      "常驻 Tokens": "Resident tokens",
+      "常驻 tokens": "Resident tokens",
       "常驻字符": "Resident chars",
       "目录开销": "Catalog cost",
       "真实净节省": "True net saving",
@@ -310,12 +556,15 @@ window.__ModuleLoader__.load({
       "含未保存草稿": "Has an unsaved draft",
       "分析 {p0}": "Analyze {p0}",
       "分析": "Analyze",
+      "「真实净节省」按估算 tokens 计算，已扣除按需披露静态目录自身开销（英文 0.3 / 中文 0.6 tok/字，仅供参考）；直通模式预设也可点「分析」查看其潜在可折叠的大工具。": "True net saving is calculated in estimated tokens and already subtracts the catalog's own overhead (0.3 ASCII / 0.6 non-ASCII tok/char, for reference only); a passthrough preset can still be analyzed to see which large tools could be folded.",
       "「真实净节省」已扣除按需披露静态目录自身的字符开销；直通模式预设也可点「分析」查看其潜在可折叠的大工具。": "True net saving already subtracts the catalog's own character cost; a passthrough preset can still be analyzed to see which large tools could be folded.",
       "该预设已失效，无法统计。": "This preset is no longer registered, so it cannot be analyzed.",
       "其他": "Other",
       "优化诊断建议": "Optimization suggestions",
       "该模式只保留预设自带工具与白名单，没有可调的三态；如需精细裁剪，可切到「治理」模式。": "This mode keeps only the preset's own tools and the allow list, so there is no per-tool state; switch to Governance for finer control.",
       "当前未检出明显的大体积低频常驻项或高频折叠项。": "No obviously oversized low-frequency resident tool or frequently folded tool was detected.",
+      "定义 {p0}（{p1} 字符）· 使用率仅 {p2} · 当前常驻": "{p0} ({p1} chars) · usage only {p2} · currently resident",
+      "定义约 {p0} tok（{p1} 字符）· 使用率仅 {p2} · 当前常驻": "~{p0} tok ({p1} chars) · usage only {p2} · currently resident",
       "定义 {p0} 字符 · 使用率仅 {p1} · 当前常驻": "{p0} chars of definition · usage only {p1} · currently resident",
       "切为按需": "Make on demand",
       "开启治理模式": "Enable governance",
@@ -323,12 +572,17 @@ window.__ModuleLoader__.load({
       "切为常驻": "Make resident",
       "内置自管": "Built-in, host-managed",
       "当前图表基于「策略」中的未保存草稿实时计算；返回策略页可保存或撤销。": "These charts use the unsaved policy draft; go back to Policy to save or discard it.",
+      "常驻 Tokens（{p0} / {p1} 项）": "Resident tokens ({p0} / {p1} tools)",
+      "常驻估算 tokens（{p0} / {p1} 项）": "Resident est. tokens ({p0} / {p1} tools)",
       "常驻定义字符（{p0} / {p1} 项）": "Resident definition chars ({p0} / {p1} tools)",
       "按需目录开销": "On-demand catalog cost",
+      "分母为可治理估算 tokens（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪": "The denominator is governable estimated tokens (resident + saved + on demand + blocked) and excludes host-managed built-ins, which this plugin cannot crop",
       "分母为可治理字符（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪": "The denominator is governable characters (resident + saved + on demand + blocked) and excludes host-managed built-ins, which this plugin cannot crop",
       "真实净节省（扣目录，不含内置自管）": "True net saving (after catalog cost, excluding host-managed built-ins)",
       "{p0} 项": "{p0} tools",
       "内置自管 · {p0}": "Host-managed built-ins · {p0}",
+      "Token 预算构成（全量 {p0} = 可治理 {p1} + 内置自管 {p2}）": "Token budget (total {p0} = governable {p1} + host-managed built-ins {p2})",
+      "估算 Token 预算构成（全量 ~{p0} = 可治理 ~{p1} + 内置自管 ~{p2}）": "Estimated token budget (total ~{p0} = governable ~{p1} + host-managed built-ins ~{p2})",
       "字符预算构成（全量 {p0} 字符 = 可治理 {p1} + 内置自管 {p2}）": "Character budget (total {p0} = governable {p1} + host-managed built-ins {p2})",
       "精简省下 {p0}": "Slim saves {p0}",
       "常驻、精简省下、按需折叠、禁用与内置自管占比条": "Share of resident, slim savings, folded on demand, blocked and host-managed built-ins",
@@ -338,12 +592,19 @@ window.__ModuleLoader__.load({
       "禁用 {p0}": "Blocked {p0}",
       "内置自管 {p0}": "Host-managed built-ins {p0}",
       "按需已折叠 {p0}": "Folded on demand {p0}",
+      "按需目录的 {p0}（{p1} 字符）不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。": "The catalog's {p0} ({p1} chars) is not part of this ratio: it is charged as extra overhead and already subtracted from the true net saving. The number counts the saved catalog text and follows the new on-demand set once the policy is saved.",
+      "按需目录的约 {p0} tok（{p1} 字符）不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。": "The catalog's ~{p0} tok ({p1} chars) are not part of this ratio: they are charged as extra overhead and already subtracted from the true net saving. The number counts the saved catalog text and follows the new on-demand set once the policy is saved.",
       "按需目录的 {p0} 字符不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。": "The catalog's {p0} characters are not part of this ratio: they are charged as extra overhead and already subtracted from the true net saving. The number counts the saved catalog text and follows the new on-demand set once the policy is saved.",
       "该模式不生成按需目录，目录开销为零。": "This mode builds no catalog, so the catalog cost is zero.",
       "按工具簇分布": "Distribution by cluster",
       "工具数": "Tools",
+      "总 Tokens": "Total tokens",
+      "总 tokens": "Total tokens",
       "总字符": "Total chars",
       "均使用率": "Average usage",
+      "均使用率 = 该工具簇内各工具使用率的算术平均值；单个工具的使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数": "Average usage = arithmetic mean of each tool's usage rate in this cluster; a tool's usage rate = sampled sessions that called it ÷ sampled sessions where it was visible or called",
+      "Top 10 最占 Tokens 工具": "Top 10 largest tools (tokens)",
+      "Top 10 最占 tokens 工具": "Top 10 largest tools (est. tokens)",
       "Top 10 最占字符工具": "Top 10 largest tools",
       "字符数": "Chars",
       "当前态": "Current state",
@@ -363,11 +624,15 @@ window.__ModuleLoader__.load({
       "个会话": " sessions",
       "重扫中…": "Rescanning…",
       "重新扫描": "Rescan",
+      "首轮 Tokens": "First-turn tokens",
+      "首轮 tokens": "First-turn tokens",
       "首轮字符": "First-turn chars",
       "命中覆盖": "Overrides used",
       "展开预览将按需折叠的工具（共 {p0} 项）": "Preview the {p0} tools that will be folded on demand",
       "屏蔽其余 {p0} 项全局工具 · 净省 {p1}%": "Block the other {p0} global tools · net saving {p1}%",
       "其余全局工具均由内置自管，本层无需屏蔽": "Every other global tool is host-managed, so this layer blocks nothing",
+      "预计常驻 {p0} · 按需 {p1} 项 · 净省 {p2}%": "Expected resident {p0} · on demand {p1} tools · net saving {p2}%",
+      "预计常驻 ~{p0} tok · 按需 {p1} 项 · 净省 {p2}%": "Expected resident ~{p0} tok · on demand {p1} tools · net saving {p2}%",
       "预计常驻 {p0} 字符 · 按需 {p1} 项 · 净省 {p2}%": "Expected resident {p0} chars · on demand {p1} tools · net saving {p2}%",
       "仅保留预设自带 {p0} · {p1}": "Preset tools only {p0} · {p1}",
       "保持直通（零干预，不裁剪、不注入装载器）": "Stay passthrough (zero intervention: no cropping, no loader)",
@@ -378,10 +643,13 @@ window.__ModuleLoader__.load({
       "已按当前保存策略预填；取消不会改动现有配置。需要恢复出厂保守建议时点「套用保守推荐」。": "Prefilled from the saved policy; cancelling changes nothing. Click Apply conservative recommendation to return to the factory default.",
       "已启用治理": "Governance enabled",
       "个预设 · 预计首轮节省": " presets · expected first-turn saving",
+      "{p0}%（-{p1}）": "{p0}% (-{p1})",
+      "{p0}%（-~{p1} tok）": "{p0}% (-~{p1} tok)",
       "{p0}%（-{p1} 字符）": "{p0}% (-{p1} chars)",
       "套用保守推荐": "Apply conservative recommendation",
       "全部设为直通": "Set all to passthrough",
       "零干预（不写裁剪项）": "Zero intervention (no cropping entries)",
+      "预计常驻 ~{p0} tok · 净省 {p1}%": "Expected resident ~{p0} tok · net saving {p1}%",
       "预计常驻 {p0} · 净省 {p1}%": "Expected resident {p0} · net saving {p1}%",
       "按需目录衔接（零等待生效）": "Catalog hand-off (effective immediately)",
       "内置出厂表 + 规则截断": "Built-in factory table + rule truncation",
@@ -408,6 +676,10 @@ window.__ModuleLoader__.load({
       "下一步：选择初始策略 →": "Next: choose the initial policy →",
       "下一步：确认生效 →": "Next: confirm →",
       "采样自最近 {p0} 个会话": "Sampled from the last {p0} sessions",
+      "{p0} 工具 · {p1}": "{p0} tools · {p1}",
+      "{p0} 工具 · ~{p1} tok": "{p0} tools · ~{p1} tok",
+      "采样自最近 {p0} 个会话 · 全量定义 {p1} 字符 · 按英文 0.3 / 中文 0.6 tok/字估算": "Sampled from last {p0} sessions · {p1} chars total · estimated at 0.3 ASCII / 0.6 non-ASCII tok/char",
+      "{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考": "{p0} chars · estimated at 0.3 tok/char (ASCII) and 0.6 tok/char (non-ASCII); for reference only",
       "{p0} 工具 · {p1}字": "{p0} tools · {p1} chars",
       "刷新中…": "Refreshing…",
       "扫描工具": "Scan tools",
@@ -455,6 +727,8 @@ window.__ModuleLoader__.load({
       "{p0} / {p1} 个可裁剪全局工具": "{p0} / {p1} croppable global tools",
       "屏蔽列表：{p0}。已纳入前缀保留规则并去重；改动对主会话与同预设子代理同时生效。": "Blocked list: {p0}. Prefix allow-list rules are folded in and deduplicated; the change applies to the main session and same-preset subagents together.",
       "直通模式不注册装载器、不改写提示、不裁剪工具；该预设不写入任何工具状态。": "Passthrough registers no loader, rewrites no prompt and crops no tool; this preset stores no tool state.",
+      "当前预计首轮工具定义 {p0}（{p1} 字符）": "The first turn currently carries {p0} ({p1} chars) of tool definitions",
+      "当前预计首轮工具定义约 {p0} tok（{p1} 字符）": "The first turn currently carries ~{p0} tok ({p1} chars) of tool definitions",
       "当前预计首轮工具定义约 {p0} 字符": "The first turn currently carries about {p0} characters of tool definitions",
       "（另含内置自管 {p0} 项）。": " (plus {p0} host-managed built-ins).",
       "在「统计」中查看该预设占用分布 →": "See this preset's breakdown under Statistics →",
@@ -517,6 +791,8 @@ window.__ModuleLoader__.load({
       "模型起草当前不可用：{p0}。手写摘要不受影响。": "Model drafting is unavailable: {p0}. Writing summaries by hand still works.",
       "未发现可选的模型目录，当前沿用已配置的路线；模型选择不可用。": "No selectable model catalog was found, so the configured route stays in use; the model picker is unavailable.",
       "未发现可选的模型目录。": "No selectable model catalog was found.",
+      "目录预览（新会话中模型收到的文本，{p0} · {p1} 字符）": "Catalog preview (the text the model receives in a new session, {p0} · {p1} chars)",
+      "目录预览（新会话中模型收到的文本，约 {p0} tok · {p1} 字符）": "Catalog preview (the text the model receives in a new session, ~{p0} tok · {p1} chars)",
       "目录预览（新会话中模型收到的文本，{p0} 字符）": "Catalog preview (the text the model receives in a new session, {p0} chars)",
       "目录预览显示方式": "Catalog preview format",
       "原文": "Raw text",
@@ -562,6 +838,7 @@ window.__ModuleLoader__.load({
     Object.assign(DICTIONARY_EN, {
       "保护常驻": "Protected residency",
       " · 省{p0}%": " · -{p0}%",
+      " · 增{p0}%": " · +{p0}%",
       "（损坏）": " (broken)",
       "（已失效）": " (stale)",
       "（无）": " (none)",
@@ -581,6 +858,8 @@ window.__ModuleLoader__.load({
       "保存生成语言失败：{p0}": "Saving draft language failed: {p0}",
       "约 {p0} tok": "~{p0} tok",
       "按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考": "Estimated at 0.3 tok/char (ASCII) and 0.6 tok/char (non-ASCII); for reference only",
+      "目录预览（{p0} · {p1} 字）": "Catalog preview ({p0} · {p1} chars)",
+      "目录预览（约 {p0} tok · {p1} 字）": "Catalog preview (~{p0} tok · {p1} chars)",
       "目录预览（{p0} 字 · 约 {p1} tok）": "Catalog preview ({p0} chars · ~{p1} tok)",
     })
 
@@ -792,20 +1071,27 @@ window.__ModuleLoader__.load({
 
     function draftMetrics(rows, tools) {
       let residentChars = 0
+      let residentTokens = 0
       let residentCount = 0
       let slimCount = 0
       let slimSavedChars = 0
+      let slimSavedTokens = 0
       let activeTotalCount = 0
       let totalChars = 0
+      let totalTokens = 0
       let deferredCount = 0
       let disabledCount = 0
       let upstreamCount = 0
       let upstreamChars = 0
+      let upstreamTokens = 0
       let disabledChars = 0
+      let disabledTokens = 0
       let deferredChars = 0
+      let deferredTokens = 0
       for (const row of rows) {
         if (row.stale) continue
         const state = effectiveState(row, tools)
+        const tok = rowTokens(row)
         if (row.upstream === true) {
           // A blocked upstream tool IS a saving this layer achieved, so it joins
           // the governed budget — exactly as `presetStats` counts it. Dropping
@@ -814,10 +1100,13 @@ window.__ModuleLoader__.load({
           if (state === 'disabled') {
             disabledCount += 1
             disabledChars += row.chars
+            disabledTokens += tok
             totalChars += row.chars
+            totalTokens += tok
           } else {
             upstreamCount += 1
             upstreamChars += row.chars
+            upstreamTokens += tok
           }
           continue
         }
@@ -826,38 +1115,57 @@ window.__ModuleLoader__.load({
         if (state === 'deferred') {
           deferredCount += 1
           deferredChars += row.chars
+          deferredTokens += tok
+          totalTokens += tok
         } else if (state === 'disabled') {
           disabledCount += 1
           disabledChars += row.chars
+          disabledTokens += tok
+          totalTokens += tok
         } else {
           residentCount += 1
           const saved = state === 'slim' && row.slimStatus === 'ready' && typeof row.slimSavedChars === 'number'
             ? Math.max(0, row.slimSavedChars)
             : 0
+          const rawSavedTok = state === 'slim' && row.slimStatus === 'ready'
+            ? rowSlimSavedTokens(row)
+            : 0
+          const savedTok = Math.max(0, rawSavedTok)
+          const effTok = Math.max(0, tok - rawSavedTok)
           if (state === 'slim' && row.slimStatus === 'ready') slimCount += 1
           slimSavedChars += saved
+          slimSavedTokens += savedTok
           residentChars += Math.max(0, row.chars - saved)
+          residentTokens += effTok
+          totalTokens += effTok + savedTok
         }
       }
-      const netSaving = totalChars > 0 ? Math.max(0, 1 - residentChars / totalChars) : 0
+      const netSaving = totalTokens > 0 ? Math.max(0, 1 - residentTokens / totalTokens) : 0
       return {
         residentChars,
+        residentTokens,
         residentCount,
         slimCount,
         slimSavedChars,
+        slimSavedTokens,
         activeTotalCount,
         totalChars,
-        // Same name and same meaning as in `presetStats`: governed characters
+        totalTokens,
+        // Same name and same meaning as in `presetStats`: governed footprint
         // plus the upstream-managed ones this layer cannot crop. The config page
         // only reads `netSaving`, but publishing the field keeps the two
         // aggregators interchangeable.
         budgetChars: totalChars + upstreamChars,
+        budgetTokens: totalTokens + upstreamTokens,
         deferredCount,
         deferredChars,
+        deferredTokens,
         disabledCount,
         disabledChars,
+        disabledTokens,
         upstreamCount,
         upstreamChars,
+        upstreamTokens,
         netSaving,
       }
     }
@@ -882,13 +1190,18 @@ window.__ModuleLoader__.load({
       const mode = draft?.mode ?? preset?.mode ?? 'passthrough'
       const rows = preset?.rows ?? []
       let residentChars = 0
+      let residentTokens = 0
       let residentCount = 0
       let slimCount = 0
       let slimSavedChars = 0
+      let slimSavedTokens = 0
       let activeTotalCount = 0
       let deferredChars = 0
+      let deferredTokens = 0
       let disabledChars = 0
+      let disabledTokens = 0
       let upstreamChars = 0
+      let upstreamTokens = 0
       let deferredCount = 0
       let disabledCount = 0
       let upstreamCount = 0
@@ -896,52 +1209,56 @@ window.__ModuleLoader__.load({
       if (mode === 'passthrough') {
         for (const row of rows) {
           if (row.stale) continue
+          const tok = rowTokens(row)
           if (row.upstream) {
             upstreamCount += 1
             upstreamChars += row.chars
+            upstreamTokens += tok
           } else {
             activeTotalCount += 1
             residentCount += 1
             residentChars += row.chars
+            residentTokens += tok
           }
         }
       } else if (mode === 'preset-only') {
         // The blocked set comes from the same function the policy path uses,
-        // so the characters and the item counts describe one population: a
-        // tool that is blocked is counted once, its characters charged once,
+        // so the footprint and the item counts describe one population: a
+        // tool that is blocked is counted once, its footprint charged once,
         // and a tool that stays visible is counted as resident exactly when
-        // the row list would show it as 常驻 (Q2/O2). The previous version
-        // counted blocked upstream rows in `disabledCount` but left every
-        // upstream row out of `activeTotalCount`, so 「常驻字符（N / M 项）」
-        // put characters and items on different denominators.
+        // the row list would show it as 常驻 (Q2/O2).
         const projection = presetOnlyProjection(preset, draft)
         for (const row of projection.rows) {
+          const tok = rowTokens(row)
           if (!row.upstream) activeTotalCount += 1
           if (row.blocked) {
             disabledCount += 1
             disabledChars += row.chars
+            disabledTokens += tok
           } else if (row.upstream) {
-            // A kept upstream row is one this layer chooses not to crop; its
-            // characters belong to the same band as in `governance` so
-            // `residentChars` never contains characters its item count skips.
             upstreamCount += 1
             upstreamChars += row.chars
+            upstreamTokens += tok
           } else {
             residentCount += 1
             residentChars += row.chars
+            residentTokens += tok
           }
         }
       } else {
         for (const row of rows) {
           if (row.stale) continue
           const state = effectiveState(row, draft?.tools)
+          const tok = rowTokens(row)
           if (row.upstream) {
             if (state === 'disabled') {
               disabledCount += 1
               disabledChars += row.chars
+              disabledTokens += tok
             } else {
               upstreamCount += 1
               upstreamChars += row.chars
+              upstreamTokens += tok
             }
             continue
           }
@@ -949,46 +1266,62 @@ window.__ModuleLoader__.load({
           if (state === 'deferred') {
             deferredCount += 1
             deferredChars += row.chars
+            deferredTokens += tok
           } else if (state === 'disabled') {
             disabledCount += 1
             disabledChars += row.chars
+            disabledTokens += tok
           } else {
             residentCount += 1
             const saved = state === 'slim' && row.slimStatus === 'ready' && typeof row.slimSavedChars === 'number'
               ? Math.max(0, row.slimSavedChars)
               : 0
+            const rawSavedTok = state === 'slim' && row.slimStatus === 'ready'
+              ? rowSlimSavedTokens(row)
+              : 0
+            const savedTok = Math.max(0, rawSavedTok)
             if (state === 'slim' && row.slimStatus === 'ready') slimCount += 1
             slimSavedChars += saved
+            slimSavedTokens += savedTok
             residentChars += Math.max(0, row.chars - saved)
+            residentTokens += Math.max(0, tok - rawSavedTok)
           }
         }
       }
 
       const catalogChars = mode === 'governance' && deferredCount > 0 ? (preset?.catalog?.chars ?? 0) : 0
+      const catalogTokens = mode === 'governance' && deferredCount > 0 ? catalogTokensOf(preset) : 0
       const totalChars = residentChars + slimSavedChars + deferredChars + disabledChars
-      const netSaving = totalChars > 0 ? Math.max(0, 1 - residentChars / totalChars) : 0
-      // `totalChars` is the governed budget (it excludes upstream-managed tools
+      const totalTokens = residentTokens + slimSavedTokens + deferredTokens + disabledTokens
+      const netSaving = totalTokens > 0 ? Math.max(0, 1 - residentTokens / totalTokens) : 0
+      // `totalTokens` is the governed budget (it excludes upstream-managed tools
       // this layer cannot crop), which is the same basis as `netSaving`. The
-      // stacked bar used to divide by a wider total, so the two percentages
-      // described different populations; the bar now reports `budgetChars` and
-      // names the upstream part separately.
-      const trueSaving = totalChars > 0 ? Math.max(0, 1 - (residentChars + catalogChars) / totalChars) : 0
+      // stacked bar reports `budgetTokens` and names the upstream part separately.
+      const trueSaving = totalTokens > 0 ? Math.max(0, 1 - (residentTokens + catalogTokens) / totalTokens) : 0
       return {
         mode,
         residentChars,
+        residentTokens,
         residentCount,
         slimCount,
         slimSavedChars,
+        slimSavedTokens,
         activeTotalCount,
         catalogChars,
+        catalogTokens,
         deferredChars,
+        deferredTokens,
         disabledChars,
+        disabledTokens,
         upstreamChars,
+        upstreamTokens,
         totalChars,
+        totalTokens,
         // The stacked bar divides by the whole sampled budget; the KPI divides
         // by the governed part. Both numbers are published so neither view has
         // to guess a denominator.
         budgetChars: totalChars + upstreamChars,
+        budgetTokens: totalTokens + upstreamTokens,
         deferredCount,
         disabledCount,
         upstreamCount,
@@ -1358,14 +1691,15 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-config-strip .dsh-tg-btn{height:24px;padding:0 8px;font-size:11px;line-height:1;display:inline-flex;align-items:center}
 .dsh-tg-model-select{flex:0 1 240px;max-width:240px;height:24px;line-height:18px;padding:2px 6px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-tg-field-atom{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;white-space:nowrap;min-width:0;max-width:100%}
-.dsh-tg-slim-row{display:grid;grid-template-columns:minmax(104px,136px) minmax(0,1fr) 90px 64px 96px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
+.dsh-tg-slim-row{display:grid;grid-template-columns:minmax(100px,136px) minmax(0,1fr) 100px 58px 96px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
 @media (hover:hover){.dsh-tg-slim-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
 .dsh-tg-slim-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-sum-row{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) 90px 104px;align-items:center;gap:6px 8px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);cursor:pointer}
 @media (hover:hover){.dsh-tg-sum-row:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
 .dsh-tg-sum-row.is-expanded{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
 .dsh-tg-slim-row.dsh-tg-tool-head,.dsh-tg-sum-row.dsh-tg-tool-head{cursor:default;border-top:none}
-.dsh-tg-slim-row > .dsh-tg-num,.dsh-tg-sum-row > .dsh-tg-num{white-space:normal;line-height:1.25}
+.dsh-tg-slim-row > .dsh-tg-num{white-space:nowrap;line-height:1.25}
+.dsh-tg-sum-row > .dsh-tg-num{white-space:normal;line-height:1.25}
 .dsh-tg-preview-line{font-size:12px;color:var(--dsw-alias-label-secondary,#57606a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .dsh-tg-preview-line.is-empty{color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));font-style:italic}
 .dsh-tg-inline-editor{padding:8px 12px 10px 18px;border-top:1px dashed var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));display:flex;flex-direction:column;gap:6px}
@@ -1381,7 +1715,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-cluster > :last-child{border-bottom-left-radius:7px;border-bottom-right-radius:7px}
 .dsh-tg-cluster-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:2px 4px;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
 @media (hover:hover){.dsh-tg-cluster-toggle:hover{color:var(--dsw-alias-brand-primary,#0969da)}}
-.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 48px 46px 76px 206px;align-items:center;gap:6px 6px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
+.dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 46px 70px 206px;align-items:center;gap:6px 6px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
 @media (hover:hover){.dsh-tg-tool:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
 .dsh-tg-tool-head{position:sticky;top:0;z-index:16;border:none;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-1,#fff);padding-top:4px;padding-bottom:6px;border-radius:0;box-shadow:none}
 @media (hover:hover){.dsh-tg-tool-head:hover{background:var(--dsw-alias-bg-layer-1,#fff)}}
@@ -1400,6 +1734,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-tip-wrap.is-below > .dsh-tg-popover{top:calc(100% + 6px);bottom:auto;transform:translateY(-2px)}
 @media (hover:hover){.dsh-tg-tip-wrap:hover > .dsh-tg-popover{opacity:1;visibility:visible;transform:translateY(0)}}
 .dsh-tg-tip-wrap:focus-within > .dsh-tg-popover{opacity:1;visibility:visible;transform:translateY(0)}
+[data-tg-tip]{cursor:help}
+/* Tooltips live on body, not inside the panel: a narrow scroll pane used to
+   clip the absolutely positioned ::after bubble and cut off its left edge. */
+.dsh-tg-floating-tip{position:fixed;z-index:9999;box-sizing:border-box;width:max-content;max-width:min(278px,calc(100vw - 16px));padding:6px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.28));font-size:11px;line-height:1.45;font-weight:400;text-align:left;white-space:normal;word-break:break-word;pointer-events:none;visibility:hidden;opacity:0;transition:opacity .08s ease}
 .dsh-tg-popover-code{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));margin-bottom:2px}
 .dsh-tg-popover-title{display:block;font-weight:600;color:var(--dsw-alias-label-primary,#1f2328);margin-bottom:2px}
 .dsh-tg-popover-body{display:block;color:var(--dsw-alias-label-secondary,#57606a)}
@@ -1556,9 +1894,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
   .dsh-tg-scope-inline .dsh-tg-status-chip{padding:0 6px}
   .dsh-tg-toolbar{flex-wrap:wrap;overflow-x:visible}
   .dsh-tg-toolbar .dsh-tg-popover{left:0;right:auto}
-  .dsh-tg-slim-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 88px 60px 88px}
+  .dsh-tg-slim-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 96px 56px 88px}
   .dsh-tg-sum-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 86px 104px}
-  .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 44px 42px 68px 204px}
+  .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 52px 42px 62px 204px}
   .dsh-tg-stats-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .dsh-tg-wiz-scan{grid-template-columns:minmax(0,1fr) 52px}
   .dsh-tg-wiz-scan > .dsh-tg-hide-narrow{display:none}
@@ -1636,6 +1974,35 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         return Math.round(input * 0.33)
       }
       return 0
+    }
+
+    function rowTokens(row) {
+      if (typeof row?.tokens === 'number' && Number.isFinite(row.tokens)) return row.tokens
+      return estimateTokens(row?.chars ?? 0)
+    }
+
+    function rowDescTokens(row) {
+      if (typeof row?.descriptionTokens === 'number' && Number.isFinite(row.descriptionTokens)) return row.descriptionTokens
+      if (typeof row?.description === 'string' && row.description.length > 0) return estimateTokens(row.description)
+      return estimateTokens(row?.descriptionChars ?? 0)
+    }
+
+    function rowSlimSavedTokens(row) {
+      if (row?.slimStatus !== 'ready') return 0
+      if (typeof row?.slimSavedTokens === 'number' && Number.isFinite(row.slimSavedTokens)) return row.slimSavedTokens
+      if (typeof row?.slimSavedChars === 'number' && Number.isFinite(row.slimSavedChars)) return estimateTokens(row.slimSavedChars)
+      return 0
+    }
+
+    function catalogTokensOf(preset) {
+      if (typeof preset?.catalog?.tokens === 'number' && Number.isFinite(preset.catalog.tokens)) return preset.catalog.tokens
+      if (typeof preset?.catalog?.text === 'string' && preset.catalog.text.length > 0) return estimateTokens(preset.catalog.text)
+      return estimateTokens(preset?.catalog?.chars ?? 0)
+    }
+
+    function signedTokens(value) {
+      if (!Number.isFinite(value) || value === 0) return ''
+      return `${value > 0 ? '+' : '-'}${formatChars(Math.abs(value))}`
     }
 
     function formatChars(value) {
@@ -1975,6 +2342,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
     function Panel(props) {
       const close = typeof props?.close === 'function' ? props.close : undefined
+      useFloatingTips()
       const [, setLocaleRev] = useState(localeRevision)
       const [state, setState] = useState({ status: 'loading' })
       const [activeId, setActiveId] = useState(undefined)
@@ -2652,7 +3020,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         : (dirty || slimDraftDirty)
       const policyPath = data?.profile?.policyPath ?? t("未知")
 
-      const deltaResident = liveMetrics.residentChars - savedMetrics.residentChars
+      const deltaResident = liveMetrics.residentTokens - savedMetrics.residentTokens
       const deltaSaving = Math.round(liveMetrics.netSaving * 100) - Math.round(savedMetrics.netSaving * 100)
 
       // Cross-preset dirty state drives the 策略配置 tab dot and the scope-bar
@@ -2735,7 +3103,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       }
 
       const deltaLabel = deltaResident !== 0 || deltaSaving !== 0
-        ? t("（预计 {p0}{p1}% / {p2}）", { p0: deltaSaving > 0 ? '+' : '', p1: deltaSaving, p2: signedChars(deltaResident) || '0' })
+        ? t("（预计 {p0}{p1}% / {p2}）", { p0: deltaSaving > 0 ? '+' : '', p1: deltaSaving, p2: signedTokens(deltaResident) || '0' })
         : ''
       // Plan 2: full-width dedicated metric strip below the sub-tabs row so
       // long breakdown counters never wrap into a floating right-aligned stair.
@@ -2748,10 +3116,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           h('span', {
             className: 'dsh-tg-metric-item',
             title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+            'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+            'data-tg-tip-pos': 'below left',
           },
             t("常驻"),
-            h('strong', null, t("{p0}字", { p0: formatChars(liveMetrics.residentChars) })),
-            h('span', { style: styles.dim }, ` (${t("约 {p0} tok", { p0: formatChars(estimateTokens(liveMetrics.residentChars)) })})`),
+            h('strong', null, formatChars(liveMetrics.residentTokens)),
+            h('span', { style: styles.dim }, t("（{p0} 字）", { p0: formatChars(liveMetrics.residentChars) })),
           ),
           deltaLabel !== '' ? h('span', { className: 'dsh-tg-kpi-delta' }, deltaLabel) : null,
           h('span', { className: 'dsh-tg-metric-item' }, t("· 节省"), h('strong', { className: liveMetrics.netSaving > 0 ? 'dsh-tg-metric-saving' : undefined }, `${Math.round(liveMetrics.netSaving * 100)}%`)),
@@ -2761,7 +3131,14 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             t("常驻"), h('strong', null, t("{p0} / {p1} 项", { p0: liveMetrics.residentCount, p1: liveMetrics.activeTotalCount })),
             liveMetrics.slimCount > 0 ? t("（含精简 {p0}）", { p0: liveMetrics.slimCount }) : null,
           ),
-          liveMetrics.slimSavedChars > 0 ? h('span', { className: 'dsh-tg-metric-item' }, t("· 精简省 {p0}字", { p0: formatChars(liveMetrics.slimSavedChars) })) : null,
+          liveMetrics.slimSavedTokens > 0
+            ? h('span', {
+                className: 'dsh-tg-metric-item',
+                title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip-pos': 'below',
+              }, t("· 精简省 {p0}", { p0: formatChars(liveMetrics.slimSavedTokens) }))
+            : null,
           h('span', { className: 'dsh-tg-metric-item' }, t("· 按需"), h('strong', null, String(liveMetrics.deferredCount))),
           h('span', { className: 'dsh-tg-metric-item' }, t("· 禁用"), h('strong', null, String(liveMetrics.disabledCount))),
           h('span', { className: 'dsh-tg-metric-item' }, t("· 内置"), h('strong', null, String(liveMetrics.upstreamCount))),
@@ -2929,11 +3306,34 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 : null,
             ),
             h('div', { className: 'dsh-tg-tool dsh-tg-tool-head' },
-              h('span', { className: 'dsh-tg-col-head', title: t("工具名；右侧标签标注豁免 / 自管") }, t("工具")),
-              h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: t("工具定义字符数：常驻时计入首轮上下文，数值越大越占预算") }, t("字符")),
-              h('span', { className: 'dsh-tg-num dsh-tg-col-head', title: t("使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见该工具的会话数；悬停行内数字可看具体样本") }, t("使用率")),
-              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: t("豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行") }, t("状态")),
-              h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' }, title: t("常驻：首轮即提供；按需：进目录，按需解锁；禁用：不下发且拒绝解锁") }, t("加载方式")),
+              h('span', {
+                className: 'dsh-tg-col-head',
+                'data-tg-tip': t("工具名；右侧标签标注豁免 / 自管"),
+                'data-tg-tip-pos': 'below',
+              }, t("工具")),
+              h('span', {
+                className: 'dsh-tg-num dsh-tg-col-head',
+                title: t("工具定义估算 tokens（英文 0.3 / 中文 0.6 tok/字）：常驻时计入首轮上下文，数值越大越占预算"),
+                'data-tg-tip': t("工具定义估算 tokens（英文 0.3 / 中文 0.6 tok/字）：常驻时计入首轮上下文，数值越大越占预算"),
+                'data-tg-tip-pos': 'below',
+              }, t("Tokens")),
+              h('span', {
+                className: 'dsh-tg-num dsh-tg-col-head',
+                'data-tg-tip': t("使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数；悬停行内数字可看具体样本"),
+                'data-tg-tip-pos': 'below',
+              }, t("使用率")),
+              h('span', {
+                className: 'dsh-tg-col-head',
+                style: { justifySelf: 'end' },
+                'data-tg-tip': t("豁免：agent 自有层，不受本插件治理；自管：上游自管，由宿主按技能/状态放行"),
+                'data-tg-tip-pos': 'below',
+              }, t("状态")),
+              h('span', {
+                className: 'dsh-tg-col-head',
+                style: { justifySelf: 'end' },
+                'data-tg-tip': t("常驻：首轮即提供；按需：进目录，按需解锁；禁用：不下发且拒绝解锁"),
+                'data-tg-tip-pos': 'below',
+              }, t("加载方式")),
             ),
             h('div', { className: 'dsh-tg-cluster-list' },
               clusters.length === 0
@@ -3078,6 +3478,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                         const effectiveChars = current === 'slim' && slimReady && typeof item.slimSavedChars === 'number'
                           ? Math.max(0, item.chars - item.slimSavedChars)
                           : item.chars
+                        const baseTok = rowTokens(item)
+                        const savedTok = current === 'slim' && slimReady ? rowSlimSavedTokens(item) : 0
+                        const effectiveTok = Math.max(0, baseTok - savedTok)
+                        const slimTokDelta = savedTok >= 0
+                          ? t("省约 {p0} tok", { p0: formatChars(savedTok) })
+                          : t("增约 {p0} tok", { p0: formatChars(Math.abs(savedTok)) })
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
                           h('div', { className: 'dsh-tg-tool-name-cell' },
                             residentNotice
@@ -3089,23 +3495,26 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                             item.slimStatus === 'stale'
                               ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("上游原描述已变更，已回退原版") }, t("精简已陈旧"))
                               : showRecommendSlim
-                                ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: t("顶层描述 {p0} 字（≥ {p1}），可前往「精简描述」优化", { p0: item.descriptionChars, p1: recommendMin }) }, t("可精简"))
+                                ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: t("顶层描述约 {p0} tok（{p1} 字，≥ {p2}），可前往「精简描述」优化", { p0: formatChars(rowDescTokens(item)), p1: item.descriptionChars, p2: recommendMin }) }, t("可精简"))
                                 : null,
                           ),
                           h('span', {
                             className: 'dsh-tg-num',
                             style: { cursor: 'help' },
-                            title: current === 'slim' && slimReady && (item.slimSavedChars ?? 0) > 0
-                              ? t("精简后字符数：{p0}（原文 {p1}，省 {p2}）", { p0: formatChars(effectiveChars), p1: formatChars(item.chars), p2: formatChars(item.slimSavedChars) })
-                              : t("工具定义字符数：{p0}（本工具定义原文的长度，常驻时计入首轮上下文）", { p0: formatChars(item.chars) }),
-                            'aria-label': t("工具定义字符数 {p0}", { p0: formatChars(effectiveChars) }),
-                          }, formatChars(effectiveChars)),
+                            title: current === 'slim' && slimReady && savedTok !== 0
+                              ? t("精简后约 {p0} tok（原约 {p1} tok，{p2}；字符数 {p3} / 原 {p4}）", { p0: formatChars(effectiveTok), p1: formatChars(baseTok), p2: slimTokDelta, p3: formatChars(effectiveChars), p4: formatChars(item.chars) })
+                              : t("工具定义约 {p0} tok（{p1} 字符；常驻时计入首轮上下文，按英文 0.3 / 中文 0.6 tok/字估算）", { p0: formatChars(effectiveTok), p1: formatChars(item.chars) }),
+                            'data-tg-tip': current === 'slim' && slimReady && savedTok !== 0
+                              ? t("精简后约 {p0} tok（原约 {p1} tok，{p2}；字符数 {p3} / 原 {p4}）", { p0: formatChars(effectiveTok), p1: formatChars(baseTok), p2: slimTokDelta, p3: formatChars(effectiveChars), p4: formatChars(item.chars) })
+                              : t("工具定义约 {p0} tok（{p1} 字符；常驻时计入首轮上下文，按英文 0.3 / 中文 0.6 tok/字估算）", { p0: formatChars(effectiveTok), p1: formatChars(item.chars) }),
+                            'aria-label': t("工具定义估算 {p0} tokens", { p0: formatChars(effectiveTok) }),
+                          }, formatChars(effectiveTok)),
                           h('span', {
                             className: 'dsh-tg-num',
                             style: { cursor: 'help' },
-                            title: item.rate === null || item.rate === undefined
+                            'data-tg-tip': item.rate === null || item.rate === undefined
                               ? t("使用率：采样窗口内该工具未出现过，暂无可比数据")
-                              : t("使用率：{p0}（{p1}/{p2} 个采样会话调用过该工具）", { p0: formatRate(item.rate), p1: item.callSessions ?? '?', p2: item.visibleSessions ?? '?' }),
+                              : t("使用率：{p0}（{p1} 个会话调用过 / {p2} 个会话可见或调用过）", { p0: formatRate(item.rate), p1: item.callSessions ?? '?', p2: item.visibleSessions ?? '?' }),
                             'aria-label': t("使用率 {p0}", { p0: formatRate(item.rate) }),
                           }, formatRate(item.rate)),
                           h('div', { className: 'dsh-tg-tool-badges' }, badges),
@@ -3151,21 +3560,15 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       const slimMinLength = data?.slim?.minLength ?? 80
       const slimMaxAllowed = data?.slim?.maxAllowedLength ?? 1200
       const slimRecommendMin = data?.slim?.recommendMinDesc ?? 600
-      const slimEligibleRows = rows.filter(row => !row.stale && row.slimEligible === true)
+      const slimSelectedRows = rows.filter(row => !row.stale && row.slimEligible === true && draftStateOf(row) === 'slim')
       // Tab numbers share one basis with the list they open on (全部 = every
-      // slim-eligible tool), so the count can never contradict the first paint.
-      const slimReadyCount = slimEligibleRows.filter(row => row.slimStatus === 'ready').length
-      const slimStaleCount = slimEligibleRows.filter(row => row.slimStatus === 'stale').length
+      // tool currently set to Slim in the policy draft).
+      const slimReadyCount = slimSelectedRows.filter(row => row.slimStatus === 'ready').length
+      const slimStaleCount = slimSelectedRows.filter(row => row.slimStatus === 'stale').length
       const slimQueryTerm = slimQuery.trim().toLowerCase()
-      const slimVisibleRows = slimEligibleRows.filter(row => {
+      const slimVisibleRows = slimSelectedRows.filter(row => {
         if (slimExpanded[row.name] === true) return true
         if (slimFilter === 'pending' && !pendingSlimSet.has(row.name)) return false
-        if (slimFilter === 'recommend') {
-          const st = draftStateOf(row)
-          if (!((row.descriptionChars ?? 0) >= slimRecommendMin && (st === 'resident' || st === 'slim' || row.slimStatus === 'stale'))) {
-            return false
-          }
-        }
         if (slimFilter === 'ready' && row.slimStatus !== 'ready') return false
         if (slimFilter === 'stale' && row.slimStatus !== 'stale') return false
         if (slimQueryTerm.length > 0) {
@@ -3508,10 +3911,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             },
           },
             h('option', { value: 'pending' }, t("待补齐（{p0}）", { p0: pendingSlimRows.length })),
-            h('option', { value: 'recommend' }, t("{p0}（≥{p1} 字）", { p0: slimFilterLabels().recommend, p1: slimRecommendMin })),
             h('option', { value: 'ready' }, t("{p0}（{p1}）", { p0: slimFilterLabels().ready, p1: slimReadyCount })),
             h('option', { value: 'stale' }, t("{p0}（{p1}）", { p0: slimFilterLabels().stale, p1: slimStaleCount })),
-            h('option', { value: 'all' }, t("全部（{p0}）", { p0: slimEligibleRows.length })),
+            h('option', { value: 'all' }, t("全部（{p0}）", { p0: slimSelectedRows.length })),
           ),
           h('button', {
             type: 'button',
@@ -3630,25 +4032,38 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         h('div', { className: 'dsh-tg-slim-row dsh-tg-tool-head' },
           h('span', { className: 'dsh-tg-col-head' }, t("工具")),
           h('span', { className: 'dsh-tg-col-head', title: t("精简描述预览（点击行展开编辑）") }, t("精简描述预览")),
-          h('span', { className: 'dsh-tg-num dsh-tg-col-head' }, t("字数 / 节省")),
+          h('span', {
+            className: 'dsh-tg-num dsh-tg-col-head',
+            title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+            'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+            'data-tg-tip-pos': 'below',
+          }, t("Tokens / 节省")),
           h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("状态")),
           h('span', { className: 'dsh-tg-col-head', style: { justifySelf: 'end' } }, t("操作")),
         ),
         h('div', { className: 'dsh-tg-cluster-list' },
           slimClusters.length === 0
             ? h('div', { style: { ...styles.hint, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-                h('span', null, slimQueryTerm.length > 0
-                  ? t("没有匹配「{p0}」的精简工具。", { p0: slimQuery.trim() })
-                  : slimFilter === 'pending'
-                    ? t("当前策略草稿中没有待补文案的「精简」工具（筛选：{p0}，{p1} 项）。", { p0: slimFilterLabels().pending, p1: pendingSlimRows.length })
-                    : t("当前筛选「{p0}」下没有工具。", { p0: slimFilterLabels()[slimFilter] ?? slimFilter })),
-                slimQueryTerm.length > 0 || slimFilter !== 'all'
+                h('span', null, slimSelectedRows.length === 0
+                  ? t("当前策略草稿中尚未选择「精简」工具；可在「工具列表」中将常驻长描述工具切为「精简」后在此编写或 AI 起草。")
+                  : slimQueryTerm.length > 0
+                    ? t("没有匹配「{p0}」的精简工具。", { p0: slimQuery.trim() })
+                    : slimFilter === 'pending'
+                      ? t("当前策略草稿中没有待补文案的「精简」工具（筛选：{p0}，{p1} 项）。", { p0: slimFilterLabels().pending, p1: pendingSlimRows.length })
+                      : t("当前筛选「{p0}」下没有工具。", { p0: slimFilterLabels()[slimFilter] ?? slimFilter })),
+                slimSelectedRows.length === 0
                   ? h('button', {
                       type: 'button',
                       className: 'dsh-tg-linkbtn',
-                      onClick: () => { setSlimFilter('all'); setSlimQuery('') },
-                    }, t("清除筛选"))
-                  : null,
+                      onClick: () => setSubTab('policy'),
+                    }, t("前往工具列表 →"))
+                  : (slimQueryTerm.length > 0 || slimFilter !== 'all'
+                      ? h('button', {
+                          type: 'button',
+                          className: 'dsh-tg-linkbtn',
+                          onClick: () => { setSlimFilter('all'); setSlimQuery('') },
+                        }, t("清除筛选"))
+                      : null),
               )
             : slimClusters.map(cluster => {
                 const key = `${preset?.id ?? 'none'}:${cluster.id}`
@@ -3681,10 +4096,15 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                   isCollapsed ? null : cluster.tools.map(row => {
                     const savedText = Object.hasOwn(slimEntries, row.name) ? (slimEntries[row.name]?.description ?? '') : ''
                     const val = Object.hasOwn(slimDrafts, row.name) ? slimDrafts[row.name] : savedText
-                    const len = Array.from(String(val).trim()).length
+                    const trimmedVal = String(val).trim()
+                    const len = Array.from(trimmedVal).length
                     const over = len > slimMaxLength
                     const origChars = row.descriptionChars ?? 0
-                    const savedPct = origChars > 0 && len > 0 ? Math.round(Math.max(0, origChars - len) / origChars * 100) : 0
+                    const origTok = rowDescTokens(row)
+                    const slimTok = len > 0 ? estimateTokens(trimmedVal) : 0
+                    const savedTok = origTok - slimTok
+                    const negTok = origTok > 0 && len > 0 && savedTok < 0
+                    const savedPct = origTok > 0 && len > 0 ? Math.round((Math.abs(savedTok) / origTok) * 100) : 0
                     const isFocused = focusedSlimTool === row.name
                     const isPending = pendingSlimSet.has(row.name)
                     const expanded = isSlimRowExpanded(row.name)
@@ -3693,6 +4113,11 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                       : row.slimStatus === 'stale'
                         ? h('span', { style: styles.badge(TOKEN.warn), title: t("原文已变更") }, t("原文已变更"))
                         : h('span', { style: styles.badge(TOKEN.muted), title: t("待编写") }, t("待编写"))
+                    const slimNumTitle = len > 0
+                      ? (negTok
+                          ? `${t("精简后约 {p0} tok（{p1} 字）；原顶层描述约 {p2} tok（{p3} 字）", { p0: formatChars(slimTok), p1: len, p2: formatChars(origTok), p3: origChars })} · ${t("字数变短但估算 tokens 反增（中文密度高于英文），建议改用更精炼的英文或进一步压缩")}`
+                          : t("精简后约 {p0} tok（{p1} 字）；原顶层描述约 {p2} tok（{p3} 字）", { p0: formatChars(slimTok), p1: len, p2: formatChars(origTok), p3: origChars }))
+                      : t("原顶层描述约 {p0} tok（{p1} 字）", { p0: formatChars(origTok), p1: origChars })
                     return h('div', {
                       key: row.name,
                       'data-slim-row': row.name,
@@ -3719,13 +4144,22 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                           isPending ? h('span', { className: 'dsh-tg-dirty-dot', 'aria-hidden': true, title: t("策略草稿待精简") }) : null,
                         ),
                         h('span', {
-                          className: `dsh-tg-preview-line${val.trim().length === 0 ? ' is-empty' : ''}`,
-                          title: val.trim().length > 0 ? val : t("暂无精简文案，点击展开编写或 AI 起草"),
-                        }, val.trim().length > 0 ? val : t("暂无精简文案，点击展开编写或 AI 起草…")),
+                          className: `dsh-tg-preview-line${trimmedVal.length === 0 ? ' is-empty' : ''}`,
+                          title: trimmedVal.length > 0 ? val : t("暂无精简文案，点击展开编写或 AI 起草"),
+                        }, trimmedVal.length > 0 ? val : t("暂无精简文案，点击展开编写或 AI 起草…")),
                         h('span', {
                           className: 'dsh-tg-num',
-                          style: over ? { color: TOKEN.error } : undefined,
-                        }, len > 0 ? t("{p0}字{p1}", { p0: len, p1: origChars > 0 ? t(' · 省{p0}%', { p0: savedPct }) : '' }) : t("原 {p0}字", { p0: origChars })),
+                          style: over ? { color: TOKEN.error } : (negTok ? { color: TOKEN.warn } : undefined),
+                          title: slimNumTitle,
+                          'data-tg-tip': slimNumTitle,
+                        }, len > 0
+                          ? t("{p0}{p1}", {
+                              p0: formatChars(slimTok),
+                              p1: origTok > 0
+                                ? (negTok ? t(' · 增{p0}%', { p0: savedPct }) : t(' · 省{p0}%', { p0: savedPct }))
+                                : '',
+                            })
+                          : t("原 {p0}", { p0: formatChars(origTok) })),
                         h('div', { className: 'dsh-tg-tool-badges' }, statusBadge),
                         h('div', {
                           className: 'dsh-tg-row-actions',
@@ -3754,11 +4188,22 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                       expanded
                         ? h('div', { className: 'dsh-tg-inline-editor' },
                             h('div', { style: styles.spread },
-                              h('span', { style: styles.dim }, t("原顶层描述 {p0} 字（上限 {p1} 字符）", { p0: origChars, p1: slimMaxLength })),
-                              h('span', { style: { ...styles.dim, color: over ? TOKEN.error : TOKEN.muted } },
+                              h('span', {
+                                style: styles.dim,
+                                title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                                'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                                'data-tg-tip-pos': 'left',
+                              }, t("原顶层描述 {p0}（{p1} 字 · 上限 {p2} 字符）", { p0: formatChars(origTok), p1: origChars, p2: slimMaxLength })),
+                              h('span', {
+                                style: { ...styles.dim, color: over ? TOKEN.error : (negTok ? TOKEN.warn : TOKEN.muted) },
+                                title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                                'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                              },
                                 t("{p0} / {p1} 字符", { p0: len, p1: slimMaxLength })
-                                + (origChars > 0 && len > 0
-                                  ? t("· 省 {p0} 字（{p1}%）", { p0: Math.max(0, origChars - len), p1: savedPct })
+                                + (origTok > 0 && len > 0
+                                  ? (negTok
+                                      ? t("· {p0}（增 {p1}%，未省 token）", { p0: formatChars(slimTok), p1: savedPct })
+                                      : t("· {p0}（省 {p1}%）", { p0: formatChars(slimTok), p1: savedPct }))
                                   : ''),
                               ),
                             ),
@@ -4008,8 +4453,8 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                       h('th', { scope: 'col' }, t("Agent 预设")),
                       h('th', { scope: 'col' }, t("模式")),
                       h('th', { scope: 'col', className: 'num' }, t("常驻工具数")),
-                      h('th', { scope: 'col', className: 'num' }, t("常驻字符")),
-                      h('th', { scope: 'col', className: 'num' }, t("目录开销")),
+                      h('th', { scope: 'col', className: 'num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("常驻 Tokens")),
+                      h('th', { scope: 'col', className: 'num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("目录开销")),
                       h('th', { scope: 'col', className: 'num' }, t("真实净节省")),
                       h('th', { scope: 'col', className: 'num' }, t("操作")),
                     )),
@@ -4036,9 +4481,14 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                         h('td', { className: 'num' }, `${entry.stats.residentCount} / ${entry.stats.activeTotalCount}`),
                         h('td', {
                           className: 'num',
-                          title: `${t("约 {p0} tok", { p0: formatChars(estimateTokens(entry.stats.residentChars)) })} · ${t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考")}`,
-                        }, formatChars(entry.stats.residentChars)),
-                        h('td', { className: 'num' }, entry.stats.catalogChars > 0 ? formatChars(entry.stats.catalogChars) : '—'),
+                          title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(entry.stats.residentChars) }),
+                        }, formatChars(entry.stats.residentTokens)),
+                        h('td', {
+                          className: 'num',
+                          title: entry.stats.catalogChars > 0
+                            ? t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(entry.stats.catalogChars) })
+                            : undefined,
+                        }, entry.stats.catalogTokens > 0 ? formatChars(entry.stats.catalogTokens) : '—'),
                         h('td', { className: 'num' },
                           h('span', { className: 'dsh-tg-minibar' },
                             h('span', { style: { width: `${Math.max(0, Math.min(100, pct))}%` } })),
@@ -4054,7 +4504,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                     })),
                   ),
                 ),
-            h('p', { style: styles.hint }, t("「真实净节省」已扣除按需披露静态目录自身的字符开销；直通模式预设也可点「分析」查看其潜在可折叠的大工具。")),
+            h('p', { style: styles.hint }, t("「真实净节省」按估算 tokens 计算，已扣除按需披露静态目录自身开销（英文 0.3 / 中文 0.6 tok/字，仅供参考）；直通模式预设也可点「分析」查看其潜在可折叠的大工具。")),
           )
         }
 
@@ -4097,10 +4547,18 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           for (const row of rows) {
             const info = clusterOf.get(row.name) ?? { id: 'other', name: t("其他") }
             const entry = clusterMap.get(info.id)
-              ?? { id: info.id, name: info.name, count: 0, total: 0, resident: 0, rateSum: 0, rateCount: 0 }
+              ?? { id: info.id, name: info.name, count: 0, total: 0, resident: 0, totalChars: 0, residentChars: 0, rateSum: 0, rateCount: 0 }
+            const tok = rowTokens(row)
+            const st = stateOf(row)
             entry.count += 1
-            entry.total += row.chars
-            if (stateOf(row) === 'resident') entry.resident += row.chars
+            entry.total += tok
+            entry.totalChars += row.chars
+            if (st === 'resident' || st === 'slim') {
+              const savedTok = st === 'slim' && row.slimStatus === 'ready' ? rowSlimSavedTokens(row) : 0
+              const savedCh = st === 'slim' && row.slimStatus === 'ready' && typeof row.slimSavedChars === 'number' ? Math.max(0, row.slimSavedChars) : 0
+              entry.resident += Math.max(0, tok - savedTok)
+              entry.residentChars += Math.max(0, row.chars - savedCh)
+            }
             if (typeof row.rate === 'number') {
               entry.rateSum += row.rate
               entry.rateCount += 1
@@ -4113,7 +4571,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           // bar shows the whole sampled budget (governed + upstream-managed,
           // and its slices sum to exactly that), while 真实净节省 divides by the
           // governed part only and charges the catalog cost on top.
-          const totalRaw = stats.budgetChars
+          const totalRaw = stats.budgetTokens
           const totalAll = Math.max(1, totalRaw)
           const seg = (value, color, title) => h('div', {
             className: 'dsh-tg-stack-seg',
@@ -4127,7 +4585,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 && stateOf(row) === 'resident'
                 && row.chars >= 800
                 && (row.rate === null || row.rate === undefined || row.rate < 0.15))
-              .sort((a, b) => b.chars - a.chars)
+              .sort((a, b) => rowTokens(b) - rowTokens(a))
               .slice(0, 4)
           const frequent = mode === 'governance'
             ? rows.filter(row => !row.reserved && !row.exempt && !row.upstream
@@ -4147,7 +4605,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             heavy.map(row => h('div', { key: `heavy-${row.name}`, className: 'dsh-tg-diag' },
               h('div', null,
                 h('strong', { style: { fontSize: '12px' } }, row.name),
-                h('div', { className: 'dsh-tg-diag-meta' }, t("定义 {p0} 字符 · 使用率仅 {p1} · 当前常驻", { p0: formatChars(row.chars), p1: formatRate(row.rate) }))),
+                h('div', { className: 'dsh-tg-diag-meta', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("定义 {p0}（{p1} 字符）· 使用率仅 {p2} · 当前常驻", { p0: formatChars(rowTokens(row)), p1: formatChars(row.chars), p2: formatRate(row.rate) }))),
               mode === 'governance'
                 ? h('button', { type: 'button', className: btnClass(), onClick: () => patchDraftTool(target.id, row.name, 'deferred') }, t("切为按需"))
                 : h('button', {
@@ -4164,7 +4622,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             )),
           )
 
-          const top = [...rows].sort((a, b) => b.chars - a.chars).slice(0, 10)
+          const top = [...rows].sort((a, b) => rowTokens(b) - rowTokens(a)).slice(0, 10)
           const badgeOf = row => {
             const state = stateOf(row)
             if (state === 'upstream') return t("内置自管")
@@ -4176,45 +4634,69 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               ? h('div', { style: styles.alert(TOKEN.warn) }, t("当前图表基于「策略」中的未保存草稿实时计算；返回策略页可保存或撤销。"))
               : null,
             h('div', { className: 'dsh-tg-stats-kpis' },
-              h('div', { className: 'dsh-tg-stat' },
-                h('span', { className: 'dsh-tg-stat-val' }, formatChars(stats.residentChars)),
-                h('span', { className: 'dsh-tg-stat-label' }, t("常驻定义字符（{p0} / {p1} 项）", { p0: stats.residentCount, p1: stats.activeTotalCount }))),
-              h('div', { className: 'dsh-tg-stat' },
-                h('span', { className: 'dsh-tg-stat-val' }, stats.catalogChars > 0 ? formatChars(stats.catalogChars) : '0'),
+              h('div', {
+                className: 'dsh-tg-stat',
+                title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.residentChars) }),
+                'data-tg-tip': t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.residentChars) }),
+                'data-tg-tip-pos': 'below left',
+              },
+                h('span', { className: 'dsh-tg-stat-val' }, formatChars(stats.residentTokens)),
+                h('span', { className: 'dsh-tg-stat-label' }, t("常驻 Tokens（{p0} / {p1} 项）", { p0: stats.residentCount, p1: stats.activeTotalCount }))),
+              h('div', {
+                className: 'dsh-tg-stat',
+                title: stats.catalogChars > 0 ? t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.catalogChars) }) : t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip': stats.catalogChars > 0 ? t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.catalogChars) }) : t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip-pos': 'below',
+              },
+                h('span', { className: 'dsh-tg-stat-val' }, stats.catalogTokens > 0 ? formatChars(stats.catalogTokens) : '0'),
                 h('span', { className: 'dsh-tg-stat-label' }, t("按需目录开销"))),
-              h('div', { className: 'dsh-tg-stat accent' },
+              h('div', {
+                className: 'dsh-tg-stat accent',
+                title: t("分母为可治理估算 tokens（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪"),
+                'data-tg-tip': t("分母为可治理估算 tokens（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪"),
+                'data-tg-tip-pos': 'below',
+              },
                 h('span', { className: 'dsh-tg-stat-val brand' }, `${Math.round(stats.trueSaving * 100)}%`),
                 h('span', {
                   className: 'dsh-tg-stat-label',
-                  title: t("分母为可治理字符（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪"),
                 }, t("真实净节省（扣目录，不含内置自管）"))),
-              h('div', { className: 'dsh-tg-stat' },
+              h('div', {
+                className: 'dsh-tg-stat',
+                title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.upstreamChars) }),
+                'data-tg-tip': t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.upstreamChars) }),
+                'data-tg-tip-pos': 'below',
+              },
                 h('span', { className: 'dsh-tg-stat-val' }, t("{p0} 项", { p0: stats.upstreamCount })),
-                h('span', { className: 'dsh-tg-stat-label' }, t("内置自管 · {p0}", { p0: formatChars(stats.upstreamChars) }))),
+                h('span', { className: 'dsh-tg-stat-label' }, t("内置自管 · {p0}", { p0: formatChars(stats.upstreamTokens) }))),
             ),
             h('div', { style: styles.card },
-              h('strong', { style: { fontSize: '12px' } },
-                t("字符预算构成（全量 {p0} 字符 = 可治理 {p1} + 内置自管 {p2}）", { p0: formatChars(totalRaw), p1: formatChars(stats.totalChars), p2: formatChars(stats.upstreamChars) })),
+              h('strong', {
+                style: { fontSize: '12px', alignSelf: 'flex-start' },
+                title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip-pos': 'below left',
+              },
+                t("Token 预算构成（全量 {p0} = 可治理 {p1} + 内置自管 {p2}）", { p0: formatChars(totalRaw), p1: formatChars(stats.totalTokens), p2: formatChars(stats.upstreamTokens) })),
               h('div', {
                 className: 'dsh-tg-stack',
                 role: 'img',
                 'aria-label': t("常驻、精简省下、按需折叠、禁用与内置自管占比条"),
               },
-                seg(stats.residentChars, TOKEN.brand, t("常驻 {p0}", { p0: formatChars(stats.residentChars) })),
-                seg(stats.slimSavedChars, TOKEN.ok, t("精简省下 {p0}", { p0: formatChars(stats.slimSavedChars) })),
-                seg(stats.deferredChars, TOKEN.okFill, t("按需折叠 {p0}", { p0: formatChars(stats.deferredChars) })),
-                seg(stats.disabledChars, TOKEN.sub, t("禁用 {p0}", { p0: formatChars(stats.disabledChars) })),
-                seg(stats.upstreamChars, TOKEN.warnFill, t("内置自管 {p0}", { p0: formatChars(stats.upstreamChars) })),
+                seg(stats.residentTokens, TOKEN.brand, t("常驻 {p0}", { p0: formatChars(stats.residentTokens) })),
+                seg(stats.slimSavedTokens, TOKEN.ok, t("精简省下 {p0}", { p0: formatChars(stats.slimSavedTokens) })),
+                seg(stats.deferredTokens, TOKEN.okFill, t("按需折叠 {p0}", { p0: formatChars(stats.deferredTokens) })),
+                seg(stats.disabledTokens, TOKEN.sub, t("禁用 {p0}", { p0: formatChars(stats.disabledTokens) })),
+                seg(stats.upstreamTokens, TOKEN.warnFill, t("内置自管 {p0}", { p0: formatChars(stats.upstreamTokens) })),
               ),
               h('div', { className: 'dsh-tg-legend' },
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.brand } }), t("常驻 {p0}", { p0: formatChars(stats.residentChars) })),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.ok } }), t("精简省下 {p0}", { p0: formatChars(stats.slimSavedChars) })),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.okFill } }), t("按需已折叠 {p0}", { p0: formatChars(stats.deferredChars) })),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.sub } }), t("禁用 {p0}", { p0: formatChars(stats.disabledChars) })),
-                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.warnFill } }), t("内置自管 {p0}", { p0: formatChars(stats.upstreamChars) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.brand } }), t("常驻 {p0}", { p0: formatChars(stats.residentTokens) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.ok } }), t("精简省下 {p0}", { p0: formatChars(stats.slimSavedTokens) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.okFill } }), t("按需已折叠 {p0}", { p0: formatChars(stats.deferredTokens) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.sub } }), t("禁用 {p0}", { p0: formatChars(stats.disabledTokens) })),
+                h('span', null, h('span', { className: 'sw', style: { background: TOKEN.warnFill } }), t("内置自管 {p0}", { p0: formatChars(stats.upstreamTokens) })),
               ),
               h('p', { style: styles.hint }, mode === 'governance'
-                ? t("按需目录的 {p0} 字符不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。", { p0: formatChars(stats.catalogChars) })
+                ? t("按需目录的 {p0}（{p1} 字符）不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。", { p0: formatChars(stats.catalogTokens), p1: formatChars(stats.catalogChars) })
                 : t("该模式不生成按需目录，目录开销为零。")),
             ),
             diagnostics,
@@ -4223,31 +4705,49 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 h('thead', null, h('tr', null,
                   h('th', { scope: 'col' }, t("按工具簇分布")),
                   h('th', { scope: 'col', className: 'num' }, t("工具数")),
-                  h('th', { scope: 'col', className: 'num' }, t("总字符")),
-                  h('th', { scope: 'col', className: 'num' }, t("常驻字符")),
-                  h('th', { scope: 'col', className: 'num' }, t("均使用率")),
+                  h('th', { scope: 'col', className: 'num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("总 Tokens")),
+                  h('th', { scope: 'col', className: 'num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("常驻 Tokens")),
+                  h('th', {
+                    scope: 'col',
+                    className: 'num',
+                    'data-tg-tip': t("均使用率 = 该工具簇内各工具使用率的算术平均值；单个工具的使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数"),
+                    'data-tg-tip-pos': 'below',
+                  }, t("均使用率")),
                 )),
                 h('tbody', null, clusterRows.map(entry => h('tr', { key: entry.id },
                   h('td', null, entry.name),
                   h('td', { className: 'num' }, String(entry.count)),
-                  h('td', { className: 'num' }, formatChars(entry.total)),
-                  h('td', { className: 'num' }, formatChars(entry.resident)),
-                  h('td', { className: 'num' }, formatRate(entry.rateCount > 0 ? entry.rateSum / entry.rateCount : null)),
+                  h('td', { className: 'num', title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(entry.totalChars) }) }, formatChars(entry.total)),
+                  h('td', { className: 'num', title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(entry.residentChars) }) }, formatChars(entry.resident)),
+                  h('td', {
+                    className: 'num',
+                    'data-tg-tip': t("均使用率 = 该工具簇内各工具使用率的算术平均值；单个工具的使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数"),
+                  }, formatRate(entry.rateCount > 0 ? entry.rateSum / entry.rateCount : null)),
                 ))),
               ),
             ),
             h('div', { className: 'dsh-tg-table-wrap' },
               h('table', { className: 'dsh-tg-table' },
                 h('thead', null, h('tr', null,
-                  h('th', { scope: 'col' }, t("Top 10 最占字符工具")),
-                  h('th', { scope: 'col', className: 'num' }, t("字符数")),
-                  h('th', { scope: 'col', className: 'num' }, t("使用率")),
+                  h('th', { scope: 'col' }, t("Top 10 最占 Tokens 工具")),
+                  h('th', { scope: 'col', className: 'num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("Tokens")),
+                  h('th', {
+                    scope: 'col',
+                    className: 'num',
+                    'data-tg-tip': t("使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数；悬停行内数字可看具体样本"),
+                    'data-tg-tip-pos': 'below',
+                  }, t("使用率")),
                   h('th', { scope: 'col', className: 'num' }, t("当前态")),
                 )),
                 h('tbody', null, top.map(row => h('tr', { key: row.name },
                   h('td', null, h('span', { style: { fontFamily: 'monospace', fontSize: '12px' } }, row.name)),
-                  h('td', { className: 'num' }, formatChars(row.chars)),
-                  h('td', { className: 'num' }, formatRate(row.rate)),
+                  h('td', { className: 'num', title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(row.chars) }) }, formatChars(rowTokens(row))),
+                  h('td', {
+                    className: 'num',
+                    'data-tg-tip': row.rate === null || row.rate === undefined
+                      ? t("使用率：采样窗口内该工具未出现过，暂无可比数据")
+                      : t("使用率：{p0}（{p1} 个会话调用过 / {p2} 个会话可见或调用过）", { p0: formatRate(row.rate), p1: row.callSessions ?? '?', p2: row.visibleSessions ?? '?' }),
+                  }, formatRate(row.rate)),
                   h('td', { className: 'num' }, h('span', { className: 'dsh-tg-pill' }, badgeOf(row))),
                 ))),
               ),
@@ -4276,14 +4776,14 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         for (const item of initTargets) {
           const stats = statsOf(item)
           const itemDraft = draftOfItem(item)
-          before += stats.totalChars
+          before += stats.totalTokens
           if (itemDraft.mode === 'governance') {
             hasGovernance = true
             governed += 1
-            saved += stats.deferredChars + stats.disabledChars
+            saved += stats.deferredTokens + stats.disabledTokens + stats.slimSavedTokens
           } else if (itemDraft.mode === 'preset-only') {
             governed += 1
-            saved += stats.disabledChars
+            saved += stats.disabledTokens
           }
         }
         const pct = before > 0 ? Math.round((saved / before) * 100) : 0
@@ -4312,6 +4812,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             const scanRows = presets.map(item => {
               const rows = (item.rows ?? []).filter(row => !row.stale)
               const chars = rows.reduce((sum, row) => sum + (row.chars ?? 0), 0)
+              const toks = rows.reduce((sum, row) => sum + rowTokens(row), 0)
               const upstream = rows.filter(row => row.upstream).length
               const exempt = rows.filter(row => row.exempt).length
               const rated = rows.filter(row => typeof row.rate === 'number')
@@ -4328,7 +4829,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                   h('div', { style: styles.dim }, item.id),
                 ),
                 h('span', { className: 'dsh-tg-num' }, t("{p0} 项", { p0: rows.length })),
-                h('span', { className: 'dsh-tg-num' }, formatChars(chars)),
+                h('span', { className: 'dsh-tg-num', title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(chars) }) }, formatChars(toks)),
                 h('span', { className: 'dsh-tg-num dsh-tg-hide-narrow', title: t("采样会话中可见该预设工具的会话里，调用过任一工具的平均比例") }, coverage),
               )
             })
@@ -4349,7 +4850,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 h('div', { className: 'dsh-tg-wiz-scan dsh-tg-wiz-scan-head' },
                   h('span', null, t("Agent 预设")),
                   h('span', { className: 'dsh-tg-num' }, t("工具数")),
-                  h('span', { className: 'dsh-tg-num' }, t("首轮字符")),
+                  h('span', { className: 'dsh-tg-num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("首轮 Tokens")),
                   h('span', { className: 'dsh-tg-num dsh-tg-hide-narrow' }, t("命中覆盖")),
                 ),
                 scanRows,
@@ -4360,16 +4861,16 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           const cards = initTargets.map(item => {
             const itemDraft = draftOfItem(item)
             const stats = statsOf(item)
-            const savingPct = stats.totalChars > 0 ? Math.round(stats.netSaving * 100) : 0
+            const savingPct = stats.totalTokens > 0 ? Math.round(stats.netSaving * 100) : 0
             const previewRows = (item.rows ?? [])
               .filter(row => !row.stale && !row.upstream && itemDraft.tools?.[row.name] === 'deferred')
-              .sort((left, right) => (right.chars ?? 0) - (left.chars ?? 0))
+              .sort((left, right) => rowTokens(right) - rowTokens(left))
             const preview = itemDraft.mode === 'governance' && previewRows.length > 0
               ? h('details', { className: 'dsh-tg-details' },
                   h('summary', null, t("展开预览将按需折叠的工具（共 {p0} 项）", { p0: previewRows.length })),
                   h('div', { className: 'dsh-tg-wiz-tools', style: { marginTop: '6px' } },
                     previewRows.slice(0, 8).map(row =>
-                      h('span', { key: row.name, className: 'dsh-tg-wiz-tool' }, row.name, h('span', null, formatChars(row.chars ?? 0))))),
+                      h('span', { key: row.name, className: 'dsh-tg-wiz-tool', title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(row.chars ?? 0) }) }, row.name, h('span', null, formatChars(rowTokens(row)))))),
                 )
               : null
             const blockedCount = presetOnlyProjection(item, itemDraft).blockedCount
@@ -4378,7 +4879,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               ? t("屏蔽其余 {p0} 项全局工具 · 净省 {p1}%", { p0: blockedCount, p1: savingPct })
               : t("其余全局工具均由内置自管，本层无需屏蔽")
             const detail = itemDraft.mode === 'governance'
-              ? t("预计常驻 {p0} 字符 · 按需 {p1} 项 · 净省 {p2}%", { p0: formatChars(stats.residentChars), p1: previewRows.length, p2: savingPct })
+              ? t("预计常驻 {p0} · 按需 {p1} 项 · 净省 {p2}%", { p0: formatChars(stats.residentTokens), p1: previewRows.length, p2: savingPct })
               : itemDraft.mode === 'preset-only'
                 ? t("仅保留预设自带 {p0} · {p1}", { p0: (item.presetOwn ?? []).join('、') || t('（无）'), p1: presetOnlyTail })
                 : t("保持直通（零干预，不裁剪、不注入装载器）")
@@ -4438,7 +4939,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             h('div', { className: 'dsh-tg-summary-strip' },
               h('span', null,
                 t("已启用治理"), h('strong', null, `${governed} / ${initTargets.length}`), t("个预设 · 预计首轮节省"),
-                h('strong', { className: 'dsh-tg-wiz-save' }, t("{p0}%（-{p1} 字符）", { p0: pct, p1: formatChars(saved) }))),
+                h('strong', { className: 'dsh-tg-wiz-save', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("{p0}%（-{p1}）", { p0: pct, p1: formatChars(saved) }))),
               h('div', { style: styles.row },
                 h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: applyRecommendations }, t("套用保守推荐")),
                 h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: allPassthrough }, t("全部设为直通")),
@@ -4452,7 +4953,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             const stats = statsOf(item)
             const effect = itemDraft.mode === 'passthrough'
               ? t("零干预（不写裁剪项）")
-              : t("预计常驻 {p0} · 净省 {p1}%", { p0: formatChars(stats.residentChars), p1: Math.round(stats.netSaving * 100) })
+              : t("预计常驻 {p0} · 净省 {p1}%", { p0: formatChars(stats.residentTokens), p1: Math.round(stats.netSaving * 100) })
             return h('tr', { key: item.id },
               h('td', null, h('strong', null, presetLabel(item)), h('span', { style: { ...styles.dim, marginLeft: '6px' } }, item.id)),
               h('td', null, h('span', { className: 'dsh-tg-pill' }, modeLabels()[itemDraft.mode])),
@@ -4597,8 +5098,10 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             h('h3', { style: styles.title }, t("工具治理")),
             h('span', {
               style: styles.dim,
-              title: t("采样自最近 {p0} 个会话", { p0: data?.scan?.sessions ?? 0 }),
-            }, t("{p0} 工具 · {p1}字", { p0: data?.scan?.toolCount ?? 0, p1: formatChars(data?.scan?.totalChars ?? 0) })),
+              title: t("采样自最近 {p0} 个会话 · 全量定义 {p1} 字符 · 按英文 0.3 / 中文 0.6 tok/字估算", { p0: data?.scan?.sessions ?? 0, p1: formatChars(data?.scan?.totalChars ?? 0) }),
+              'data-tg-tip': t("采样自最近 {p0} 个会话 · 全量定义 {p1} 字符 · 按英文 0.3 / 中文 0.6 tok/字估算", { p0: data?.scan?.sessions ?? 0, p1: formatChars(data?.scan?.totalChars ?? 0) }),
+              'data-tg-tip-pos': 'below left',
+            }, t("{p0} 工具 · {p1}", { p0: data?.scan?.toolCount ?? 0, p1: formatChars(typeof data?.scan?.totalTokens === 'number' ? data.scan.totalTokens : estimateTokens(data?.scan?.totalChars ?? 0)) })),
             // A refresh that only disables a menu item is invisible; the header
             // states what is happening without stealing focus.
             state.status === 'refreshing'
@@ -4738,10 +5241,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                         className: 'dsh-tg-subtabs',
                         role: 'tablist',
                         'aria-label': t("治理子视图"),
-                        onKeyDown: tablistKeyHandler(SUB_TAB_IDS, subTab, id => {
-                          setSubTab(id)
-                          if (id === 'slim' && pendingSlimRows.length > 0) setSlimFilter('pending')
-                        }),
+                        onKeyDown: tablistKeyHandler(SUB_TAB_IDS, subTab, setSubTab),
                       },
                         h('button', {
                           type: 'button',
@@ -4764,12 +5264,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                           'aria-selected': subTab === 'slim',
                           tabIndex: subTab === 'slim' ? 0 : -1,
                           className: 'dsh-tg-subtab',
-                          onClick: () => {
-                            setSubTab('slim')
-                            if (pendingSlimRows.length > 0) setSlimFilter('pending')
-                          },
+                          onClick: () => setSubTab('slim'),
                         },
-                          t("精简描述（{p0}）", { p0: slimEligibleRows.length }),
+                          t("精简描述（{p0}）", { p0: slimSelectedRows.length }),
                           pendingSlimRows.length > 0
                             ? h('span', { style: { ...styles.badge(TOKEN.warn), marginLeft: '4px' } }, t("待补 {p0}", { p0: pendingSlimRows.length }))
                             : null,
@@ -4823,7 +5320,11 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                   modeStats !== undefined
                     ? h('div', { className: 'dsh-tg-summary-strip' },
                         h('span', null,
-                          t("保留定义"), h('strong', null, formatChars(modeStats.residentChars)),
+                          t("保留定义"), h('strong', {
+                            title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(modeStats.residentChars) }),
+                            'data-tg-tip': t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(modeStats.residentChars) }),
+                            'data-tg-tip-pos': 'below left',
+                          }, formatChars(modeStats.residentTokens)),
                           t("· 将屏蔽"), h('strong', null, String(residue.blocked.length)), t("个全局工具（去重后）"),
                           t("· 净节省"), h('strong', null, `${Math.round(modeStats.netSaving * 100)}%`),
                         ),
@@ -4891,7 +5392,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               ? h('div', { style: styles.card },
                   h('p', { style: styles.hint }, t("直通模式不注册装载器、不改写提示、不裁剪工具；该预设不写入任何工具状态。")),
                   h('p', { style: styles.hint },
-                    t("当前预计首轮工具定义约 {p0} 字符", { p0: formatChars(modeStats?.residentChars ?? 0) }),
+                    t("当前预计首轮工具定义 {p0}（{p1} 字符）", { p0: formatChars(modeStats?.residentTokens ?? 0), p1: formatChars(modeStats?.residentChars ?? 0) }),
                     t("（另含内置自管 {p0} 项）。", { p0: modeStats?.upstreamCount ?? 0 })),
                   h('div', { style: styles.row },
                     h('button', {
@@ -5729,11 +6230,13 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 className: 'dsh-tg-linkbtn',
                 'aria-expanded': previewOpen,
                 title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                'data-tg-tip-pos': 'below',
                 onClick: () => setPreviewOpen(previous => !previous),
               }, previewOpen
                 ? t("收起预览")
                 : (typeof catalog?.text === 'string' && catalog.text.length > 0
-                    ? t("目录预览（{p0} 字 · 约 {p1} tok）", { p0: catalog?.chars ?? 0, p1: estimateTokens(catalog.text) })
+                    ? t("目录预览（{p0} · {p1} 字）", { p0: typeof catalog?.tokens === 'number' ? catalog.tokens : estimateTokens(catalog.text), p1: catalog?.chars ?? 0 })
                     : t("目录预览（{p0} 字）", { p0: catalog?.chars ?? 0 }))),
               visibleDeferredItems.length > 0
                 ? h(React.Fragment, null,
@@ -5760,7 +6263,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         previewOpen
           ? h('div', { style: styles.card },
               h('div', { style: { ...styles.row, justifyContent: 'space-between' } },
-                h('span', { style: { fontWeight: 600, fontSize: '12px' } }, t("目录预览（新会话中模型收到的文本，{p0} 字符）", { p0: catalog?.chars ?? 0 })),
+                h('span', {
+                  style: { fontWeight: 600, fontSize: '12px' },
+                  title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                  'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                  'data-tg-tip-pos': 'below left',
+                }, t("目录预览（新会话中模型收到的文本，{p0} · {p1} 字符）", { p0: typeof catalog?.tokens === 'number' ? catalog.tokens : estimateTokens(catalog?.text ?? ''), p1: catalog?.chars ?? 0 })),
                 h('div', { className: 'dsh-tg-seg', role: 'group', 'aria-label': t("目录预览显示方式") },
                   h('button', {
                     type: 'button',
@@ -6031,6 +6539,8 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       __test: {
         summarySavePlan,
         summaryDirty,
+        floatingTipPosition,
+        installFloatingTips,
         clusterHintSavePlan,
         clusterHintDirty,
         codePointLength,

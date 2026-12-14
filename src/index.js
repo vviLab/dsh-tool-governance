@@ -70,7 +70,7 @@ import {
 } from './core/slim.js';
 import { CONFLICT_LOADERS, catalogRetirementText, catalogText, governanceSets, hiddenStaticSections, isConflictLoader, isSubagent, presetOnlySets, sectionsForTools, shouldGovernAgent, summaryFor } from './core/policy.js';
 import { extractCompositionModules, loadPresetCapabilities, resolvePresetCapability } from './core/preset-capabilities.js';
-import { clustersWithFrequency, describeTools } from './core/scan.js';
+import { clustersWithFrequency, describeTools, estimateTokens, sessionCount } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
 import { createLoaderTool } from './core/loader-tool.js';
 
@@ -160,12 +160,12 @@ function definitionsIn(tools, scope) {
   return [];
 }
 
-/** Detect whether a scope's selected root registry exposes only `run_code` (PTC). */
+/** Detect whether a scope's selected root registry exposes the reserved PTC entry (`run_code`). */
 function isPtcRoot(tools, scope) {
   if (typeof tools?.getAll !== 'function') return false;
   try {
     const rootNames = namesOf(scope === undefined ? tools.getAll() : tools.getAll(scope));
-    return rootNames.size === 1 && rootNames.has(RESERVED_TOOL);
+    return rootNames.has(RESERVED_TOOL);
   } catch {
     return false;
   }
@@ -176,7 +176,8 @@ function detectAgentView(tools, agent) {
   if (typeof tools?.getAll !== 'function') return 'unknown';
   try {
     const viewNames = namesOf(tools.getAll(agent));
-    return viewNames.has(RESERVED_TOOL) && viewNames.size === 1 ? 'ptc' : viewNames.size > 0 ? 'native' : 'unknown';
+    if (viewNames.has(RESERVED_TOOL)) return 'ptc';
+    return viewNames.size > 0 ? 'native' : 'unknown';
   } catch {
     return 'unknown';
   }
@@ -308,6 +309,10 @@ export function apply(ctx, config = {}) {
   let policyStamp = policyFileStamp();
   /** @type {Map<string, object>} */
   const agentStates = new Map();
+  /** True once this plugin instance starts tearing down; blocks zombie re-attaches onto living Agents. */
+  let pluginDisposed = false;
+  /** Agent ids currently in synchronous attach setup before `agentStates.set()` lands. */
+  const attachingAgents = new Set();
   /** @type {Map<string, { presetNames: Set<string>, globalNames: Set<string>, own: Set<string>, reliable: boolean }>} */
   const warm = new Map();
   /** @type {Map<string, Promise<void>>} */
@@ -423,7 +428,8 @@ export function apply(ctx, config = {}) {
     for (const row of describeTools(unwrappedDefs).tools) toolMap.set(row.name, row);
     const known = warm.get(presetId);
     const presetNames = new Set([...(known?.presetNames ?? []), ...view]);
-    const reliable = known?.reliable === true || !(view.size === 1 && view.has(RESERVED_TOOL));
+    const collapsedPtcView = typeof tools?.visible !== 'function' && view.has(RESERVED_TOOL);
+    const reliable = known?.reliable === true || !collapsedPtcView;
     const isPtc = known?.isPtc === true || isPtcRoot(tools, agent);
     warm.set(presetId, {
       presetNames,
@@ -473,7 +479,7 @@ export function apply(ctx, config = {}) {
           // authoritative Agent view while the lease was being acquired, and
           // that entry must not be replaced by this narrower scope result.
           const latest = warm.get(presetId);
-          const scopedReliable = !(scoped !== undefined && scoped.size === 1 && scoped.has(RESERVED_TOOL));
+          const scopedReliable = !(scoped !== undefined && typeof tools?.visible !== 'function' && scoped.has(RESERVED_TOOL));
           const liveAgentNames = new Set();
           const liveAgentToolMap = new Map();
           for (const state of agentsOfPreset(presetId)) {
@@ -585,7 +591,7 @@ export function apply(ctx, config = {}) {
 
   /** Refresh every preset, then reapply masks that depended on the cache. */
   async function refreshAllWarm() {
-    if (!canPresets) return;
+    if (pluginDisposed || !canPresets) return;
     let presetIds = [];
     try {
       presetIds = (await agentPresets.list()).filter(preset => !preset.broken).map(preset => preset.id);
@@ -593,7 +599,9 @@ export function apply(ctx, config = {}) {
       logger(`preset list failed: ${error?.message ?? error}`);
       return;
     }
+    if (pluginDisposed) return;
     await Promise.all(presetIds.map(id => ensureWarm(id)));
+    if (pluginDisposed) return;
     for (const state of agentStates.values()) applyAgent(state);
   }
 
@@ -666,6 +674,7 @@ export function apply(ctx, config = {}) {
    * file on disk. Deliberate writes set the stamp themselves and skip this.
    */
   function adoptPolicyFromDisk() {
+    if (pluginDisposed) return;
     let next;
     try {
       next = readPolicy(policyFile);
@@ -1604,7 +1613,7 @@ export function apply(ctx, config = {}) {
 
   /** Catalog text for one Agent; static with respect to the loaded set. */
   function catalogFor(state) {
-    if (state.mode !== 'governance' || state.skipped || state.deferred.length === 0) return '';
+    if (pluginDisposed || state.disposed || state.initializing || state.mode !== 'governance' || state.skipped || state.deferred.length === 0) return '';
     const deferredForCatalog = deferredForCatalogOf(state);
     if (deferredForCatalog.length === 0) return '';
     // The text is frozen for as long as the deferred set is: a tools/change
@@ -1655,17 +1664,18 @@ export function apply(ctx, config = {}) {
    * an install cannot be overwritten by the pass that triggered it.
    */
   function scheduleMaskRetry(state) {
-    if (state.disposed || state.retryUsed) return;
+    if (pluginDisposed || state.disposed || state.retryUsed) return;
     state.retryUsed = true;
     state.retryTimer = setTimeout(() => {
       state.retryTimer = undefined;
+      if (pluginDisposed || state.disposed) return;
       applyAgent(state, true);
     }, 0);
     state.retryTimer.unref?.();
   }
 
   function applyAgent(state, force = false) {
-    if (state === undefined || state.disposed) return false;
+    if (pluginDisposed || state === undefined || state.disposed || state.initializing) return false;
     if (state.applying) {
       state.reapply = true;
       return true;
@@ -1680,7 +1690,7 @@ export function apply(ctx, config = {}) {
         passes += 1;
         ok = applyAgentOnce(state, first ? force : false);
         first = false;
-      } while (state.reapply && !state.disposed && passes < 16);
+      } while (state.reapply && !state.disposed && !pluginDisposed && passes < 16);
       if (state.reapply && passes >= 16) {
         logger(`applyAgent hit re-entrancy cap for ${state.agent?.id} (preset=${state.preset}, sig=${state.signature})`);
       }
@@ -1755,17 +1765,28 @@ export function apply(ctx, config = {}) {
             // Deferred tools are absent from the view once masked, so the
             // union — not the view alone — answers "does this tool exist".
             const registered = new Set([...cached.presetNames, ...viewNames]);
-            const alive = name => existing?.has(name) === true
-              || state.everVisible.has(name)
-              || scopeKnown?.has(name) === true
-              || definitionOf(tools, state.agent, name) !== undefined;
+            // When the host exposes `tools.names(agent).known` (unrestricted
+            // registrations across the scope chain), trust it over sticky
+            // `everVisible` so tools uninstalled mid-session drop out promptly
+            // instead of lingering in `deferred` while masked by our own deny.
+            const alive = name => scopeKnown !== undefined
+              ? (scopeKnown.has(name) || viewNames.has(name))
+              : (existing?.has(name) === true
+                || state.everVisible.has(name)
+                || definitionOf(tools, state.agent, name) !== undefined);
             const known2 = new Set([...registered].filter(alive));
             detectDynamicOwnLayer(state, viewNames, existing, cached);
             const priorUpstream = new Set(state.upstreamHidden ?? state.upstream ?? []);
             const upstreamHidden = new Set();
-            if (cached.reliable === true && [...viewNames].some(item => item !== RESERVED_TOOL)) {
+            const canInferUpstream = cached.reliable === true
+              && !(typeof tools?.visible !== 'function' && viewNames.has(RESERVED_TOOL))
+              && [...viewNames].some(item => item !== RESERVED_TOOL);
+            if (canInferUpstream) {
               for (const item of registered) {
                 if (viewNames.has(item) || item === LOADER_TOOL) continue;
+                // A tool confirmed absent from `tools.names(agent).known` is
+                // uninstalled/stale, not upstream-hidden.
+                if (scopeKnown !== undefined && !known2.has(item)) continue;
                 if (state.deny.has(item) && !priorUpstream.has(item)) continue;
                 upstreamHidden.add(item);
               }
@@ -1890,6 +1911,15 @@ export function apply(ctx, config = {}) {
         scheduleMaskRetry(state);
         return false;
       }
+      if (pluginDisposed || state.disposed) {
+        try {
+          nextDispose?.();
+        } catch {
+          // Teardown must not throw.
+        }
+        disposeAgentState(state);
+        return false;
+      }
     }
 
     state.mode = mode;
@@ -1913,7 +1943,6 @@ export function apply(ctx, config = {}) {
       clearTimeout(state.retryTimer);
       state.retryTimer = undefined;
     }
-    syncAgentSurfaces(state);
 
     const previous = state.disposeMask;
     state.disposeMask = nextDispose;
@@ -1923,6 +1952,15 @@ export function apply(ctx, config = {}) {
       } catch (error) {
         logger(`mask disposal failed: ${error?.message ?? error}`);
       }
+    }
+    if (pluginDisposed || state.disposed) {
+      disposeAgentState(state);
+      return false;
+    }
+    syncAgentSurfaces(state);
+    if (pluginDisposed || state.disposed) {
+      disposeAgentState(state);
+      return false;
     }
     return true;
   }
@@ -1947,6 +1985,7 @@ export function apply(ctx, config = {}) {
   /** Flush scheduled slim shadow registration immediately. */
   function flushSlimShadows(state) {
     clearSlimSchedule(state);
+    if (pluginDisposed || state?.initializing) return;
     applySlimShadowsOnce(state);
   }
 
@@ -1970,7 +2009,7 @@ export function apply(ctx, config = {}) {
    * deterministic fallbacks so self-managed presets register first without races.
    */
   function scheduleSlimShadows(state) {
-    if (state === undefined || state.slimApplied || state.disposed) return;
+    if (pluginDisposed || state === undefined || state.slimApplied || state.disposed || state.initializing) return;
     if (state.signature === '') return;
     if (!hasPendingSlimCandidates(state)) {
       clearSlimSchedule(state);
@@ -1980,6 +2019,7 @@ export function apply(ctx, config = {}) {
     if (state.disposeStepStart === undefined && typeof state.agent?.ctx?.on === 'function') {
       try {
         const off = state.agent.ctx.on('step/start', payload => {
+          if (pluginDisposed || state.disposed) return;
           const targetId = payload?.agent?.id ?? payload?.id;
           if (targetId !== undefined && targetId !== state.agent.id) return;
           flushSlimShadows(state);
@@ -1996,6 +2036,7 @@ export function apply(ctx, config = {}) {
     const delay = Math.min(SLIM_QUIET_WINDOW_MS, remainingMax);
     if (state.slimTimer !== undefined) clearTimeout(state.slimTimer);
     state.slimTimer = setTimeout(() => {
+      if (pluginDisposed || state.disposed) return;
       flushSlimShadows(state);
     }, delay);
     state.slimTimer.unref?.();
@@ -2008,7 +2049,7 @@ export function apply(ctx, config = {}) {
    * to original text.
    */
   function applySlimShadowsOnce(state) {
-    if (state.slimApplied || state.disposed) return;
+    if (pluginDisposed || state.slimApplied || state.disposed || state.initializing) return;
     if (state.signature === '') return;
     clearSlimSchedule(state);
     state.slimApplied = true;
@@ -2027,6 +2068,7 @@ export function apply(ctx, config = {}) {
     const pp = presetPolicy(policy, state.preset);
     const upstreamSet = new Set([...(state.upstreamHidden ?? []), ...(state.upstream ?? [])]);
     for (const [name, toolState] of Object.entries(pp.tools ?? {})) {
+      if (pluginDisposed || state.disposed) break;
       if (toolState !== 'slim') continue;
       if (name === RESERVED_TOOL || name === LOADER_TOOL || isConflictLoader(name)) continue;
       if (state.ownLayer.has(name) || state.presetManaged?.has(name) === true || upstreamSet.has(name)) continue;
@@ -2051,6 +2093,16 @@ export function apply(ctx, config = {}) {
         const copy = copySlimDefinition(def, entry.description);
         state.shadowedNames.add(name);
         const off = agentTools.register(copy);
+        if (pluginDisposed || state.disposed) {
+          state.shadowedNames.delete(name);
+          try {
+            if (typeof off === 'function') off();
+          } catch {
+            // Teardown must not throw.
+          }
+          clearSlimShadows(state);
+          break;
+        }
         if (typeof off === 'function') state.shadowDisposers.push(off);
       } catch (error) {
         state.shadowedNames.delete(name);
@@ -2062,14 +2114,15 @@ export function apply(ctx, config = {}) {
   /** Dispose all slim shadow registrations installed for one Agent. */
   function clearSlimShadows(state) {
     clearSlimSchedule(state);
-    for (const dispose of state.shadowDisposers ?? []) {
+    const disposers = state.shadowDisposers ?? [];
+    state.shadowDisposers = [];
+    for (const dispose of disposers) {
       try {
         dispose?.();
       } catch {
         // Disposal of one shadow must not block the others.
       }
     }
-    state.shadowDisposers = [];
     state.shadowedNames?.clear?.();
     state.slimApplied = false;
     state.slimStaleWarnings = [];
@@ -2077,103 +2130,112 @@ export function apply(ctx, config = {}) {
 
   /** Create the per-Agent state, prompt section, and mask. */
   async function attachAgent(created) {
+    if (pluginDisposed) return;
     const agent = created?.agent;
-    if (agent === undefined || agentStates.has(agent.id)) return;
-    // Cold start may have read the file while it was unreadable. Re-check on
-    // every new Agent so a later permission repair is adopted without waiting
-    // for a panel or write request. An unreadable file still keeps the last
-    // known policy (empty on a true cold start) and installs no mask.
-    refreshPolicyIfNeeded();
-    let presetId = 'standard';
+    if (agent === undefined || agentStates.has(agent.id) || attachingAgents.has(agent.id)) return;
+    let state;
+    attachingAgents.add(agent.id);
     try {
-      presetId = agentPresets?.composedPreset?.(agent.ctx) ?? 'standard';
-    } catch {
-      presetId = 'standard';
+      // Cold start may have read the file while it was unreadable. Re-check on
+      // every new Agent so a later permission repair is adopted without waiting
+      // for a panel or write request. An unreadable file still keeps the last
+      // known policy (empty on a true cold start) and installs no mask.
+      refreshPolicyIfNeeded();
+      if (pluginDisposed || agentStates.has(agent.id)) return;
+      let presetId = 'standard';
+      try {
+        presetId = agentPresets?.composedPreset?.(agent.ctx) ?? 'standard';
+      } catch {
+        presetId = 'standard';
+      }
+      state = {
+        agent,
+        preset: presetId,
+        mode: 'passthrough',
+        skipped: false,
+        loaded: new Set(),
+        // Deferred tools the last request header already carried. Kept out of
+        // `loaded` (header presence is not an unlock) and out of `deny` (the
+        // session must not lose a tool mid-flight).
+        pinned: new Set(),
+        deny: new Set(),
+        // Every name this Agent has been seen offering. Our own mask removes a
+        // deferred tool from the live view, so "was ever visible" — not the
+        // current view — answers "does this preset really provide it".
+        everVisible: new Set(),
+        staticDeny: new Set(),
+        deferred: [],
+        disabled: [],
+        upstream: [],
+        upstreamHidden: [],
+        stale: [],
+        kept: [],
+        signature: '',
+        applying: false,
+        reapply: false,
+        retryUsed: false,
+        retryTimer: undefined,
+        catalog: undefined,
+        // Frozen at attach time: editing the summary table affects sessions
+        // opened later, never this Agent's already-committed prompt section.
+        summaries: { ...summaryState.entries },
+        clusterHints: { ...summaryState.clusters },
+        withdrawnSectionTexts: new Map(),
+        guidanceSources: new Map(),
+        // Names in this Agent's view that neither the global nor the preset scope provides:
+        // own-layer registrations `restrict()` cannot hide.
+        ownLayer: new Set(),
+        presetManaged: new Set(),
+        presetCapability: undefined,
+        // Names shadowed in this Agent's own layer for `slim` resident descriptions.
+        shadowedNames: new Set(),
+        shadowDisposers: [],
+        slimApplied: false,
+        slimTimer: undefined,
+        slimWaitStartedAt: undefined,
+        disposeStepStart: undefined,
+        slimStaleWarnings: [],
+        catalogMissingWarning: '',
+        deliveredSections: new Set(),
+        releasedSections: new Set(),
+        inHistoryRouteKey: undefined,
+        inHistorySystemPrompt: undefined,
+        restored: 'none',
+        eventSource: 'none',
+        pinnedRestored: false,
+        view: 'unknown',
+        warning: '',
+        disposeMask: undefined,
+        disposeLoader: undefined,
+        loaderPtc: undefined,
+        loaderCommittedInSession: false,
+        maskPending: false,
+        disposeLoaderStep: undefined,
+        disposeSection: undefined,
+        disposeAssemble: undefined,
+        hiddenSections: new Set(),
+        initializing: true,
+        disposed: false,
+      };
+      agentStates.set(agent.id, state);
+      seedPresetCapability(state);
+      // The Agent's own unrestricted view is the authoritative preset view: it
+      // works even when the preset scope cannot be re-leased for a running
+      // Agent. Merge it into the cache before any mask exists.
+      seedWarmFromAgent(presetId, agent);
+    } finally {
+      attachingAgents.delete(agent.id);
     }
-    const state = {
-      agent,
-      preset: presetId,
-      mode: 'passthrough',
-      skipped: false,
-      loaded: new Set(),
-      // Deferred tools the last request header already carried. Kept out of
-      // `loaded` (header presence is not an unlock) and out of `deny` (the
-      // session must not lose a tool mid-flight).
-      pinned: new Set(),
-      deny: new Set(),
-      // Every name this Agent has been seen offering. Our own mask removes a
-      // deferred tool from the live view, so "was ever visible" — not the
-      // current view — answers "does this preset really provide it".
-      everVisible: new Set(),
-      staticDeny: new Set(),
-      deferred: [],
-      disabled: [],
-      upstream: [],
-      upstreamHidden: [],
-      stale: [],
-      kept: [],
-      signature: '',
-      applying: false,
-      reapply: false,
-      retryUsed: false,
-      retryTimer: undefined,
-      catalog: undefined,
-      // Frozen at attach time: editing the summary table affects sessions
-      // opened later, never this Agent's already-committed prompt section.
-      summaries: { ...summaryState.entries },
-      clusterHints: { ...summaryState.clusters },
-      withdrawnSectionTexts: new Map(),
-      guidanceSources: new Map(),
-      // Names in this Agent's view that neither the global nor the preset scope provides:
-      // own-layer registrations `restrict()` cannot hide.
-      ownLayer: new Set(),
-      presetManaged: new Set(),
-      presetCapability: undefined,
-      // Names shadowed in this Agent's own layer for `slim` resident descriptions.
-      shadowedNames: new Set(),
-      shadowDisposers: [],
-      slimApplied: false,
-      slimTimer: undefined,
-      slimWaitStartedAt: undefined,
-      disposeStepStart: undefined,
-      slimStaleWarnings: [],
-      catalogMissingWarning: '',
-      deliveredSections: new Set(),
-      releasedSections: new Set(),
-      inHistoryRouteKey: undefined,
-      inHistorySystemPrompt: undefined,
-      restored: 'none',
-      eventSource: 'none',
-      pinnedRestored: false,
-      view: 'unknown',
-      warning: '',
-      disposeMask: undefined,
-      disposeLoader: undefined,
-      loaderPtc: undefined,
-      loaderCommittedInSession: false,
-      maskPending: false,
-      disposeLoaderStep: undefined,
-      disposeSection: undefined,
-      disposeAssemble: undefined,
-      hiddenSections: new Set(),
-      disposed: false,
-    };
-    agentStates.set(agent.id, state);
-    seedPresetCapability(state);
-    // The Agent's own unrestricted view is the authoritative preset view: it
-    // works even when the preset scope cannot be re-leased for a running
-    // Agent. Merge it into the cache before any mask exists.
-    seedWarmFromAgent(presetId, agent);
     // agent/created is awaited by the host, so the preset view is ready before
     // the first step declares its tools (no first-request leak).
-    if (canPresets) await ensureWarm(presetId).catch(() => {});
-    if (state.disposed) return;
+    if (canPresets) await ensureWarm(state.preset).catch(() => {});
+    if (pluginDisposed || state.disposed) return;
     try {
       await restoreLoaded(state);
     } catch (error) {
       logger(`loaded-set restore failed: ${error?.message ?? error}`);
     }
-    if (state.disposed) return;
+    if (pluginDisposed || state.disposed) return;
 
     const agentCtx = agent.ctx;
     try {
@@ -2185,6 +2247,7 @@ export function apply(ctx, config = {}) {
           interpolate: false,
           retirement: catalogRetirementText(),
           text: context => {
+            if (pluginDisposed || state.disposed) return '';
             if (context?.agent !== undefined && context.agent.id !== agent.id) return '';
             return catalogFor(state);
           },
@@ -2196,6 +2259,7 @@ export function apply(ctx, config = {}) {
 
     try {
       const offStep = agentCtx?.on?.('step/start', payload => {
+        if (pluginDisposed || state.disposed) return;
         const targetId = payload?.agent?.id ?? payload?.id;
         if (targetId !== undefined && targetId !== agent.id) return;
         if (!state.maskPending && state.disposeLoader !== undefined) {
@@ -2209,13 +2273,14 @@ export function apply(ctx, config = {}) {
 
     try {
       const off = agentCtx.on?.('system-prompt/assemble', async (assembly, _context, next) => {
+        if (pluginDisposed || state.disposed) return next();
         const targetId = _context?.agent?.id ?? assembly?.agent?.id;
         if (targetId !== undefined && targetId !== agent.id) return next();
-        if (!state.disposed && !state.maskPending && state.disposeLoader !== undefined) {
+        if (!pluginDisposed && !state.disposed && !state.maskPending && state.disposeLoader !== undefined) {
           state.loaderCommittedInSession = true;
         }
-        if (!state.disposed && !state.slimApplied) flushSlimShadows(state);
-        const useInHistory = !state.disposed && await resolveInHistorySystemPrompt(state, _context);
+        if (!pluginDisposed && !state.disposed && !state.slimApplied) flushSlimShadows(state);
+        const useInHistory = !pluginDisposed && !state.disposed && await resolveInHistorySystemPrompt(state, _context);
         if (useInHistory && state.loaded.size > 0 && state.hiddenSections?.size > 0) {
           for (const section of sectionsForTools(state.loaded)) {
             if (state.hiddenSections.has(section) && !state.deliveredSections.has(section)) state.releasedSections.add(section);
@@ -2226,7 +2291,7 @@ export function apply(ctx, config = {}) {
         }
         const result = await next();
         try {
-          if (state.disposed) return result;
+          if (pluginDisposed || state.disposed) return result;
           let finalResult = result;
           const hidden = state.hiddenSections;
           if (hidden !== undefined && hidden.size > 0 && Array.isArray(result?.sections)) {
@@ -2269,15 +2334,53 @@ export function apply(ctx, config = {}) {
       logger(`assemble listener registration failed: ${error?.message ?? error}`);
     }
 
+    if (pluginDisposed || state.disposed) {
+      disposeAgentState(state);
+      agentStates.delete(agent.id);
+      return;
+    }
+    state.initializing = false;
     applyAgent(state, true);
     scheduleSlimShadows(state);
     if (warmOf(state.preset) === undefined) {
       void ensureWarm(state.preset)
         .then(() => {
+          if (pluginDisposed || state.disposed) return;
           applyAgent(state);
           scheduleSlimShadows(state);
         })
         .catch(error => logger(`late preset warm failed: ${error?.message ?? error}`));
+    }
+  }
+
+  /** Idempotently release every surface registered for one Agent state. */
+  function disposeAgentState(state) {
+    if (state === undefined) return;
+    state.disposed = true;
+    state.initializing = false;
+    if (state.retryTimer !== undefined) {
+      clearTimeout(state.retryTimer);
+      state.retryTimer = undefined;
+    }
+    clearSlimShadows(state);
+    const disposers = [
+      state.disposeMask,
+      state.disposeLoader,
+      state.disposeLoaderStep,
+      state.disposeSection,
+      state.disposeAssemble,
+    ];
+    state.disposeMask = undefined;
+    state.disposeLoader = undefined;
+    state.disposeLoaderStep = undefined;
+    state.disposeSection = undefined;
+    state.disposeAssemble = undefined;
+    for (const dispose of disposers) {
+      try {
+        dispose?.();
+      } catch {
+        // Disposal of one surface must not block the others.
+      }
     }
   }
 
@@ -2286,30 +2389,19 @@ export function apply(ctx, config = {}) {
     const agent = disposed?.agent;
     const state = agent === undefined ? undefined : agentStates.get(agent.id);
     if (state === undefined) return;
-    state.disposed = true;
-    if (state.retryTimer !== undefined) {
-      clearTimeout(state.retryTimer);
-      state.retryTimer = undefined;
-    }
-    clearSlimShadows(state);
-    for (const dispose of [state.disposeMask, state.disposeLoader, state.disposeLoaderStep, state.disposeSection, state.disposeAssemble]) {
-      try {
-        dispose?.();
-      } catch {
-        // Disposal of one surface must not block the others.
-      }
-    }
+    disposeAgentState(state);
     agentStates.delete(agent.id);
   }
 
   /** Reattach Agents whose preset changed after creation. */
   function onPresetSelected(sessionId, presetId) {
+    if (pluginDisposed) return;
     try {
       const list = agents?.list?.() ?? [];
       const agent = list.find(item => String(item?.session?.id) === String(sessionId));
       if (agent === undefined) return;
       const state = agentStates.get(agent.id);
-      if (state === undefined) return;
+      if (state === undefined || state.disposed) return;
       if (state.preset !== presetId) {
         clearSlimShadows(state);
         state.ownLayer.clear();
@@ -2331,12 +2423,14 @@ export function apply(ctx, config = {}) {
       state.preset = presetId;
       state.signature = '';
       seedPresetCapability(state);
+      if (state.initializing) return;
       const needsWarm = canPresets && warm.get(presetId) === undefined;
       applyAgent(state, true);
       scheduleSlimShadows(state);
       if (needsWarm) {
         void ensureWarm(presetId)
           .then(() => {
+            if (pluginDisposed || state.disposed) return;
             applyAgent(state, true);
             scheduleSlimShadows(state);
           })
@@ -2349,13 +2443,19 @@ export function apply(ctx, config = {}) {
 
   /** Registered tools changed: refresh views, masks, and late agents. */
   function onToolsChange() {
+    if (pluginDisposed) return;
     try {
       // A plugin loaded into a running host sees agents created before it was
       // applied; adopt them here because no agent/created fires for them.
       for (const agent of agents?.list?.() ?? []) {
-        if (agent?.id !== undefined && !agentStates.has(agent.id)) attachAgent({ agent }).catch(error => logger(`agent adoption failed: ${error?.message ?? error}`));
+        if (pluginDisposed) return;
+        if (agent?.id !== undefined && !agentStates.has(agent.id) && !attachingAgents.has(agent.id)) {
+          attachAgent({ agent }).catch(error => logger(`agent adoption failed: ${error?.message ?? error}`));
+        }
       }
       for (const state of agentStates.values()) {
+        if (pluginDisposed) return;
+        if (state.disposed || state.initializing) continue;
         if (state.applying) {
           state.reapply = true;
           continue;
@@ -2369,12 +2469,13 @@ export function apply(ctx, config = {}) {
     } catch (error) {
       logger(`tools/change recompute failed: ${error?.message ?? error}`);
     }
+    if (pluginDisposed) return;
     // Every preset the Agents already use has just been re-seeded from their
     // live views above; only presets with no cache yet still need a lease.
     // Re-leasing all of them on every tools/change (one per registration,
     // including our own loader) cost a scope acquisition per event for no
     // new information.
-    const missing = new Set([...agentStates.values()].map(state => state.preset).filter(id => !warm.has(id)));
+    const missing = new Set([...agentStates.values()].filter(state => !state.disposed).map(state => state.preset).filter(id => !warm.has(id)));
     if (missing.size > 0) {
       for (const id of missing) {
         ensureWarm(id).catch(error => logger(`preset warm failed: ${error?.message ?? error}`));
@@ -2392,26 +2493,43 @@ export function apply(ctx, config = {}) {
     return Object.values(policy.presets ?? {}).some(preset => preset?.mode === 'governance');
   }
 
+  /**
+   * Read an Agent's live visible tool names and report whether visibility can
+   * be verified against the host. Older PTC hosts without `tools.visible()`
+   * return only `[run_code]` from `tools.getAll()`, so verification is skipped
+   * there to avoid false rollbacks.
+   */
+  function readLiveVisible(state) {
+    const hasVisibleApi = typeof tools?.visible === 'function';
+    const hasGetAllApi = typeof tools?.getAll === 'function';
+    const cached = warmOf(state.preset);
+    const isPtc = state.view === 'ptc' || (state.view === 'unknown' && cached?.isPtc === true);
+    try {
+      const visible = namesOf(definitionsIn(tools, state.agent));
+      const ptcOnlyView = !hasVisibleApi && visible.has(RESERVED_TOOL);
+      const verifiable = hasVisibleApi || (!isPtc && !ptcOnlyView && hasGetAllApi);
+      return { verifiable, visible };
+    } catch {
+      return { verifiable: false, visible: new Set() };
+    }
+  }
+
   function buildLoader({ ptc = false } = {}) {
     return createLoaderTool({
       ptc,
-      agentState: agent => agentStates.get(agent.id),
+      agentState: agent => (pluginDisposed ? undefined : agentStates.get(agent.id)),
       applyAgent: state => applyAgent(state),
       environment: state => {
         const global = globalNames() ?? new Set();
         const cached = warmOf(state.preset);
         const base = cached?.reliable === true ? cached.presetNames : global;
         // Reachable set: what the Agent can see now, what is folded and
-        // loadable, and what an earlier load already unlocked. A name in the
-        // cached preset view but absent from all three (for example a tool the
-        // preset declares yet does not register for this session) must not be
-        // advertised as loadable — loading it would change nothing.
-        let visible = new Set();
-        try {
-          visible = namesOf(definitionsIn(tools, state.agent));
-        } catch {
-          visible = new Set();
-        }
+        // loadable, and what an earlier load unlocked (provided it is still
+        // exposed when live visibility is verifiable). A name in the cached
+        // preset view but absent from all three must not be advertised as
+        // loadable — loading it would change nothing.
+        const liveView = readLiveVisible(state);
+        const visible = liveView.visible;
         const loadable = new Set(
           state.deferred.filter(
             item => !state.ownLayer.has(item)
@@ -2419,18 +2537,31 @@ export function apply(ctx, config = {}) {
               && !isConflictLoader(item),
           ),
         );
+        const unavailable = new Set();
+        if (liveView.verifiable) {
+          for (const name of state.loaded) {
+            if (!visible.has(name)) unavailable.add(name);
+          }
+        }
         const existing = new Set([...base, ...visible, ...loadable].filter(name =>
-          visible.has(name) || loadable.has(name) || state.loaded.has(name),
+          visible.has(name) || loadable.has(name) || (state.loaded.has(name) && !unavailable.has(name)),
         ));
         return {
           existing,
           loadable,
           disabled: new Set(state.disabled),
+          unavailable,
           clusters: buildClusters([...loadable].filter(item => item !== LOADER_TOOL && item !== RESERVED_TOOL)),
         };
       },
+      verifyVisible: (state, targets) => {
+        if (pluginDisposed || state.disposed) return targets;
+        const liveView = readLiveVisible(state);
+        if (!liveView.verifiable) return [];
+        return targets.filter(name => !liveView.visible.has(name));
+      },
       record: state => {
-        if (isSubagent(state.agent)) return;
+        if (pluginDisposed || isSubagent(state.agent)) return;
         // An empty id would collide every Agent into one `""` entry.
         const sessionId = typeof state.agent?.session?.id === 'string' ? state.agent.session.id : '';
         if (sessionId.length === 0) return;
@@ -2479,7 +2610,7 @@ export function apply(ctx, config = {}) {
 
   /** Keep one Agent's loader registration in step with its governed mode. */
   function syncAgentLoader(state) {
-    if (!canRegister || state.syncingLoader) return;
+    if (pluginDisposed || !canRegister || state.syncingLoader || state.disposed || state.initializing) return;
     const agentTools = state.agent?.ctx?.tools;
     if (agentTools === undefined || typeof agentTools.register !== 'function') return;
     const hasDeferred = deferredForCatalogOf(state).length > 0;
@@ -2494,8 +2625,14 @@ export function apply(ctx, config = {}) {
         const prevDispose = state.disposeLoader;
         state.disposeLoader = undefined;
         if (prevDispose !== undefined) prevDispose();
+        if (pluginDisposed || state.disposed) return;
         state.loaderPtc = isPtc;
         const off = agentTools.register(buildLoader({ ptc: isPtc }));
+        if (pluginDisposed || state.disposed) {
+          state.loaderPtc = undefined;
+          if (typeof off === 'function') off();
+          return;
+        }
         state.disposeLoader = typeof off === 'function' ? off : () => {};
       } else if (!needed && state.disposeLoader !== undefined) {
         const prevDispose = state.disposeLoader;
@@ -2617,7 +2754,7 @@ export function apply(ctx, config = {}) {
           activeSubagents: 0,
           tools: [],
           rows: [],
-          catalog: { text: '', chars: 0 },
+          catalog: { text: '', chars: 0, tokens: 0 },
           metrics: {
             toolCount: 0,
             totalChars: 0,
@@ -2626,12 +2763,19 @@ export function apply(ctx, config = {}) {
             disabledChars: 0,
             upstreamChars: 0,
             catalogChars: 0,
+            totalTokens: 0,
+            residentTokens: 0,
+            slimSavedTokens: 0,
+            deferredTokens: 0,
+            disabledTokens: 0,
+            upstreamTokens: 0,
+            catalogTokens: 0,
             netSaving: 0,
           },
           warnings: [],
         };
       }),
-      scan: { scanned: false, at: null, available: false, sessions: 0, files: 0, failures: 0, toolCount: 0, totalChars: 0 },
+      scan: { scanned: false, at: null, available: false, sessions: 0, files: 0, failures: 0, toolCount: 0, totalChars: 0, totalTokens: 0 },
       warnings: [...degraded, ...policyState.warnings],
       capabilities: {
         scan: canScan,
@@ -2764,6 +2908,8 @@ export function apply(ctx, config = {}) {
         const state = pp.tools[toolName] ?? 'resident';
         const row = scan.tools.find(item => item.name === toolName);
         const freq = scan.frequency !== undefined && Object.hasOwn(scan.frequency, toolName) ? scan.frequency[toolName] : undefined;
+        const callSessions = freq === undefined ? null : sessionCount(freq.callSessions);
+        const offeredSessions = freq === undefined ? null : Math.max(sessionCount(freq.visibleSessions), callSessions);
         const description = cached?.toolMap?.get(toolName)?.description ?? scan.descriptions?.[toolName] ?? '';
         // Existence must come from the preset cache, not the current Agent
         // view: a preset-scope tool is absent from `liveGlobal`, so the old
@@ -2782,10 +2928,14 @@ export function apply(ctx, config = {}) {
           ? description
           : originalDescriptionOf(toolName, presetId);
         const descChars = codePointLength(origDesc);
+        const descTokens = estimateTokens(origDesc);
         const slimEntry = Object.hasOwn(slimState.entries, toolName) ? slimState.entries[toolName] : undefined;
         const slimStatus = slimEntryStatus(slimEntry, hashSourceDescription(origDesc));
         const slimChars = slimStatus === 'ready' ? codePointLength(slimEntry.description) : null;
         const slimSavedChars = slimStatus === 'ready' ? Math.max(0, descChars - slimChars) : 0;
+        const slimTokens = slimStatus === 'ready' ? estimateTokens(slimEntry.description) : null;
+        const slimSavedTokens = slimStatus === 'ready' ? descTokens - slimTokens : 0;
+        const rowTokens = typeof row?.tokens === 'number' ? row.tokens : estimateTokens(row?.chars ?? 0);
         const isPresetManaged = cap.managedTools.has(toolName);
         const isExempt = exempt.has(toolName);
         const exemptReason = isPresetManaged
@@ -2794,8 +2944,10 @@ export function apply(ctx, config = {}) {
         rows.push({
           name: toolName,
           chars: row?.chars ?? 0,
+          tokens: rowTokens,
           description: origDesc,
           descriptionChars: descChars,
+          descriptionTokens: descTokens,
           // The configured state stays visible in `configured`/the draft; the
           // reported `state` is the one the runtime actually applies.
           state: effectiveState,
@@ -2817,14 +2969,16 @@ export function apply(ctx, config = {}) {
           slimStatus,
           slimChars,
           slimSavedChars,
+          slimTokens,
+          slimSavedTokens,
           // `active` is the fold being effective in this preset; `loaded` is
           // the session having unlocked the tool. The panel badge needs the
           // latter — a loaded deferred tool is still folded for new sessions.
           active: deferredActive,
           loaded: active.some(item => item.loaded.has(toolName)),
-          visibleSessions: freq?.visibleSessions ?? null,
-          callSessions: freq?.callSessions ?? null,
-          rate: freq !== undefined && freq.visibleSessions > 0 ? freq.callSessions / freq.visibleSessions : null,
+          visibleSessions: offeredSessions,
+          callSessions,
+          rate: offeredSessions !== null && offeredSessions > 0 ? callSessions / offeredSessions : null,
         });
       }
       const clusters = clustersWithFrequency(rows.map(row => row.name), scan.frequency).map(cluster => ({
@@ -2844,6 +2998,7 @@ export function apply(ctx, config = {}) {
             upstream: row?.upstream ?? false,
             stale: row?.stale ?? false,
             chars: row?.chars ?? 0,
+            tokens: row?.tokens ?? 0,
             configured: row?.configured ?? false,
             active: row?.active ?? false,
             loaded: row?.loaded ?? false,
@@ -2864,6 +3019,14 @@ export function apply(ctx, config = {}) {
       const disabledChars = rows.filter(row => row.state === 'disabled').reduce((sum, row) => sum + row.chars, 0);
       const upstreamChars = rows.filter(row => row.upstream && row.state !== 'disabled').reduce((sum, row) => sum + row.chars, 0);
       const totalChars = rows.reduce((sum, row) => sum + row.chars, 0);
+      const slimSavedTokensTotal = slimRows.reduce((sum, row) => sum + Math.max(0, row.slimSavedTokens), 0);
+      const residentTokens = rows
+        .filter(row => (row.state === 'resident' || row.state === 'slim') && !row.upstream)
+        .reduce((sum, row) => sum + Math.max(0, row.tokens - (row.state === 'slim' && row.slimStatus === 'ready' ? row.slimSavedTokens : 0)), 0);
+      const deferredTokens = rows.filter(row => row.state === 'deferred' && !row.upstream).reduce((sum, row) => sum + row.tokens, 0);
+      const disabledTokens = rows.filter(row => row.state === 'disabled').reduce((sum, row) => sum + row.tokens, 0);
+      const upstreamTokens = rows.filter(row => row.upstream && row.state !== 'disabled').reduce((sum, row) => sum + row.tokens, 0);
+      const totalTokens = residentTokens + slimSavedTokensTotal + deferredTokens + disabledTokens + upstreamTokens;
       // The preview is what a session started now would read: the deferred set
       // of this preset, the saved summaries (not the unsaved drafts), and the
       // same description fallback catalogFor() uses. Running sessions keep the
@@ -2912,7 +3075,7 @@ export function apply(ctx, config = {}) {
         activeSubagents: subActive.length,
         tools: clusters,
         rows,
-        catalog: { text: catalog, chars: codePointLength(catalog) },
+        catalog: { text: catalog, chars: codePointLength(catalog), tokens: estimateTokens(catalog) },
         metrics: {
           toolCount: rows.length,
           totalChars,
@@ -2923,7 +3086,14 @@ export function apply(ctx, config = {}) {
           disabledChars,
           upstreamChars,
           catalogChars: codePointLength(catalog),
-          netSaving: totalChars === 0 ? 0 : 1 - residentChars / totalChars,
+          totalTokens,
+          residentTokens,
+          slimSavedTokens: slimSavedTokensTotal,
+          deferredTokens,
+          disabledTokens,
+          upstreamTokens,
+          catalogTokens: estimateTokens(catalog),
+          netSaving: totalTokens === 0 ? 0 : Math.max(0, 1 - residentTokens / totalTokens),
         },
         warnings: [
           ...(pp.mode === 'preset-only' && cached !== undefined && (cached.isPtc || !cached.reliable) ? ['该预设使用 PTC 根，「仅自带工具」模式无法枚举预设自带绑定，已降级为不裁剪'] : []),
@@ -2976,6 +3146,7 @@ export function apply(ctx, config = {}) {
         failures: scan.history?.failures ?? 0,
         toolCount: scan.tools.length,
         totalChars: scan.tools.reduce((sum, row) => sum + row.chars, 0),
+        totalTokens: scan.tools.reduce((sum, row) => sum + (typeof row.tokens === 'number' ? row.tokens : estimateTokens(row.chars)), 0),
       },
       warnings: [...degraded, ...policyState.warnings, ...(policyState.corrupt && policyState.readable !== false ? ['配置文件损坏或版本不兼容，当前为零干预'] : [])],
       capabilities: {
@@ -3097,10 +3268,12 @@ export function apply(ctx, config = {}) {
     }
     policyStamp = policyFileStamp();
     policyState = { policy, warnings: normalized.warnings, corrupt: false, exists: true, readable: true };
-    for (const state of agentStates.values()) syncAgentLoader(state);
-    // A save only rebuilds `restrict()` when the resulting deny set differs:
-    // re-creating an identical mask would churn the prompt prefix mid-session.
-    for (const state of agentsOfPreset(presetId)) applyAgent(state);
+    if (!pluginDisposed) {
+      for (const state of agentStates.values()) syncAgentLoader(state);
+      // A save only rebuilds `restrict()` when the resulting deny set differs:
+      // re-creating an identical mask would churn the prompt prefix mid-session.
+      for (const state of agentsOfPreset(presetId)) applyAgent(state);
+    }
     return { preset: presetPolicy(policy, presetId), backup };
   }
 
@@ -3122,8 +3295,10 @@ export function apply(ctx, config = {}) {
       }
       policyStamp = policyFileStamp();
       policyState = { policy, warnings: [], corrupt: false, exists: true, readable: true };
-      for (const state of agentStates.values()) syncAgentLoader(state);
-      for (const state of agentsOfPreset(presetId)) applyAgent(state, true);
+      if (!pluginDisposed) {
+        for (const state of agentStates.values()) syncAgentLoader(state);
+        for (const state of agentsOfPreset(presetId)) applyAgent(state, true);
+      }
       return { removed: 1, backup };
     }
     // Existence must be answered from the preset-scope cache: a deferred tool
@@ -3153,8 +3328,10 @@ export function apply(ctx, config = {}) {
     }
     policyStamp = policyFileStamp();
     policyState = { policy, warnings: [], corrupt: false, exists: true, readable: true };
-    for (const state of agentStates.values()) syncAgentLoader(state);
-    for (const state of agentsOfPreset(presetId)) applyAgent(state);
+    if (!pluginDisposed) {
+      for (const state of agentStates.values()) syncAgentLoader(state);
+      for (const state of agentsOfPreset(presetId)) applyAgent(state);
+    }
     return { removed, backup };
   }
 
@@ -3655,12 +3832,16 @@ export function apply(ctx, config = {}) {
         policy = next;
         policyStamp = policyFileStamp();
         policyState = { policy, warnings: normalized.warnings, corrupt: false, exists: true, readable: true };
-        for (const state of agentStates.values()) syncAgentLoader(state);
-        // Warm the preset scopes first: applying before the scope cache exists
-        // leaves the previous mask in place while the response already claims
-        // the new policy is live.
-        await refreshAllWarm();
-        for (const state of agentStates.values()) applyAgent(state);
+        if (!pluginDisposed) {
+          for (const state of agentStates.values()) syncAgentLoader(state);
+          // Warm the preset scopes first: applying before the scope cache exists
+          // leaves the previous mask in place while the response already claims
+          // the new policy is live.
+          await refreshAllWarm();
+          if (!pluginDisposed) {
+            for (const state of agentStates.values()) applyAgent(state);
+          }
+        }
         return sendJson(res, 200, {
           ok: true,
           initialized: true,
@@ -3734,10 +3915,26 @@ export function apply(ctx, config = {}) {
   }
 
   // ── lifecycle wiring ───────────────────────────────────────────────────────
-  ctx.effect(() => ctx.on('agent/created', created =>
+  // Register Agent teardown BEFORE listeners so Cordis LIFO disposal
+  // unsubscribes every event listener before Agent masks/loaders are torn down,
+  // and register the `pluginDisposed` flip LAST so it runs FIRST before any
+  // disposer can emit `tools/change` or resume an in-flight attach.
+  ctx.effect(() => () => {
+    pluginDisposed = true;
+    while (agentStates.size > 0) {
+      for (const [id, state] of [...agentStates.entries()]) {
+        detachAgent({ agent: state.agent });
+        agentStates.delete(id);
+      }
+    }
+    attachingAgents.clear();
+  });
+  ctx.effect(() => ctx.on('agent/created', created => {
+    if (pluginDisposed) return;
     attachAgent(created).catch(error => {
       logger(`agent attach failed: ${error?.message ?? error}`);
-    })));
+    });
+  }));
   ctx.effect(() => ctx.on('agent/disposed', disposed => {
     try {
       detachAgent(disposed);
@@ -3746,11 +3943,12 @@ export function apply(ctx, config = {}) {
     }
   }));
   ctx.effect(() => ctx.on('agent-preset/selected', (sessionId, presetId) => {
+    if (pluginDisposed) return;
     onPresetSelected(sessionId, presetId);
   }));
   ctx.effect(() => ctx.on('tools/change', onToolsChange));
   ctx.effect(() => () => {
-    for (const state of [...agentStates.values()]) detachAgent({ agent: state.agent });
+    pluginDisposed = true;
   });
 
   // Adopt Agents that already exist when the plugin loads late.
