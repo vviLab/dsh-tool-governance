@@ -2,7 +2,9 @@
 
 <!-- 当后续新 Handoff 接棒时，在紧邻标题下方替换为：> 当前状态：已由 `docs/handoffs/YYYY-MM-DD-<新主题>.md` 接棒 -->
 
-> 当前状态：`v2.5.3`（2026-12-14）已完成全部提示词注入修复、控制面纯英文化、默认英文 AI 起草与出厂摘要切换、真实 DSH `0.3.0-rc.2` + `DeepSeek-V4.1-Flash` 浏览器端到端实测与 `measure-usage` 验证、文档同步及 `README.md` 重写，并升版提交推送 `origin/main` 触发自动 Release。自动化测试 **362/362 通过**，`npm run check:counts` 零差异；代码改动已通过零历史独立只读 Review 并闭环修复全部 2 中 + 2 低发现。
+> 当前状态：已由 `docs/handoffs/2026-12-15-cluster-hints-and-slim-draft-fixes.md` 接棒
+>
+> 历史状态：`v2.5.3`（2026-12-14）已完成全部提示词注入修复、控制面纯英文化、默认英文 AI 起草与出厂摘要切换、真实 DSH `0.3.0-rc.2` + `DeepSeek-V4.1-Flash` 浏览器端到端实测与 `measure-usage` 验证、文档同步及 `README.md` 重写，并升版提交推送 `origin/main` 触发自动 Release。自动化测试 **362/362 通过**，`npm run check:counts` 零差异；代码改动已通过零历史独立只读 Review 并闭环修复全部 2 中 + 2 低发现。
 
 ## 1. 本轮实际完成
 

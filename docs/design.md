@@ -59,9 +59,9 @@
 
 ### 4.1 分簇与摘要三级回退
 
-- **内置簇、全英文控制面与默认英文起草**：`src/core/clusters.js` 维护 11 个内置簇及英文目录名与场景导语。为对齐 DSH 宿主纯英文系统提示并消除中英切换与重注册抖动，`catalogText()`、`catalogRetirementText()`、`createLoaderTool()` 与 `expandLoadRequest()` 拒绝提示统一为英文（native 分支显式约束单次批量解锁、勿同轮并行直调折叠工具）。AI 起草语言（`tool-governance-draft.json` 的 `language`）默认为 `'en'`（可选 `'en'` / `'source'` / `'zh'`），用户切换后按用户所选语言起草；`src/data/summaries.json` 出厂摘要表已切换为英文。
+- **内置簇、全英文控制面与默认英文起草**：`src/core/clusters.js` 维护 11 个内置簇及英文目录名（内置簇与自动簇默认导语均为空，且按需目录中仅含 1 个工具的簇不注入/不生成导语）。为对齐 DSH 宿主纯英文系统提示并消除中英切换与重注册抖动，`catalogText()`、`catalogRetirementText()`、`createLoaderTool()` 与 `expandLoadRequest()` 拒绝提示统一为英文（native 分支显式约束单次批量解锁、勿同轮并行直调折叠工具）。AI 起草语言（`tool-governance-draft.json` 的 `language`）默认为 `'en'`（可选 `'en'` / `'source'` / `'zh'`），用户切换后按用户所选语言起草；`src/data/summaries.json` 出厂摘要表已切换为英文。
 - **摘要三级解析**：`summaryFor()` 按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验命中）→ 确定性边界截断规则（`summarize()`）」逐级回退 [src/core/policy.js]。
-- **按簇联合起草与三挡长度控制**：`src/core/summaries.js` 定义 `compact`（中文 14 / 英文 28）/ `standard`（中文 30 / 英文 60）/ `detailed`（中文 90 / 英文 120）三挡 `LENGTH_TIERS` 与对应的 `maxTokens`、单批上限；`POST /summaries/draft` 按簇分组组织提示词并可选回填候选簇导语，空正文自动以 `reasoningEffort: off` 重试一次。
+- **按簇联合起草与三挡长度控制**：`src/core/summaries.js` 定义 `compact`（中文 14 / 英文 28）/ `standard`（中文 30 / 英文 60）/ `detailed`（中文 90 / 英文 120）三挡 `LENGTH_TIERS` 与对应的 `maxTokens`、单批上限；`POST /summaries/draft` 按簇分组组织提示词（优先使用前端透传的未保存 `clusterHints` 草稿、单工具按需簇不注入/不生成导语、单行重起草可附带同簇只读 `siblingTools` 参考），空正文自动以 `reasoningEffort: off` 重试一次。精简常驻描述起草（`POST /slim-descriptions/draft`）在提示词中留出 ~85% 安全余量，超长条目自动做 1 次定向压缩重试，且绝不静默硬截断（仍超限项原样回填由 UI 标红拦截保存）。
 
 ### 4.2 `tg_load_tools` 展开与回滚契约
 

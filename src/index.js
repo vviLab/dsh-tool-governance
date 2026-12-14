@@ -24,7 +24,7 @@ import {
   withPreset,
   writePolicy,
 } from './core/config.js';
-import { buildClusters, clusterHintOf } from './core/clusters.js';
+import { buildClusters, clusterHintOf, clusterIdOf } from './core/clusters.js';
 import {
   DEFAULT_DRAFT_LANGUAGE,
   draftLanguageList,
@@ -64,6 +64,7 @@ import {
   slimDraftPrompt,
   slimEntryStatus,
   slimPath,
+  slimShrinkPrompt,
   validateSlimDescription,
   writeSlimDescriptions,
 } from './core/slim.js';
@@ -860,80 +861,113 @@ export function apply(ctx, config = {}) {
   /**
    * Draft concise top-level descriptions for `slim` resident tools using the
    * configured drafting route. Returns candidate drafts without writing disk.
+   * Oversized entries trigger one targeted compression retry; remaining
+   * over-limit entries are returned intact (never silently hard-truncated) so
+   * the UI can highlight and block saving until edited.
    */
   async function draftSlimDescriptions(selection, items, maxLength = DEFAULT_SLIM_MAX_LENGTH, language = DEFAULT_DRAFT_LANGUAGE) {
     const llm = service(ctx, 'llm');
     const cap = resolveSlimMaxLength(maxLength).maxLength;
+    const runPass = async (systemPrompt, userPayload, outputBudget) => {
+      const attempt = async reasoningEffort => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 45_000);
+        let text = '';
+        let reasoningChars = 0;
+        let finish = 'unknown';
+        try {
+          const stream = llm.stream({
+            provider: selection.provider,
+            model: selection.model,
+            system: systemPrompt,
+            messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(userPayload) }] }],
+            temperature: 0.2,
+            maxTokens: outputBudget,
+            ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+            signal: controller.signal,
+            purpose: 'tool-governance-slim',
+          });
+          for await (const chunk of stream) {
+            if (chunk?.type === 'text-delta') text += chunk.text ?? '';
+            if (chunk?.type === 'reasoning-delta') reasoningChars += (chunk.text ?? '').length;
+            if (chunk?.type === 'finish') {
+              finish = chunk.reason?.kind ?? 'stop';
+              if (chunk.reason?.kind === 'error') {
+                throw new Error(chunk.reason.failure?.message ?? 'model stream failed');
+              }
+              if (chunk.reason?.kind === 'aborted') {
+                throw new Error('model stream aborted: the reply did not finish within 45 s');
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+        return { text, finish, reasoningChars };
+      };
+      let { text, finish, reasoningChars } = await attempt(undefined);
+      if (text.trim().length === 0) {
+        try {
+          const retry = await attempt('off');
+          if (retry.text.trim().length > 0) ({ text, finish, reasoningChars } = retry);
+        } catch {
+          // Keep original diagnostic.
+        }
+      }
+      const start = text.indexOf('{');
+      const end = text.lastIndexOf('}');
+      if (start < 0 || end <= start) {
+        throw new Error(
+          text.trim().length === 0
+            ? `model returned empty text (finish=${finish}, reasoningChars=${reasoningChars})`
+            : 'model reply did not contain a JSON object',
+        );
+      }
+      const parsed = JSON.parse(text.slice(start, end + 1));
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('model reply JSON must be an object');
+      }
+      return parsed;
+    };
+
     const system = slimDraftPrompt(cap, { language });
     const payload = items.map(item => ({
       name: item.name,
       description: truncateCodePoints(item.description ?? '', 4000),
     }));
     const outputBudget = Math.min(4000, Math.max(800, items.length * Math.ceil(cap * 1.4)));
-    const attempt = async reasoningEffort => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 45_000);
-      let text = '';
-      let reasoningChars = 0;
-      let finish = 'unknown';
-      try {
-        const stream = llm.stream({
-          provider: selection.provider,
-          model: selection.model,
-          system,
-          messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] }],
-          temperature: 0.2,
-          maxTokens: outputBudget,
-          ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-          signal: controller.signal,
-          purpose: 'tool-governance-slim',
-        });
-        for await (const chunk of stream) {
-          if (chunk?.type === 'text-delta') text += chunk.text ?? '';
-          if (chunk?.type === 'reasoning-delta') reasoningChars += (chunk.text ?? '').length;
-          if (chunk?.type === 'finish') {
-            finish = chunk.reason?.kind ?? 'stop';
-            if (chunk.reason?.kind === 'error') {
-              throw new Error(chunk.reason.failure?.message ?? 'model stream failed');
-            }
-            if (chunk.reason?.kind === 'aborted') {
-              throw new Error('model stream aborted: the reply did not finish within 45 s');
-            }
-          }
-        }
-      } finally {
-        clearTimeout(timer);
-      }
-      return { text, finish, reasoningChars };
-    };
-    let { text, finish, reasoningChars } = await attempt(undefined);
-    if (text.trim().length === 0) {
-      try {
-        const retry = await attempt('off');
-        if (retry.text.trim().length > 0) ({ text, finish, reasoningChars } = retry);
-      } catch {
-        // Keep original diagnostic.
-      }
-    }
-    const start = text.indexOf('{');
-    const end = text.lastIndexOf('}');
-    if (start < 0 || end <= start) {
-      throw new Error(
-        text.trim().length === 0
-          ? `model returned empty text (finish=${finish}, reasoningChars=${reasoningChars})`
-          : 'model reply did not contain a JSON object',
-      );
-    }
-    const parsed = JSON.parse(text.slice(start, end + 1));
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('model reply JSON must be an object');
-    }
+    const parsed = await runPass(system, payload, outputBudget);
     const wanted = new Set(items.map(item => item.name));
     const drafts = {};
     for (const [name, value] of Object.entries(parsed)) {
       if (!wanted.has(name) || typeof value !== 'string') continue;
-      const cleaned = truncateCodePoints(normalizeDescription(value), cap);
+      const cleaned = normalizeDescription(value);
       if (cleaned.length > 0) setOwn(drafts, name, cleaned);
+    }
+
+    const oversized = Object.entries(drafts).filter(([, text]) => codePointLength(text) > cap);
+    if (oversized.length > 0) {
+      try {
+        const shrinkSystem = slimShrinkPrompt(cap, { language });
+        const shrinkPayload = oversized.map(([name, draft]) => ({
+          name,
+          currentChars: codePointLength(draft),
+          maxChars: cap,
+          draft,
+        }));
+        const shrinkBudget = Math.min(4000, Math.max(800, oversized.length * Math.ceil(cap * 1.4)));
+        const shrunk = await runPass(shrinkSystem, shrinkPayload, shrinkBudget);
+        for (const [name, prev] of oversized) {
+          if (!Object.hasOwn(shrunk, name) || typeof shrunk[name] !== 'string') continue;
+          const next = normalizeDescription(shrunk[name]);
+          if (next.length === 0) continue;
+          if (codePointLength(next) <= cap || codePointLength(next) < codePointLength(prev)) {
+            setOwn(drafts, name, next);
+          }
+        }
+      } catch {
+        // Keep pass-1 drafts intact so the user still sees them and can edit.
+      }
     }
     return drafts;
   }
@@ -1028,25 +1062,65 @@ export function apply(ctx, config = {}) {
    * @param {Array<{ name: string, description: string }>} items - tools to describe.
    * @returns {Promise<Record<string,string>>} name to draft.
    */
-  async function draftSummaries(selection, items, tier = DEFAULT_LENGTH_TIER, { includeClusterHints = false, clusterHints = {}, language = DEFAULT_DRAFT_LANGUAGE } = {}) {
+  async function draftSummaries(
+    selection,
+    items,
+    tier = DEFAULT_LENGTH_TIER,
+    {
+      includeClusterHints = false,
+      clusterHints = {},
+      language = DEFAULT_DRAFT_LANGUAGE,
+      siblingTools = [],
+      clusterToolCounts = undefined,
+    } = {},
+  ) {
     const llm = service(ctx, 'llm');
     const spec = isLengthTier(tier) ? LENGTH_TIERS[tier] : LENGTH_TIERS[DEFAULT_LENGTH_TIER];
     const byName = new Map(items.map(item => [item.name, item]));
     const clusters = buildClusters(items.map(item => item.name));
-    const payload = clusters.map(cluster => ({
-      clusterId: cluster.id,
-      clusterName: language === 'en' ? (cluster.catalogNameEn ?? cluster.catalogName ?? cluster.name) : (cluster.catalogName ?? cluster.name),
-      clusterHint: clusterHints[cluster.id] ?? (language === 'en' ? (cluster.hintEn ?? cluster.hint ?? '') : (cluster.hint ?? '')),
-      tools: cluster.tools.map(name => ({
-        name,
-        description: truncateCodePoints(byName.get(name)?.description ?? '', spec.descriptionChars),
-      })),
-    }));
-    const system = summaryDraftPrompt(spec.id, { includeClusterHints, language });
+    const siblingsByCluster = new Map();
+    for (const sibling of Array.isArray(siblingTools) ? siblingTools : []) {
+      if (!sibling || typeof sibling.name !== 'string' || byName.has(sibling.name)) continue;
+      const cid = clusterIdOf(sibling.name);
+      let list = siblingsByCluster.get(cid);
+      if (list === undefined) {
+        list = [];
+        siblingsByCluster.set(cid, list);
+      }
+      list.push({
+        name: sibling.name,
+        ...(typeof sibling.summary === 'string' && sibling.summary.length > 0 ? { summary: sibling.summary } : {}),
+      });
+    }
+    const eligibleHintClusters = new Set();
+    const payload = clusters.map(cluster => {
+      const siblings = siblingsByCluster.get(cluster.id) ?? [];
+      const counted = clusterToolCounts && Object.hasOwn(clusterToolCounts, cluster.id) && typeof clusterToolCounts[cluster.id] === 'number'
+        ? clusterToolCounts[cluster.id]
+        : (cluster.tools.length + siblings.length);
+      const isMultiTool = counted >= 2;
+      if (includeClusterHints && isMultiTool) eligibleHintClusters.add(cluster.id);
+      const hint = isMultiTool && clusterHints && Object.hasOwn(clusterHints, cluster.id)
+        ? String(clusterHints[cluster.id] ?? '')
+        : '';
+      return {
+        clusterId: cluster.id,
+        clusterName: language === 'en' ? (cluster.catalogNameEn ?? cluster.catalogName ?? cluster.name) : (cluster.catalogName ?? cluster.name),
+        ...(hint.length > 0 ? { clusterHint: hint } : {}),
+        ...(includeClusterHints && isMultiTool ? { draftClusterHint: true } : {}),
+        tools: cluster.tools.map(name => ({
+          name,
+          description: truncateCodePoints(byName.get(name)?.description ?? '', spec.descriptionChars),
+        })),
+        ...(siblings.length > 0 ? { siblingTools: siblings } : {}),
+      };
+    });
+    const effectiveIncludeHints = includeClusterHints && eligibleHintClusters.size > 0;
+    const system = summaryDraftPrompt(spec.id, { includeClusterHints: effectiveIncludeHints, language });
     // Cluster hints add one short paragraph per cluster on top of the tool
     // lines; without a larger budget the reply is cut at `max-tokens` exactly
     // when hints were requested.
-    const outputBudget = includeClusterHints ? Math.round(spec.maxTokens * 1.5) : spec.maxTokens;
+    const outputBudget = effectiveIncludeHints ? Math.round(spec.maxTokens * 1.5) : spec.maxTokens;
 
     /**
      * One streaming attempt. Thinking is charged against the same output budget
@@ -1156,7 +1230,7 @@ export function apply(ctx, config = {}) {
         .join('');
       return clean.length > 0 ? truncateCodePoints(clean, max) : '';
     };
-    const toolMap = includeClusterHints && parsed?.tools !== null && typeof parsed?.tools === 'object' && !Array.isArray(parsed?.tools)
+    const toolMap = effectiveIncludeHints && parsed?.tools !== null && typeof parsed?.tools === 'object' && !Array.isArray(parsed?.tools)
       ? parsed.tools
       : parsed;
     const drafts = {};
@@ -1165,8 +1239,9 @@ export function apply(ctx, config = {}) {
       if (clean.length > 0) drafts[item.name] = clean;
     }
     const draftedClusters = {};
-    if (includeClusterHints && parsed?.clusters !== null && typeof parsed?.clusters === 'object' && !Array.isArray(parsed?.clusters)) {
+    if (effectiveIncludeHints && parsed?.clusters !== null && typeof parsed?.clusters === 'object' && !Array.isArray(parsed?.clusters)) {
       for (const cluster of clusters) {
+        if (!eligibleHintClusters.has(cluster.id)) continue;
         const clean = sanitizeText(parsed.clusters[cluster.id], CLUSTER_HINT_MAX_LENGTH);
         if (clean.length > 0) draftedClusters[cluster.id] = clean;
       }
@@ -3412,9 +3487,11 @@ export function apply(ctx, config = {}) {
             capRes.maxLength,
             draftLanguage,
           );
+          const overLimit = Object.keys(drafts).filter(toolName => codePointLength(drafts[toolName]) > capRes.maxLength);
           return sendJson(res, 200, {
             ok: true,
             drafts,
+            ...(overLimit.length > 0 ? { overLimit } : {}),
             maxLength: capRes.maxLength,
             language: draftLanguage,
             model: { provider: plan.provider, model: plan.model },
@@ -3470,12 +3547,47 @@ export function apply(ctx, config = {}) {
         }
         if (items.length === 0) return sendError(res, 400, 'no description is available for the requested tools');
         const includeClusterHints = body?.includeClusterHints === true;
+        if (body?.clusterHints !== undefined && (body.clusterHints === null || typeof body.clusterHints !== 'object' || Array.isArray(body.clusterHints))) {
+          return sendError(res, 400, 'clusterHints must be an object map');
+        }
+        if (body?.siblingTools !== undefined && !Array.isArray(body.siblingTools)) {
+          return sendError(res, 400, 'siblingTools must be an array');
+        }
+        if (body?.clusterToolCounts !== undefined && (body.clusterToolCounts === null || typeof body.clusterToolCounts !== 'object' || Array.isArray(body.clusterToolCounts))) {
+          return sendError(res, 400, 'clusterToolCounts must be an object map');
+        }
+        const effectiveClusterHints = { ...summaryState.clusters };
+        for (const [clusterId, value] of Object.entries(body?.clusterHints ?? {})) {
+          if (!isValidClusterId(clusterId) || typeof value !== 'string') continue;
+          const trimmed = truncateCodePoints(normalizeSummary(value), CLUSTER_HINT_MAX_LENGTH);
+          if (trimmed.length === 0) delete effectiveClusterHints[clusterId];
+          else setOwn(effectiveClusterHints, clusterId, trimmed);
+        }
+        const siblingTools = [];
+        for (const entry of Array.isArray(body?.siblingTools) ? body.siblingTools.slice(0, 24) : []) {
+          if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || !isValidToolName(entry.name)) continue;
+          const summary = typeof entry.summary === 'string'
+            ? truncateCodePoints(normalizeSummary(entry.summary), SUMMARY_MAX_LENGTH)
+            : '';
+          siblingTools.push({ name: entry.name, ...(summary.length > 0 ? { summary } : {}) });
+        }
+        const clusterToolCounts = {};
+        for (const [clusterId, value] of Object.entries(body?.clusterToolCounts ?? {})) {
+          if (!isValidClusterId(clusterId) || typeof value !== 'number' || !Number.isInteger(value) || value < 0) continue;
+          setOwn(clusterToolCounts, clusterId, value);
+        }
         try {
           const { drafts, clusterHints } = await draftSummaries(
             { provider: plan.provider, model: plan.model },
             items,
             plan.lengthTier,
-            { includeClusterHints, clusterHints: summaryState.clusters, language: draftLanguage },
+            {
+              includeClusterHints,
+              clusterHints: effectiveClusterHints,
+              language: draftLanguage,
+              siblingTools,
+              ...(Object.keys(clusterToolCounts).length > 0 ? { clusterToolCounts } : {}),
+            },
           );
           return sendJson(res, 200, {
             ok: true,

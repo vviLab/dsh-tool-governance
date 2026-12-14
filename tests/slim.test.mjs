@@ -13,8 +13,10 @@ import {
   readSlimDescriptions,
   resolveSlimMaxLength,
   slimDraftPrompt,
+  slimDraftTargetLength,
   slimEntryStatus,
   slimPath,
+  slimShrinkPrompt,
   validateSlimDescription,
   writeSlimDescriptions,
 } from '../src/core/slim.js';
@@ -112,12 +114,17 @@ test('readSlimDescriptions degrades corrupt or future schemaVersion files withou
   assert.equal(readFileSync(future, 'utf8'), rawFuture);
 });
 
-test('validateSlimDescription and slimDraftPrompt honor code-point caps and language modes', () => {
+test('validateSlimDescription, slimDraftPrompt, and slimShrinkPrompt honor code-point caps and language modes', () => {
   assert.equal(validateSlimDescription('', 100), 'slim description must not be empty');
   assert.equal(validateSlimDescription('😀'.repeat(80), 80), null);
   assert.match(validateSlimDescription('😀'.repeat(81), 80), /exceeds maxLength/);
-  assert.match(slimDraftPrompt(250), /concise English; at most 250 characters/);
+  assert.equal(slimDraftTargetLength(400), 340);
+  assert.equal(slimDraftTargetLength(250), 212);
+  assert.match(slimDraftPrompt(250), /aim for at most 212 characters and NEVER exceed 250 characters/);
   assert.match(slimDraftPrompt(250, { language: 'source' }), /保持每条工具原文/);
-  assert.match(slimDraftPrompt(250, { language: 'en' }), /concise English; at most 250 characters/);
+  assert.match(slimDraftPrompt(250, { language: 'en' }), /aim for at most 212 characters and NEVER exceed 250 characters/);
   assert.match(slimDraftPrompt(250, { language: 'zh' }), /统一使用简洁中文/);
+  assert.match(slimShrinkPrompt(250, { language: 'en' }), /strictly under 250 characters \(aim for <= 212 characters\)/);
+  assert.match(slimShrinkPrompt(250, { language: 'zh' }), /严禁超过 250 个字符/);
+  assert.match(slimShrinkPrompt(250, { language: 'source' }), /保持每条草稿的原始语言/);
 });

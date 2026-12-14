@@ -141,31 +141,33 @@ export function summaryDraftPrompt(tier = DEFAULT_LENGTH_TIER, { includeClusterH
         ? `Rules: write in concise English; at most ${enMax} characters; fill with useful detail without padding synonyms; omit redundant cluster subjects and clearly separate boundaries within the cluster by covering input, action, return value, and typical use; no quotes or trailing punctuation; do not repeat the tool name.`
         : `Rules: write in concise English; at most ${enMax} characters; start with a verb or noun phrase; omit subjects already implied by the cluster and highlight action/boundary differences; no quotes or trailing punctuation; do not repeat the tool name; use at most one parenthetical for key input/output shape if needed.`;
     baseLines = [
-      'You are writing one-line summaries for DeepSeek Harness on-demand clustered tool catalogs. Input is grouped by tool cluster (with cluster name, hint, and tools).',
+      'You are writing one-line summaries for DeepSeek Harness on-demand clustered tool catalogs. Input is grouped by tool cluster (with cluster name, optional hint, requested tools, and optional read-only siblingTools for contrast).',
       styleLine,
-      'Output ONLY a single JSON object mapping tool names to summary strings, with no explanation or code fences.',
+      'Output ONLY a single JSON object mapping each requested tool name in `tools` to its summary string (never include read-only `siblingTools`), with no explanation or code fences.',
     ];
   } else if (language === 'source') {
     const langRule = '严格保持每条工具原文 description 的原始语言（英文原文用英文写，中文原文用中文写，禁止擅自翻译）';
     baseLines = spec.guidance.map((line, index) => (index === 1 ? line.replace('规则：中文；', `规则：${langRule}；`) : line));
+    baseLines.splice(baseLines.length - 1, 0, '若簇中附带只读参考字段 `siblingTools`，仅用于横向区分同簇动作差异，不要在输出中返回 `siblingTools` 的摘要。');
   } else {
     baseLines = [...spec.guidance];
+    baseLines.splice(baseLines.length - 1, 0, '若簇中附带只读参考字段 `siblingTools`，仅用于横向区分同簇动作差异，不要在输出中返回 `siblingTools` 的摘要。');
   }
   if (!includeClusterHints) return baseLines.join('\n');
   const lines = baseLines.slice(0, -1);
   if (language === 'en') {
     lines.push(
-      'Also draft a short English usage hint for each cluster (at most 55 characters summarizing when to load it; no quotes or trailing punctuation).',
+      'Also draft a short English usage hint ONLY for clusters marked `draftClusterHint: true` (at most 55 characters summarizing when to load it; no quotes or trailing punctuation; omit single-tool clusters).',
       'Output ONLY a single JSON object shaped as {"tools":{"<toolName>":"<summary>"},"clusters":{"<clusterId>":"<usageHint>"}}, with no explanation or code fences.',
     );
   } else if (language === 'source') {
     lines.push(
-      '同时为输入中每个工具簇起草一句适用场景导语（语言与该簇工具原文主导语言一致，不超过 35 个字符，概括适用场景，不要以"时加载"结尾，不含引号与句末标点）。',
+      '同时仅为标记了 `draftClusterHint: true` 的多工具簇起草一句适用场景导语（语言与该簇工具原文主导语言一致，不超过 35 个字符，概括适用场景，不要以"时加载"结尾，不含引号与句末标点；单工具簇不要生成导语）。',
       '只输出一个 JSON 对象，格式为 {"tools":{"<工具名>":"<摘要>"},"clusters":{"<簇id>":"<适用场景导语>"}}，不要任何解释或代码块。',
     );
   } else {
     lines.push(
-      '同时为输入中每个工具簇起草一句适用场景导语（中文，不超过 35 个字，概括适用场景，不要以"时加载"结尾，不含引号与句末标点）。',
+      '同时仅为标记了 `draftClusterHint: true` 的多工具簇起草一句适用场景导语（中文，不超过 35 个字，概括适用场景，不要以"时加载"结尾，不含引号与句末标点；单工具簇不要生成导语）。',
       '只输出一个 JSON 对象，格式为 {"tools":{"<工具名>":"<摘要>"},"clusters":{"<簇id>":"<适用场景导语>"}}，不要任何解释或代码块。',
     );
   }

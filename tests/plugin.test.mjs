@@ -3257,15 +3257,17 @@ test('backup failure refuses to overwrite an existing policy on save and initial
   }
 });
 
-test('cluster hints persist via PUT /summaries, stay frozen per session, and apply to new Agents', async () => {
+test('cluster hints default empty for built-in clusters, persist via PUT /summaries, stay frozen per session, and apply to new multi-tool Agents', async () => {
   const host = makeHost({
-    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', subagent: 'deferred' } } } },
   });
   try {
     apply(host.ctx, {});
     const liveAgent = await host.createAgentAsync('a1');
     const beforeText = host.sections[0].text({ agent: liveAgent });
-    assert.match(beforeText, /Multi-Agent & Workflow \[clusters: multi-agent\] \(split subtasks in parallel, spawn subagents, or orchestrate workflows\)/);
+    // Scheme B: built-in clusters have no hard-coded default hint.
+    assert.match(beforeText, /Multi-Agent & Workflow \[clusters: multi-agent\]: /);
+    assert.doesNotMatch(beforeText, /split subtasks in parallel/);
 
     const put = fakeResponse();
     await host.routes[0].handler(
@@ -3283,7 +3285,7 @@ test('cluster hints persist via PUT /summaries, stay frozen per session, and app
     // Newly created agent receives the updated cluster hint.
     const nextAgent = await host.createAgentAsync('a2');
     const afterText = host.sections[1].text({ agent: nextAgent });
-    assert.match(afterText, /Multi-Agent & Workflow \[clusters: multi-agent\] \(自定义多代理触发导语\)/);
+    assert.match(afterText, /Multi-Agent & Workflow \[clusters: multi-agent\] \(自定义多代理触发导语\):/);
 
     const get = fakeResponse();
     await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), get);
@@ -3706,19 +3708,19 @@ test('drafting reports an aborted stream and a non-object reply as errors instea
     await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }), array);
     assert.equal(array.status, 502);
 
-    // Cluster hints widen the output budget so the reply is not cut short.
+    // Cluster hints widen the output budget when at least one multi-tool cluster is eligible.
     const budgets = [];
     withLlm({
       async *stream(options) {
         budgets.push(options.maxTokens);
-        yield { type: 'text-delta', text: '{"tools":{"workflow":"编排流程"},"clusters":{}}' };
+        yield { type: 'text-delta', text: '{"tools":{"workflow":"编排流程","subagent":"派生子代理"},"clusters":{"multi-agent":"多代理编排"}}' };
         yield { type: 'finish', reason: { kind: 'stop' } };
       },
     });
     const hinted = fakeResponse();
-    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow', 'bash'], includeClusterHints: true }), hinted);
+    await route.handler(fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow', 'subagent'], includeClusterHints: true }), hinted);
     assert.equal(hinted.status, 200);
-    assert.equal(budgets[0], 2400, 'standard tier 1600 × 1.5 with cluster hints');
+    assert.equal(budgets[0], 2400, 'standard tier 1600 × 1.5 with multi-tool cluster hints');
   } finally {
     host.dispose();
   }
@@ -5250,6 +5252,179 @@ test('DSH 0.3.0: tg_load_tools declares host independent and per-server MCP load
     assert.equal(mcpLoaderRow?.conflictLoader, true);
     assert.equal(mcpLoaderRow?.slimEligible, false);
     assert.equal(mcpLoaderRow?.slimIneligibleReason, 'conflict-loader');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('POST /summaries/draft skips single-tool cluster hints, prefers live draft clusterHints, and forwards read-only siblingTools', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { workflow: 'deferred', subagent: 'deferred', bash: 'deferred' },
+        },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a-draft-ctx');
+    const route = host.routes[0];
+    // Persist an older disk hint for multi-agent and bash (single-tool deferred cluster).
+    const put = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/summaries', {
+        clusters: { 'multi-agent': 'disk multi-agent hint', core: 'disk core hint' },
+      }),
+      put,
+    );
+    assert.equal(put.status, 200);
+
+    const seenPayloads = [];
+    const origGet = host.ctx.get.bind(host.ctx);
+    host.ctx.get = name => {
+      if (name === 'llm') {
+        return {
+          async *stream(options) {
+            seenPayloads.push(JSON.parse(options.messages[0].content[0].text));
+            if (seenPayloads.length === 1) {
+              // Even if the model tries to return a hint for 1-tool `core`, backend must drop it.
+              yield {
+                type: 'text-delta',
+                text: JSON.stringify({
+                  tools: { workflow: 'Orchestrate multi-agent workflow', subagent: 'Spawn isolated subagent', bash: 'Run shell command' },
+                  clusters: { 'multi-agent': 'Delegate or orchestrate subagents', core: 'Should be dropped for 1-tool cluster' },
+                }),
+              };
+            } else {
+              // Single-row redraft with siblingTools: model returns sibling too, backend must ignore sibling.
+              yield {
+                type: 'text-delta',
+                text: JSON.stringify({
+                  workflow: 'Run JS workflow across agents',
+                  subagent: 'Must not be returned for read-only sibling',
+                }),
+              };
+            }
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          },
+        };
+      }
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'mock', model: 'm1' }) };
+      return origGet(name);
+    };
+
+    // 1. Batch draft with live frontend clusterHints override + clusterToolCounts.
+    const batchRes = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', {
+        preset: 'standard',
+        names: ['workflow', 'subagent', 'bash'],
+        includeClusterHints: true,
+        clusterHints: { 'multi-agent': 'live unsaved multi-agent hint', core: 'live core hint' },
+        clusterToolCounts: { 'multi-agent': 2, core: 1 },
+      }),
+      batchRes,
+    );
+    assert.equal(batchRes.status, 200);
+    const batchBody = JSON.parse(batchRes.body);
+    assert.deepEqual(batchBody.clusterHints, { 'multi-agent': 'Delegate or orchestrate subagents' });
+    const multiPayload = seenPayloads[0].find(c => c.clusterId === 'multi-agent');
+    const corePayload = seenPayloads[0].find(c => c.clusterId === 'core');
+    assert.equal(multiPayload.clusterHint, 'live unsaved multi-agent hint');
+    assert.equal(multiPayload.draftClusterHint, true);
+    assert.equal(corePayload.clusterHint, undefined, '1-tool deferred cluster must not inject clusterHint into context');
+    assert.equal(corePayload.draftClusterHint, undefined, '1-tool deferred cluster must not request cluster hint drafting');
+
+    // 2. Single-row redraft passes siblingTools + live clusterHints and ignores sibling in output.
+    const singleRes = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', {
+        preset: 'standard',
+        names: ['workflow'],
+        clusterHints: { 'multi-agent': 'live unsaved multi-agent hint' },
+        clusterToolCounts: { 'multi-agent': 2 },
+        siblingTools: [{ name: 'subagent', summary: 'Spawn isolated subagent' }],
+      }),
+      singleRes,
+    );
+    assert.equal(singleRes.status, 200);
+    const singleBody = JSON.parse(singleRes.body);
+    assert.deepEqual(singleBody.drafts, { workflow: 'Run JS workflow across agents' });
+    assert.equal(seenPayloads[1][0].clusterHint, 'live unsaved multi-agent hint');
+    assert.deepEqual(seenPayloads[1][0].siblingTools, [{ name: 'subagent', summary: 'Spawn isolated subagent' }]);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('POST /slim-descriptions/draft retries oversized items once and never silently hard-truncates', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { bash: 'slim', read: 'slim' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a-slim-retry');
+    const route = host.routes[0];
+    const calls = [];
+    const origGet = host.ctx.get.bind(host.ctx);
+    host.ctx.get = name => {
+      if (name === 'llm') {
+        return {
+          async *stream(options) {
+            calls.push(options);
+            if (calls.length === 1) {
+              // First pass: both bash (120 chars) and read (130 chars) exceed maxLength 100.
+              yield {
+                type: 'text-delta',
+                text: JSON.stringify({
+                  bash: 'Run shell commands in the workspace. '.repeat(4).trim(),
+                  read: 'Read file lines with offset and limit. '.repeat(4).trim(),
+                }),
+              };
+            } else {
+              // Shrink pass: bash fits (<= 100), read is still over (110 chars) — must NOT be hard-truncated.
+              yield {
+                type: 'text-delta',
+                text: JSON.stringify({
+                  bash: 'Run workspace shell commands; avoid destructive ops.',
+                  read: 'Read text or media files by absolute path with optional line offsets and limits; never read secrets or binaries.',
+                }),
+              };
+            }
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          },
+        };
+      }
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'mock', model: 'm1' }) };
+      return origGet(name);
+    };
+
+    const res = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/slim-descriptions/draft', {
+        preset: 'standard',
+        names: ['bash', 'read'],
+        maxLength: 100,
+      }),
+      res,
+    );
+    assert.equal(res.status, 200);
+    assert.equal(calls.length, 2, 'oversized pass-1 entries must trigger exactly one shrink retry');
+    const body = JSON.parse(res.body);
+    assert.equal(body.drafts.bash, 'Run workspace shell commands; avoid destructive ops.');
+    assert.equal(
+      body.drafts.read,
+      'Read text or media files by absolute path with optional line offsets and limits; never read secrets or binaries.',
+      'still-oversized entry after shrink retry must be returned intact without hard truncation',
+    );
+    assert.deepEqual(body.overLimit, ['read']);
   } finally {
     host.dispose();
   }

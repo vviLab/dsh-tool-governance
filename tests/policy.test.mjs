@@ -281,14 +281,25 @@ test('expandLoadRequest allows a cluster with more than MAX_LOAD_BATCH tools', (
   assert.deepEqual(result.available, []);
 });
 
-test('catalogText renders cluster hints and names/clusters loading strategy', () => {
+test('catalogText renders cluster hints only for multi-tool clusters and omits them for single-tool clusters', () => {
   const text = catalogText({
     clusters: [
-      { id: 'schedule', name: '定时调度', catalogNameEn: 'Scheduled Tasks', hint: '需要创建、查看或管理定时提醒任务时加载', hintEn: 'create, view, or edit scheduled tasks', tools: ['schedule_create'] },
-      { id: 'mcp:gh', name: 'MCP · gh', hint: '', tools: ['mcp__gh__list'] },
+      { id: 'schedule', name: '定时调度', catalogNameEn: 'Scheduled Tasks', hint: '', tools: ['schedule_create', 'schedule_list'] },
+      { id: 'mcp:gh', name: 'MCP · gh', hint: '', tools: ['mcp__gh__list', 'mcp__gh__pr'] },
+      { id: 'pdf', name: 'PDF 解析', catalogNameEn: 'PDF Parsing', hint: 'should be omitted', tools: ['read_pdf'] },
     ],
-    summaries: { schedule_create: '新建并到期投递', mcp__gh__list: '列举仓库' },
-    clusterHints: { 'mcp:gh': '需要操作 GitHub 仓库时加载' },
+    summaries: {
+      schedule_create: '新建并到期投递',
+      schedule_list: '列出定时任务',
+      mcp__gh__list: '列举仓库',
+      mcp__gh__pr: '查看 PR',
+      read_pdf: '分块读取 PDF',
+    },
+    clusterHints: {
+      schedule: 'create, view, or edit scheduled tasks',
+      'mcp:gh': '需要操作 GitHub 仓库时加载',
+      pdf: 'should also be omitted for single-tool cluster',
+    },
   });
   assert.match(text, /Prefer `names` for specific tools/);
   assert.doesNotMatch(text, /max 20/);
@@ -297,6 +308,8 @@ test('catalogText renders cluster hints and names/clusters loading strategy', ()
   assert.match(text, /batch-load all needed tools in one tg_load_tools call first/);
   assert.match(text, /Scheduled Tasks \[clusters: schedule\] \(create, view, or edit scheduled tasks\):/);
   assert.match(text, /MCP · gh \[clusters: mcp:gh\] \(需要操作 GitHub 仓库时加载\):/);
+  assert.match(text, /PDF Parsing \[clusters: pdf\]: read_pdf — 分块读取 PDF/);
+  assert.doesNotMatch(text, /should (?:also )?be omitted/);
 });
 
 test('catalogText lists clusters with summaries and never reads the loaded set', () => {
@@ -337,13 +350,14 @@ test('catalogText lists clusters with summaries and never reads the loaded set',
   });
   assert.equal(first, second);
   assert.equal(catalogText({ clusters: [], summaries: {} }), '');
-  // Explicit null clusterHints must not throw, and custom hint on a singleton auto cluster avoids adjacent parentheses.
+  // Explicit null clusterHints must not throw, and single-tool auto clusters never append a cluster hint.
   const withNullHints = catalogText({
     clusters: [{ id: 'auto:solo', name: '自动归簇 · solo', hint: '独立场景', tools: ['solo'] }],
     summaries: { solo: '执行任务（支持参数）' },
     clusterHints: null,
   });
-  assert.match(withNullHints, /\n- solo — 执行任务（支持参数）; when to use: 独立场景$/);
+  assert.match(withNullHints, /\n- solo — 执行任务（支持参数）$/);
+  assert.doesNotMatch(withNullHints, /when to use:/);
 });
 
 test('catalogText adds next-turn run_code guidance only when ptc is true', () => {
@@ -585,12 +599,12 @@ test('resolveCatalogLanguage detects dominant source language and control plane 
   assert.equal(resolveCatalogLanguage('source', []), 'en');
 
   const enNative = catalogText({
-    clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list'] }],
-    summaries: { job_list: 'List running jobs' },
+    clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list', 'job_kill'] }],
+    summaries: { job_list: 'List running jobs', job_kill: 'Stop a running job' },
     language: 'zh',
   });
   assert.match(enNative, /^## On-Demand Tool Catalog\n/);
-  assert.match(enNative, /Background Jobs \[clusters: jobs\] \(inspect or kill jobs\): job_list — List running jobs/);
+  assert.match(enNative, /Background Jobs \[clusters: jobs\] \(inspect or kill jobs\): job_list — List running jobs; job_kill — Stop a running job/);
   assert.match(enNative, /batch-load all needed tools in one tg_load_tools call first, then call them once unlocked/);
 
   const enPtc = catalogText({

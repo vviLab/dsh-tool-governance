@@ -218,6 +218,7 @@ window.__ModuleLoader__.load({
       "起草中 0/{p0}…": "Drafting 0/{p0}…",
       "起草中 {p0}/{p1}…": "Drafting {p0}/{p1}…",
       "已为 {p0} 个工具生成候选精简文案，核对后点击「保存全部文案」或「保存文案并生效策略」": "Drafted candidate copy for {p0} tools; review it, then click Save all copy or Save copy and apply the policy",
+      "已为 {p0} 个工具生成候选精简文案（其中 {p1} 项仍超上限，已标红待微调）": "Drafted candidate copy for {p0} tools ({p1} still exceed the limit and are highlighted in red for editing)",
       "未生成候选文案": "No candidate copy was produced",
       "（前 {p0} 项已填入草稿）": "(the first {p0} entries are filled in)",
       "AI 起草精简描述失败{p0}：{p1}": "AI drafting slim descriptions failed{p0}: {p1}",
@@ -505,7 +506,7 @@ window.__ModuleLoader__.load({
       "用 {p0} / {p1} 批量起草（含簇导语）": "Batch draft with {p0} / {p1} (cluster intros included)",
       "起草不可用": "Drafting unavailable",
       "起草中（{p0}/{p1} 批）…": "Drafting ({p0}/{p1} batches)…",
-      "已在草稿中恢复出厂摘要与默认簇导语，点击「保存目录」后落盘。": "Factory summaries and default cluster intros are back in the draft; click Save catalog to persist them.",
+      "已在草稿中恢复出厂摘要并清空簇导语，点击「保存目录」后落盘。": "Factory summaries are back and cluster intros cleared in the draft; click Save catalog to persist them.",
       "恢复出厂": "Reset to factory",
       "摘要挡位": "Summary tier",
       "{p0} 字以内 · {p1} 条/批 · maxTokens {p2}": "up to {p0} chars · {p1} per batch · maxTokens {p2}",
@@ -523,6 +524,8 @@ window.__ModuleLoader__.load({
       "字数 / 来源": "Chars / source",
       "没有匹配当前搜索词的按需目录条目。": "No on-demand catalog entry matches the search.",
       "当前筛选下没有按需目录条目。": "No on-demand catalog entry matches this filter.",
+      "已有导语": "Has intro",
+      "已填": "Filled",
       "导语已改": "Intro edited",
       "内置导语": "Built-in intro",
       "无导语": "No intro",
@@ -3354,6 +3357,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         setSlimBusy(true)
         setSlimProgress(t("起草中 0/{p0}…", { p0: names.length }))
         let totalCount = 0
+        let overLimitCount = 0
         try {
           const CHUNK_SIZE = 8
           for (let offset = 0; offset < names.length; offset += CHUNK_SIZE) {
@@ -3367,6 +3371,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             const nextDrafts = result?.drafts ?? {}
             const chunkCount = Object.keys(nextDrafts).length
             totalCount += chunkCount
+            for (const text of Object.values(nextDrafts)) {
+              if (typeof text === 'string' && Array.from(text).length > slimMaxLength) overLimitCount += 1
+            }
             if (chunkCount > 0) {
               setSlimDrafts(previous => ({ ...previous, ...nextDrafts }))
             }
@@ -3374,9 +3381,11 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           }
           if (alive.current) {
             setMessage({
-              tone: 'ok',
+              tone: overLimitCount > 0 ? 'warn' : 'ok',
               text: totalCount > 0
-                ? t("已为 {p0} 个工具生成候选精简文案，核对后点击「保存全部文案」或「保存文案并生效策略」", { p0: totalCount })
+                ? (overLimitCount > 0
+                    ? t("已为 {p0} 个工具生成候选精简文案（其中 {p1} 项仍超上限，已标红待微调）", { p0: totalCount, p1: overLimitCount })
+                    : t("已为 {p0} 个工具生成候选精简文案，核对后点击「保存全部文案」或「保存文案并生效策略」", { p0: totalCount }))
                 : t("未生成候选文案"),
             })
           }
@@ -5266,9 +5275,23 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
       // Dirty means "differs from what is stored", not "differs from the
       // factory text": an untouched override is already saved and must not
-      // keep the save button enabled.
+      // keep the save button enabled. Single-tool deferred clusters hide their
+      // hint row and preserve any previously saved hint on disk untouched.
       const deferredNames = deferred.map(item => item.name)
-      const deferredClusterIds = deferredGroups.filter(item => item.id !== 'other').map(item => item.id)
+      const deferredClusterCounts = Object.fromEntries(
+        deferredGroups.filter(item => item.id !== 'other').map(item => [item.id, item.items.length]),
+      )
+      const deferredClusterIds = deferredGroups
+        .filter(item => item.id !== 'other' && item.items.length >= 2)
+        .map(item => item.id)
+      const liveClusterHints = () => {
+        const out = {}
+        for (const group of deferredGroups) {
+          if (group.id === 'other') continue
+          out[group.id] = group.items.length >= 2 ? hintValueOf(group.id).trim() : ''
+        }
+        return out
+      }
       const dirty = summaryDirty(deferredNames, drafts, overrides, saved, factoryText)
         || clusterHintDirty(deferredClusterIds, clusterDrafts, clusterOverrides, savedClusters, defaultHintOf)
 
@@ -5315,6 +5338,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         try {
           let filled = 0
           const filledClusterIds = new Set()
+          const currentClusterHints = liveClusterHints()
           for (let index = 0; index < batches.length; index += 1) {
             setProgress({ current: index + 1, total: totalBatches })
             const data = await request('/summaries/draft', {
@@ -5323,6 +5347,8 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 preset: preset.id,
                 names: batches[index],
                 includeClusterHints: true,
+                clusterHints: currentClusterHints,
+                clusterToolCounts: deferredClusterCounts,
               }),
             })
             if (!alive.current) return
@@ -5386,9 +5412,24 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         setProgress({ current: 1, total: 1 })
         setMessage(undefined)
         try {
+          const group = deferredGroups.find(item => item.items.some(tool => tool.name === name))
+          const siblingTools = group && group.items.length >= 2
+            ? group.items
+                .filter(tool => tool.name !== name)
+                .map(tool => {
+                  const summary = valueOf(tool.name).trim()
+                  return summary.length > 0 ? { name: tool.name, summary } : { name: tool.name }
+                })
+            : []
           const data = await request('/summaries/draft', {
             method: 'POST',
-            body: JSON.stringify({ preset: preset.id, names: [name] }),
+            body: JSON.stringify({
+              preset: preset.id,
+              names: [name],
+              clusterHints: liveClusterHints(),
+              clusterToolCounts: deferredClusterCounts,
+              ...(siblingTools.length > 0 ? { siblingTools } : {}),
+            }),
           })
           if (!alive.current) return
           const text = data?.drafts?.[name]
@@ -5416,6 +5457,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       const redraftClusterHint = useCallback(async group => {
         if (effectivePlan.enabled !== true || busy || drafting || !group || group.id === 'other') return
         const fullGroup = deferredGroups.find(item => item.id === group.id) ?? group
+        if ((fullGroup.items ?? []).length < 2) return
         const names = (fullGroup.items ?? []).slice(0, tierPlan.spec.batch).map(item => item.name)
         if (names.length === 0) return
         setDrafting(true)
@@ -5424,7 +5466,13 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         try {
           const data = await request('/summaries/draft', {
             method: 'POST',
-            body: JSON.stringify({ preset: preset.id, names, includeClusterHints: true }),
+            body: JSON.stringify({
+              preset: preset.id,
+              names,
+              includeClusterHints: true,
+              clusterHints: liveClusterHints(),
+              clusterToolCounts: deferredClusterCounts,
+            }),
           })
           if (!alive.current) return
           const text = data?.clusterHints?.[group.id]
@@ -5556,9 +5604,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       }
       const dirtyItemCount = deferred.filter(isItemDirtyOf).length
       const visibleGroups = deferredGroups.map(group => {
-        const hintText = group.id === 'other' ? '' : hintValueOf(group.id)
-        const storedHint = typeof savedClusters[group.id] === 'string' ? savedClusters[group.id] : group.defaultHint
-        const isHintDirty = group.id !== 'other' && hintText.trim() !== storedHint.trim()
+        const supportsHint = group.id !== 'other' && group.items.length >= 2
+        const hintText = supportsHint ? hintValueOf(group.id) : ''
+        const storedHint = supportsHint
+          ? (typeof savedClusters[group.id] === 'string' ? savedClusters[group.id] : group.defaultHint)
+          : ''
+        const isHintDirty = supportsHint && hintText.trim() !== storedHint.trim()
         const groupMatchesQuery = queryTerm.length > 0 && (
           String(group.name ?? '').toLowerCase().includes(queryTerm)
           || String(group.id ?? '').toLowerCase().includes(queryTerm)
@@ -5578,7 +5629,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           }
           return true
         })
-        return { ...group, items, isHintDirty, groupMatchesQuery }
+        return { ...group, items, supportsHint, isHintDirty, groupMatchesQuery }
       }).filter(group => group.items.length > 0
         || (filter === 'dirty' && group.isHintDirty && (queryTerm.length === 0 || group.groupMatchesQuery)))
 
@@ -5637,7 +5688,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               updateResets(Object.fromEntries(deferred.map(item => [item.name, true])))
               updateClusterDrafts({})
               updateClusterResets(Object.fromEntries(deferredClusterIds.map(id => [id, true])))
-              setMessage({ tone: 'warn', text: t("已在草稿中恢复出厂摘要与默认簇导语，点击「保存目录」后落盘。") })
+              setMessage({ tone: 'warn', text: t("已在草稿中恢复出厂摘要并清空簇导语，点击「保存目录」后落盘。") })
             },
           }, t("恢复出厂")),
         ),
@@ -5746,8 +5797,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 const isCollapsed = searching
                   ? (collapsedClustersInSearch[group.id] ?? false)
                   : collapsedClusters[group.id] === true
-                const hintValue = group.id === 'other' ? '' : hintValueOf(group.id)
-                const hintChanged = group.id !== 'other' && hintValue.trim() !== group.defaultHint.trim()
+                const supportsHint = group.supportsHint === true
+                const hintValue = supportsHint ? hintValueOf(group.id) : ''
+                const hintFilled = supportsHint && hintValue.trim().length > 0
                 return h('div', { key: group.id, className: 'dsh-tg-cluster', 'data-summary-cluster': group.id },
                   h('div', { className: 'dsh-tg-cluster-head' },
                     h('button', {
@@ -5770,15 +5822,15 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                         : null,
                       h('span', { style: styles.dim }, t("{p0} 项", { p0: group.items.length })),
                     ),
-                    group.id !== 'other'
-                      ? h('span', { style: styles.badge(hintChanged ? TOKEN.warn : TOKEN.muted) },
-                          hintValue.trim().length > 0 ? (hintChanged ? t("导语已改") : t("内置导语")) : t("无导语"))
+                    supportsHint
+                      ? h('span', { style: styles.badge(hintFilled ? TOKEN.warn : TOKEN.muted) },
+                          hintFilled ? t("已有导语") : t("无导语"))
                       : null,
                   ),
                   isCollapsed
                     ? null
                     : h(React.Fragment, null,
-                        group.id !== 'other'
+                        supportsHint
                           ? h('div', { className: 'dsh-tg-cluster-hint-inline' },
                               h('span', { style: styles.dim }, t("簇导语")),
                               h('input', {
@@ -5799,7 +5851,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                                 },
                               }),
                               h('span', { className: 'dsh-tg-num' },
-                                t("{p0}/80 · {p1}", { p0: codePointLength(hintValue), p1: hintChanged ? t('已改') : (group.builtin ? t('内置') : t('未填')) })),
+                                t("{p0}/80 · {p1}", { p0: codePointLength(hintValue), p1: hintFilled ? t('已填') : t('未填') })),
                               h('button', {
                                 type: 'button',
                                 className: btnClass(),
@@ -5815,7 +5867,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                                 type: 'button',
                                 className: btnClass(),
                                 style: { padding: '2px 7px', fontSize: '11px' },
-                                disabled: busy || drafting || !hintChanged,
+                                disabled: busy || drafting || !hintFilled,
                                 onClick: () => {
                                   updateClusterDrafts(previous => {
                                     const next = { ...previous }
@@ -5824,7 +5876,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                                   })
                                   updateClusterResets(previous => ({ ...previous, [group.id]: true }))
                                 },
-                              }, t("恢复默认")),
+                              }, t("清空")),
                             )
                           : null,
                         group.items.map(item => {

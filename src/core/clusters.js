@@ -13,88 +13,66 @@ export const BASE_CLUSTERS = Object.freeze([
     name: '核心高频常驻候选',
     catalogName: '核心文件与命令',
     catalogNameEn: 'Core Files & Shell',
-    hint: '读写文件、执行命令或检索网页等核心操作',
-    hintEn: 'read/write files, run commands, or search web',
     tools: ['bash', 'read', 'skill', 'compress', 'edit', 'write', 'ask_user_question', 'web_search', 'read_image', 'web_fetch', 'grep', 'glob'],
   },
   {
     id: 'multi-agent',
     name: '多代理与工作流',
     catalogNameEn: 'Multi-Agent & Workflow',
-    hint: '拆分子任务并行执行、派生子代理或编排工作流',
-    hintEn: 'split subtasks in parallel, spawn subagents, or orchestrate workflows',
     tools: ['workflow', 'subagent', 'subagent_fork', 'list_agents', 'wait_agent', 'list_subagent_models', 'send_message'],
   },
   {
     id: 'visual',
     name: '可视化与展示',
     catalogNameEn: 'Visual & Presentation',
-    hint: '渲染可视化图表、打开侧栏或展示产物',
-    hintEn: 'render charts, open sidebar, or present artifacts',
     tools: ['visualize', 'sidebar_open', 'present'],
   },
   {
     id: 'pdf',
     name: 'PDF 解析',
     catalogNameEn: 'PDF Parsing',
-    hint: '分块读取或后台解析 PDF 文档',
-    hintEn: 'read PDF chunks or parse PDF documents asynchronously',
     tools: ['read_pdf', 'async_parse_pdf'],
   },
   {
     id: 'context-ops',
     name: '上下文与缓存运维',
     catalogNameEn: 'Context & Cache Ops',
-    hint: '排查提示缓存、检索上下文或解压历史内容',
-    hintEn: 'inspect prompt cache, search context, or decompress history',
     tools: ['acp_status', 'decompress', 'acp_cache', 'acp_read_original_image', 'search_context'],
   },
   {
     id: 'schedule',
     name: '定时调度',
     catalogNameEn: 'Scheduled Tasks',
-    hint: '创建、查看或管理定时提醒任务',
-    hintEn: 'create, view, or edit scheduled tasks',
     tools: ['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view'],
   },
   {
     id: 'plugin-diag',
     name: '插件与框架诊断',
     catalogNameEn: 'Plugin & Runtime Diagnostics',
-    hint: '管理插件或排查 Cordis 框架状态',
-    hintEn: 'manage plugins or inspect Cordis runtime state',
     tools: ['plugin_manager', 'cordis_inspect'],
   },
   {
     id: 'goals',
     name: '目标与待办',
     catalogNameEn: 'Goals & Todos',
-    hint: '创建、更新或查询长期目标与待办清单',
-    hintEn: 'create, update, or query goals and todos',
     tools: ['update_goal', 'todo_write', 'create_goal', 'get_goal'],
   },
   {
     id: 'worktree',
     name: 'Worktree 与 Patch',
     catalogNameEn: 'Worktree & Patch',
-    hint: '应用补丁或切换 Git worktree 工作目录',
-    hintEn: 'apply patches or switch Git worktree directories',
     tools: ['apply_patch', 'enter_worktree', 'exit_worktree'],
   },
   {
     id: 'maid',
     name: '文件落点 Maid',
     catalogNameEn: 'File Placement (Maid)',
-    hint: '按工作区规范落盘或巡检文件归属',
-    hintEn: 'place files by workspace rules or audit file ownership',
     tools: ['maid_put', 'maid_audit', 'maid_opt_out'],
   },
   {
     id: 'jobs',
     name: '后台任务 Jobs',
     catalogNameEn: 'Background Jobs',
-    hint: '查看输出、列举或取消后台异步任务',
-    hintEn: 'inspect output, list, or kill background jobs',
     tools: ['job_output', 'job_kill', 'job_list'],
   },
 ]);
@@ -128,11 +106,9 @@ export function clusterNameOf(id, language = 'zh') {
   return id;
 }
 
-/** Built-in default loading hint for a cluster id, or '' for automatic clusters. */
-export function clusterHintOf(id, language = 'zh') {
-  const builtin = BASE_CLUSTERS.find(cluster => cluster.id === id);
-  if (builtin === undefined) return '';
-  return language === 'en' ? (builtin.hintEn ?? builtin.hint ?? '') : (builtin.hint ?? '');
+/** Default loading hint for a cluster id. All clusters default to empty so hints stay opt-in. */
+export function clusterHintOf(_id, _language = 'zh') {
+  return '';
 }
 
 /**

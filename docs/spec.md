@@ -33,10 +33,10 @@
 
 ### 2.2 静态分簇目录、摘要挡位与缓存保护
 
-- **内置分簇与导语**：内置 11 个工具簇及默认场景导语（`src/core/clusters.js`）；目录头声明优先按 `names` 精准加载、仅确需同簇多个配套工具时传 `clusters` 的选用策略（单批 20 项上限与整簇豁免配额在 `tg_load_tools` 参数 schema 声明），簇头渲染对应导语，且目录段退订文案 `catalogRetirementText()` 与加载器调用卡片标题 `presentCall()` 同步跟随有效目录语言输出中英双语（`src/core/policy.js`、`src/core/loader-tool.js`）。
+- **内置分簇与导语**：内置 11 个工具簇（`src/core/clusters.js`），内置簇与自动归簇默认导语均为空、按需由用户填写或 AI 起草，且按需目录中仅含 1 个工具的簇不渲染/不注入导语；目录头声明优先按 `names` 精准加载、仅确需同簇多个配套工具时传 `clusters` 的选用策略（单批 20 项上限与整簇豁免配额在 `tg_load_tools` 参数 schema 声明），控制面文案统一输出英文（`src/core/policy.js`、`src/core/loader-tool.js`）。
 - **三级摘要回退**：按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验）→ 边界感知截断（`summarize()`，≤ 120 码点）」解析 [src/core/policy.js#L240-L293]。
 - **会话内冻结**：`attachAgent` 时快照摘要与簇导语表，运行中修改摘要仅对新会话生效，不重写当前会话目录段 [src/index.js#L1045-L1085]。
-- **模型联合起草**：支持 `compact`（14 字内）/ `standard`（30 字内）/ `detailed`（90 字内）三挡长度控制 [src/core/summaries.js#L33-L77]，按簇分组起草并可选回填候选簇导语（≤ 80 码点）；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次 [src/index.js#L560-L674]。
+- **模型联合起草**：支持 `compact`（中 14 / 英 28）/ `standard`（中 30 / 英 60）/ `detailed`（中 90 / 英 120）三挡长度控制 [src/core/summaries.js#L33-L77]，按簇分组起草并仅为多工具按需簇可选回填候选簇导语（≤ 80 码点），透传前端未保存簇导语草稿并支持单行重起草附带同簇只读兄弟上下文；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次。精简常驻描述起草留约 85% 安全余量、超限自动定向压缩重试 1 次且不静默硬截断。
 
 ### 2.3 `tg_load_tools` 装载器与静态段撤回
 
@@ -73,14 +73,14 @@
 | A04 | `preset-only` 白名单隔离 | 仅保留预设自带工具与 `keep` / `keepPrefixes` 白名单，不注入 `tg_load_tools`；PTC 预设禁止选择该模式，手写配置运行期降级为不裁剪并告警 | F04 |
 | A05 | 装载器契约与回滚 | 支持部分成功、相似名建议、全成功 `available: []`、整簇豁免 20 项上限及 `restrict` 失败回滚 | F05 |
 | A06 | 缓存保护与静态段回执 | 会话内只增不减、摘要冻结；受遮蔽 `tool:*` 静态段撤回且不恢复，首次解锁随 `guidance` 投递一次 | F06 |
-| A07 | 分簇目录与联合起草 | 11 个内置簇导语与覆盖表生效；`POST /summaries/draft` 按簇分组与三挡长度起草，空正文自动降推理重试 | F07 |
+| A07 | 分簇目录与联合起草 | 内置簇与自动簇统一支持留空与覆盖表生效（单工具按需簇省略导语）；`POST /summaries/draft` 按簇分组与三挡长度起草，支持前端导语草稿透传与同簇只读兄弟参考，空正文自动降推理重试 | F07 |
 | A08 | 子代理分级治理 | `fork-only` 覆盖分叉子代理并放行独立子代理，`all` 覆盖全部子代理；旧 `"skip"` 自动迁移并告警 | F08 |
 | A09 | 会话恢复与分支重放 | native 读请求头、PTC 双通道重放还原已装载集合；事件不可读时安全回退状态文件 | F09 |
 | A10 | 配置事务与损坏降级 | 写前生成 `.bak` 并原子重命名；JSON 损坏零干预不覆写；运行期不可读、损坏或 `schemaVersion` 过新时保留已采纳的旧掩码不 fail-open | F10 |
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 362 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 365 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 
@@ -107,7 +107,7 @@
 | --- | --- |
 | `tests/config.test.mjs` | 策略 Schema 归一化、合法性校验、legacy `"skip"` 迁移、原子写入与损坏降级 |
 | `tests/policy.test.mjs` | 三态集合运算、`preset-only` 差集、目录渲染、部分成功展开、相似名建议、静态段撤回与子代理判定 |
-| `tests/clusters.test.mjs` | 内置簇归类、名称与默认导语映射 |
+| `tests/clusters.test.mjs` | 内置簇归类、名称与空默认导语约束 |
 | `tests/summaries.test.mjs` | 码点长度/截断、三挡提示词、摘要与簇导语持久化及损坏降级 |
 | `tests/draft.test.mjs` | 起草模型路线与长度挡位持久化及回落语义 |
 | `tests/sessions.test.mjs` | zstd 帧解码、事件解析、native/PTC 双通道装载重放与历史频次扫描 |

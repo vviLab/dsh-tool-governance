@@ -2642,18 +2642,31 @@ test('clusterHintSavePlan computes per-cluster diffs and removals against the sa
   assert.equal(clusterHintDirty(['schedule'], { schedule: '' }, {}, {}, defaults), false);
 });
 
-test('summary editor groups deferred tools by cluster, edits cluster hints, and saves clusters via PUT /summaries', async () => {
-  const rows = [{
-    name: 'workflow',
-    chars: 500,
-    state: 'deferred',
-    configured: true,
-    upstream: false,
-    reserved: false,
-    exempt: false,
-    stale: false,
-    summary: '用 JS 编排多代理',
-  }];
+test('summary editor groups deferred tools by cluster, edits cluster hints for multi-tool clusters, and saves clusters via PUT /summaries', async () => {
+  const rows = [
+    {
+      name: 'workflow',
+      chars: 500,
+      state: 'deferred',
+      configured: true,
+      upstream: false,
+      reserved: false,
+      exempt: false,
+      stale: false,
+      summary: '用 JS 编排多代理',
+    },
+    {
+      name: 'subagent',
+      chars: 500,
+      state: 'deferred',
+      configured: true,
+      upstream: false,
+      reserved: false,
+      exempt: false,
+      stale: false,
+      summary: '派生子代理',
+    },
+  ];
   const preset = {
     id: 'standard',
     catalog: { chars: 120, text: '' },
@@ -2662,8 +2675,8 @@ test('summary editor groups deferred tools by cluster, edits cluster hints, and 
       id: 'multi-agent',
       name: '多代理与工作流',
       builtin: true,
-      hint: '需要拆分子任务并行执行时加载',
-      tools: [{ name: 'workflow' }],
+      hint: '',
+      tools: [{ name: 'workflow' }, { name: 'subagent' }],
     }],
   };
   assert.equal(/--dsw-alias-bg-(primary|secondary|hover)\b/.test(source), false, 'must use real DSH --dsw-alias-bg-layer-* tokens');
@@ -2775,7 +2788,7 @@ test('summary editor groups deferred tools by cluster, edits cluster hints, and 
   assert.equal(collect(element, node => node.props?.['data-summary-cluster'] === 'multi-agent').length, 1);
   const input = collect(element, node => node.type === 'input' && node.props?.['aria-label'] === '多代理与工作流 的簇级导语')[0];
   assert.ok(input !== undefined, 'should render cluster hint input');
-  assert.equal(input.props.value, '需要拆分子任务并行执行时加载');
+  assert.equal(input.props.value, '');
 
   input.props.onChange({ target: { value: '自定义多代理簇导语' } });
   await pump();
@@ -3620,11 +3633,12 @@ test('unified Plan A SummaryStudio supports search, status filter, preview toggl
 test('SummaryStudio supports per-cluster hint redraft without overwriting tool summaries and exposes unified 批量 AI 起草 label', async () => {
   const rows = [
     { name: 'browser_open', chars: 800, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: '打开网页链接' },
+    { name: 'browser_click', chars: 800, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: '点击页面元素' },
   ];
   const preset = {
     id: 'standard',
     catalog: { chars: 120, text: '' },
-    tools: [{ id: 'browser', name: '浏览器', builtin: true, hint: '访问网页时加载', tools: [rows[0]] }],
+    tools: [{ id: 'browser', name: '浏览器', builtin: true, hint: '', tools: [rows[0], rows[1]] }],
   };
   let states = [];
   let cursor = 0;
@@ -3717,7 +3731,13 @@ test('SummaryStudio supports per-cluster hint redraft without overwriting tool s
 
   const draftReq = requests.find(r => r.url.endsWith('/summaries/draft') && r.method === 'POST');
   assert.ok(draftReq !== undefined);
-  assert.deepEqual(JSON.parse(draftReq.body), { preset: 'standard', names: ['browser_open'], includeClusterHints: true });
+  assert.deepEqual(JSON.parse(draftReq.body), {
+    preset: 'standard',
+    names: ['browser_open', 'browser_click'],
+    includeClusterHints: true,
+    clusterHints: { browser: '' },
+    clusterToolCounts: { browser: 2 },
+  });
 
   const hintInput = collect(element, node => node.type === 'input' && node.props?.['aria-label'] === '浏览器 的簇级导语')[0];
   assert.equal(hintInput.props.value, '需要打开或操作网页时加载');
@@ -5456,4 +5476,135 @@ test('changing draft language silently refreshes /state to update catalog previe
   assert.equal(onSavedCalls[0]?.silent, true, 'SummaryStudio language switch must pass { silent: true } to onSaved');
   const studioMsg = collect(studioEl, node => typeof node.type === 'function' && node.props?.message?.text !== undefined)[0];
   assert.ok(studioMsg !== undefined && /生成语言已改为「中文」/.test(studioMsg.props.message.text), 'SummaryStudio confirmation message must remain intact even when silent refresh returns false');
+});
+
+test('SummaryStudio hides hint row for single-tool deferred clusters, preserves saved hint on disk, and sends live clusterHints + siblingTools on single-row redraft', async () => {
+  const rows = [
+    { name: 'workflow', chars: 500, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: 'Orchestrate workflow' },
+    { name: 'subagent', chars: 500, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: 'Spawn isolated subagent' },
+    { name: 'read_pdf', chars: 500, state: 'deferred', configured: true, upstream: false, reserved: false, exempt: false, stale: false, summary: 'Read PDF chunks' },
+  ];
+  const preset = {
+    id: 'standard',
+    catalog: { chars: 120, text: '' },
+    tools: [
+      { id: 'multi-agent', name: '多代理与工作流', builtin: true, hint: '', tools: [rows[0], rows[1]] },
+      { id: 'pdf', name: 'PDF 解析', builtin: true, hint: '', tools: [rows[2]] },
+    ],
+  };
+  let states = [];
+  let cursor = 0;
+  let dirty = false;
+  const effects = [];
+  const deps = new Map();
+  let effectCursor = 0;
+  const React = {
+    Fragment: 'fragment',
+    createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children: children.flat(Infinity) } }),
+    useState: init => {
+      const idx = cursor++;
+      if (idx >= states.length) states.push(typeof init === 'function' ? init() : init);
+      const set = next => {
+        const prev = states[idx];
+        states[idx] = typeof next === 'function' ? next(prev) : next;
+        dirty = true;
+      };
+      return [states[idx], set];
+    },
+    useEffect: (fn, list) => {
+      const index = effectCursor++;
+      const previous = deps.get(index);
+      const changed = previous === undefined || list === undefined
+        || list.length !== previous.length
+        || (list.length > 0 && list.some((item, position) => !Object.is(item, previous[position])));
+      if (changed) {
+        deps.set(index, list ?? []);
+        effects.push(fn);
+      }
+    },
+    useMemo: fn => fn(),
+    useCallback: fn => fn,
+    useRef: init => ({ current: init }),
+  };
+  const requests = [];
+  const jsonRes = payload => ({
+    ok: true,
+    status: 200,
+    headers: { get: name => (String(name).toLowerCase() === 'content-type' ? 'application/json' : null) },
+    text: async () => JSON.stringify(payload),
+    json: async () => payload,
+  });
+  const exported = loadClient({
+    fetch: async (url, init = {}) => {
+      requests.push({ url, method: init.method ?? 'GET', body: init.body });
+      if (url.endsWith('/summaries') && (init.method ?? 'GET') === 'GET') {
+        return jsonRes({
+          entries: {},
+          // `pdf` already has a saved hint on disk from when it had 2 deferred tools;
+          // hiding it while only 1 tool is deferred must NOT emit `removeClusters: ['pdf']`.
+          clusters: { pdf: 'saved pdf hint on disk' },
+          draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'profile', lengthTier: 'standard' },
+          warnings: [],
+        });
+      }
+      if (url.endsWith('/summaries/draft') && init.method === 'POST') {
+        return jsonRes({ ok: true, drafts: { workflow: 'Coordinate multi-agent tasks' } });
+      }
+      if (url.endsWith('/summaries') && init.method === 'PUT') {
+        const parsed = JSON.parse(init.body);
+        return jsonRes({ ok: true, entries: parsed.entries ?? {}, clusters: { pdf: 'saved pdf hint on disk', ...(parsed.clusters ?? {}) } });
+      }
+      return jsonRes({});
+    },
+  }).factory(name => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected require: ${name}`);
+  });
+  const Studio = exported.__test.SummaryStudio;
+  const actionsRef = { current: null };
+  let element;
+  const pump = async () => {
+    for (let round = 0; round < 8; round += 1) {
+      cursor = 0;
+      effectCursor = 0;
+      element = Studio({ preset, rows, catalog: preset.catalog, onDirtyChange() {}, onSaved() {}, actionsRef });
+      for (const effect of effects.splice(0)) effect();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!dirty) break;
+      dirty = false;
+    }
+  };
+  await pump();
+
+  const pdfHintInput = collect(element, node => node.type === 'input' && node.props?.['aria-label'] === 'PDF 解析 的簇级导语')[0];
+  assert.equal(pdfHintInput, undefined, 'single-tool deferred cluster must hide cluster hint input');
+
+  const multiHintInput = collect(element, node => node.type === 'input' && node.props?.['aria-label'] === '多代理与工作流 的簇级导语')[0];
+  assert.ok(multiHintInput !== undefined, 'multi-tool deferred cluster must render cluster hint input');
+  multiHintInput.props.onChange({ target: { value: 'unsaved live hint' } });
+  await pump();
+
+  const wfRow = collect(element, node => node.props?.['data-summary-row'] === 'workflow')[0];
+  const wfRedraftBtn = collect(wfRow, node => node.type === 'button' && textOf(node) === '重起草')[0];
+  assert.ok(wfRedraftBtn !== undefined);
+  wfRedraftBtn.props.onClick();
+  await pump();
+
+  const draftReq = requests.find(r => r.url.endsWith('/summaries/draft') && r.method === 'POST');
+  assert.ok(draftReq !== undefined);
+  assert.deepEqual(JSON.parse(draftReq.body), {
+    preset: 'standard',
+    names: ['workflow'],
+    clusterHints: { 'multi-agent': 'unsaved live hint', pdf: '' },
+    clusterToolCounts: { 'multi-agent': 2, pdf: 1 },
+    siblingTools: [{ name: 'subagent', summary: 'Spawn isolated subagent' }],
+  });
+
+  await actionsRef.current.save();
+  await pump();
+  const putReq = requests.find(r => r.url.endsWith('/summaries') && r.method === 'PUT');
+  assert.ok(putReq !== undefined);
+  const putBody = JSON.parse(putReq.body);
+  assert.deepEqual(putBody.clusters, { 'multi-agent': 'unsaved live hint' });
+  assert.equal(putBody.removeClusters, undefined, 'hidden single-tool cluster saved hint must not be removed');
 });

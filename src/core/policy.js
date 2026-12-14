@@ -373,15 +373,13 @@ export function catalogText({ clusters, summaries, clusterHints = {}, ptc = fals
     const defaultHint = typeof cluster.hintEn === 'string' && cluster.hintEn.trim().length > 0
       ? cluster.hintEn.trim()
       : (typeof cluster.hint === 'string' ? cluster.hint.trim() : '');
-    const hint = typeof override === 'string' && override.trim().length > 0
-      ? override.trim()
-      : defaultHint;
+    // Single-tool clusters in the on-demand catalog omit cluster hints so the
+    // tool's own summary stands alone without redundant framing.
+    const hint = cluster.tools.length <= 1
+      ? ''
+      : (typeof override === 'string' && override.trim().length > 0 ? override.trim() : defaultHint);
     if (typeof cluster.id === 'string' && cluster.id.startsWith('auto:') && cluster.tools.length === 1) {
-      rows.push(
-        hint.length > 0
-          ? `- ${items[0]}; when to use: ${hint}`
-          : `- ${items[0]}`,
-      );
+      rows.push(`- ${items[0]}`);
       continue;
     }
     const label = typeof cluster.catalogNameEn === 'string' && cluster.catalogNameEn.trim().length > 0

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildClusters, clusterIdOf, clusterNameOf } from '../src/core/clusters.js';
+import { buildClusters, clusterHintOf, clusterIdOf, clusterNameOf } from '../src/core/clusters.js';
 
 test('built-in tools map to their cluster', () => {
   assert.equal(clusterIdOf('bash'), 'core');
@@ -22,7 +22,10 @@ test('buildClusters orders built-ins first and never loses a tool', () => {
   assert.equal(clusters[0].name, '核心高频常驻候选');
   assert.equal(clusters[0].catalogName, '核心文件与命令');
   for (const cluster of clusters) {
-    assert.equal(cluster.hint.endsWith('时加载'), false, `redundant suffix on ${cluster.id}`);
+    assert.equal(cluster.hint, '', `built-in and automatic clusters default to empty hint (${cluster.id})`);
+    assert.equal(cluster.hintEn, '', `built-in and automatic clusters default to empty hintEn (${cluster.id})`);
+    assert.equal(clusterHintOf(cluster.id, 'zh'), '');
+    assert.equal(clusterHintOf(cluster.id, 'en'), '');
   }
   const names = clusters.flatMap(cluster => cluster.tools).sort();
   assert.deepEqual(names, ['bash', 'mcp__github__create_issue', 'oddball', 'workflow']);
