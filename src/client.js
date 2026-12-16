@@ -343,6 +343,12 @@ window.__ModuleLoader__.load({
       "（{p0} 字）": " ({p0} chars)",
       "{p0}字": "{p0} chars",
       "· 节省": " · saved",
+      "· 含目录": " · incl. catalog",
+      "目录开销按已保存策略计，保存后更新": "Catalog cost uses the saved policy and updates after you save",
+      "已扣除按需目录的估算 tokens": "Already subtracts the on-demand catalog's estimated tokens",
+      "待保存": "Pending save",
+      "（待保存）": " (pending save)",
+      "按需目录文本的估算 tokens": "Estimated tokens of the on-demand catalog text",
       "{p0} / {p1} 项": "{p0} / {p1} tools",
       "（含精简 {p0}）": "(including {p0} slim)",
       "· 精简省 {p0}": " · slim saves {p0}",
@@ -539,7 +545,16 @@ window.__ModuleLoader__.load({
       "配置该预设 →": "Configure this preset →",
       "活跃预设总数": "Active presets",
       "已启用裁剪": "Cropping enabled",
-      "最高真实净节省{p0}": "Best true net saving{p0}",
+      "活跃预设": "Active presets",
+      "· 已启用裁剪": " · cropping enabled",
+      "最高真实净节省": "Best true net saving",
+      "最高含目录节省": "Best saving incl. catalog",
+      "最高净节省": "Best net saving",
+      "节省": "Saved",
+      "净节省只按工具定义计": "Net saving counts tool definitions only",
+      "净节省 / 含目录：净节省只按工具定义计，含目录再扣除按需目录开销": "Net saving / incl. catalog: net saving counts tool definitions only; incl. catalog also subtracts the on-demand catalog cost",
+      "「净节省」只按工具定义计；「含目录」再扣除按需披露静态目录自身开销（英文 0.3 / 中文 0.6 tok/字，仅供参考）；直通模式预设也可点「分析」查看其潜在可折叠的大工具。": "Net saving counts tool definitions only; incl. catalog also subtracts the static on-demand catalog's own overhead (0.3 ASCII / 0.6 non-ASCII tok/char, for reference only); a passthrough preset can still be analyzed to see which large tools could be folded.",
+      "统计指标": "Statistics metrics",
       "没有活跃的预设。": "No preset is active.",
       "Agent 预设": "Agent preset",
       "模式": "Mode",
@@ -575,12 +590,12 @@ window.__ModuleLoader__.load({
       "常驻 Tokens（{p0} / {p1} 项）": "Resident tokens ({p0} / {p1} tools)",
       "常驻估算 tokens（{p0} / {p1} 项）": "Resident est. tokens ({p0} / {p1} tools)",
       "常驻定义字符（{p0} / {p1} 项）": "Resident definition chars ({p0} / {p1} tools)",
-      "按需目录开销": "On-demand catalog cost",
       "分母为可治理估算 tokens（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪": "The denominator is governable estimated tokens (resident + saved + on demand + blocked) and excludes host-managed built-ins, which this plugin cannot crop",
       "分母为可治理字符（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪": "The denominator is governable characters (resident + saved + on demand + blocked) and excludes host-managed built-ins, which this plugin cannot crop",
-      "真实净节省（扣目录，不含内置自管）": "True net saving (after catalog cost, excluding host-managed built-ins)",
       "{p0} 项": "{p0} tools",
-      "内置自管 · {p0}": "Host-managed built-ins · {p0}",
+      "{p0} 项 {p1}": "{p0} tools {p1}",
+      "· 目录开销": " · catalog cost",
+      "· 内置自管": " · host-managed built-ins",
       "Token 预算构成（全量 {p0} = 可治理 {p1} + 内置自管 {p2}）": "Token budget (total {p0} = governable {p1} + host-managed built-ins {p2})",
       "估算 Token 预算构成（全量 ~{p0} = 可治理 ~{p1} + 内置自管 ~{p2}）": "Estimated token budget (total ~{p0} = governable ~{p1} + host-managed built-ins ~{p2})",
       "字符预算构成（全量 {p0} 字符 = 可治理 {p1} + 内置自管 {p2}）": "Character budget (total {p0} = governable {p1} + host-managed built-ins {p2})",
@@ -595,6 +610,7 @@ window.__ModuleLoader__.load({
       "按需目录的 {p0}（{p1} 字符）不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。": "The catalog's {p0} ({p1} chars) is not part of this ratio: it is charged as extra overhead and already subtracted from the true net saving. The number counts the saved catalog text and follows the new on-demand set once the policy is saved.",
       "按需目录的约 {p0} tok（{p1} 字符）不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。": "The catalog's ~{p0} tok ({p1} chars) are not part of this ratio: they are charged as extra overhead and already subtracted from the true net saving. The number counts the saved catalog text and follows the new on-demand set once the policy is saved.",
       "按需目录的 {p0} 字符不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。": "The catalog's {p0} characters are not part of this ratio: they are charged as extra overhead and already subtracted from the true net saving. The number counts the saved catalog text and follows the new on-demand set once the policy is saved.",
+      "按需目录的 {p0}（{p1} 字符）作为额外开销已从「含目录」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。": "The catalog's {p0} ({p1} chars) is charged as extra overhead and already subtracted from saving incl. catalog; the number counts the saved catalog text and follows the new on-demand set once the policy is saved.",
       "该模式不生成按需目录，目录开销为零。": "This mode builds no catalog, so the catalog cost is zero.",
       "按工具簇分布": "Distribution by cluster",
       "工具数": "Tools",
@@ -630,6 +646,10 @@ window.__ModuleLoader__.load({
       "命中覆盖": "Overrides used",
       "展开预览将按需折叠的工具（共 {p0} 项）": "Preview the {p0} tools that will be folded on demand",
       "屏蔽其余 {p0} 项全局工具 · 净省 {p1}%": "Block the other {p0} global tools · net saving {p1}%",
+      "屏蔽其余 {p0} 项全局工具 · 净节省 {p1}%": "Block the other {p0} global tools · net saving {p1}%",
+      "预计常驻 {p0} · 按需 {p1} 项 · 净节省 {p2}%": "Expected resident {p0} · on demand {p1} tools · net saving {p2}%",
+      " · 含目录 {p0}%": " · incl. catalog {p0}%",
+      " · 含目录 {p0}": " · incl. catalog {p0}",
       "其余全局工具均由内置自管，本层无需屏蔽": "Every other global tool is host-managed, so this layer blocks nothing",
       "预计常驻 {p0} · 按需 {p1} 项 · 净省 {p2}%": "Expected resident {p0} · on demand {p1} tools · net saving {p2}%",
       "预计常驻 ~{p0} tok · 按需 {p1} 项 · 净省 {p2}%": "Expected resident ~{p0} tok · on demand {p1} tools · net saving {p2}%",
@@ -651,6 +671,7 @@ window.__ModuleLoader__.load({
       "零干预（不写裁剪项）": "Zero intervention (no cropping entries)",
       "预计常驻 ~{p0} tok · 净省 {p1}%": "Expected resident ~{p0} tok · net saving {p1}%",
       "预计常驻 {p0} · 净省 {p1}%": "Expected resident {p0} · net saving {p1}%",
+      "预计常驻 {p0} · 净节省 {p1}%": "Expected resident {p0} · net saving {p1}%",
       "按需目录衔接（零等待生效）": "Catalog hand-off (effective immediately)",
       "内置出厂表 + 规则截断": "Built-in factory table + rule truncation",
       "已选「治理」的预设将立即使用内置出厂摘要与确定性边界截断生成静态目录，不在向导内调用模型，避免耗时或缺少模型凭据阻塞初始化。": "Presets set to Governance get their static catalog immediately from the built-in factory summaries and deterministic truncation. No model is called inside the wizard, so a slow call or a missing credential cannot block setup.",
@@ -1060,131 +1081,40 @@ window.__ModuleLoader__.load({
       return tools?.[row.name] ?? 'resident'
     }
 
-    /**
-     * Metrics of a whole preset (saved state when `tools` is omitted).
-     *
-     * Upstream-managed tools are counted separately: they are not part of the
-     * resident character budget and only "disabled" is meaningful for them.
-     */
     /** Soft cap for resident tool count in governance mode (sparse/lightweight model guidance). */
     const SPARSE_MODEL_RESIDENT_SOFT_CAP = 20
+    /** Saved deferred tool names, used to tell whether the saved catalog matches a draft. */
+    function savedDeferredNames(preset) {
+      return (preset?.rows ?? [])
+        .filter(row => !row.stale && row.upstream !== true && row.state === 'deferred')
+        .map(row => row.name)
+        .sort()
+    }
 
-    function draftMetrics(rows, tools) {
-      let residentChars = 0
-      let residentTokens = 0
-      let residentCount = 0
-      let slimCount = 0
-      let slimSavedChars = 0
-      let slimSavedTokens = 0
-      let activeTotalCount = 0
-      let totalChars = 0
-      let totalTokens = 0
-      let deferredCount = 0
-      let disabledCount = 0
-      let upstreamCount = 0
-      let upstreamChars = 0
-      let upstreamTokens = 0
-      let disabledChars = 0
-      let disabledTokens = 0
-      let deferredChars = 0
-      let deferredTokens = 0
-      for (const row of rows) {
-        if (row.stale) continue
-        const state = effectiveState(row, tools)
-        const tok = rowTokens(row)
-        if (row.upstream === true) {
-          // A blocked upstream tool IS a saving this layer achieved, so it joins
-          // the governed budget — exactly as `presetStats` counts it. Dropping
-          // it here made the config page report 0% for a draft the analytics
-          // page scored at 40%.
-          if (state === 'disabled') {
-            disabledCount += 1
-            disabledChars += row.chars
-            disabledTokens += tok
-            totalChars += row.chars
-            totalTokens += tok
-          } else {
-            upstreamCount += 1
-            upstreamChars += row.chars
-            upstreamTokens += tok
-          }
-          continue
-        }
-        activeTotalCount += 1
-        totalChars += row.chars
-        if (state === 'deferred') {
-          deferredCount += 1
-          deferredChars += row.chars
-          deferredTokens += tok
-          totalTokens += tok
-        } else if (state === 'disabled') {
-          disabledCount += 1
-          disabledChars += row.chars
-          disabledTokens += tok
-          totalTokens += tok
-        } else {
-          residentCount += 1
-          const saved = state === 'slim' && row.slimStatus === 'ready' && typeof row.slimSavedChars === 'number'
-            ? Math.max(0, row.slimSavedChars)
-            : 0
-          const rawSavedTok = state === 'slim' && row.slimStatus === 'ready'
-            ? rowSlimSavedTokens(row)
-            : 0
-          const savedTok = Math.max(0, rawSavedTok)
-          const effTok = Math.max(0, tok - rawSavedTok)
-          if (state === 'slim' && row.slimStatus === 'ready') slimCount += 1
-          slimSavedChars += saved
-          slimSavedTokens += savedTok
-          residentChars += Math.max(0, row.chars - saved)
-          residentTokens += effTok
-          totalTokens += effTok + savedTok
-        }
-      }
-      const netSaving = totalTokens > 0 ? Math.max(0, 1 - residentTokens / totalTokens) : 0
-      return {
-        residentChars,
-        residentTokens,
-        residentCount,
-        slimCount,
-        slimSavedChars,
-        slimSavedTokens,
-        activeTotalCount,
-        totalChars,
-        totalTokens,
-        // Same name and same meaning as in `presetStats`: governed footprint
-        // plus the upstream-managed ones this layer cannot crop. The config page
-        // only reads `netSaving`, but publishing the field keeps the two
-        // aggregators interchangeable.
-        budgetChars: totalChars + upstreamChars,
-        budgetTokens: totalTokens + upstreamTokens,
-        deferredCount,
-        deferredChars,
-        deferredTokens,
-        disabledCount,
-        disabledChars,
-        disabledTokens,
-        upstreamCount,
-        upstreamChars,
-        upstreamTokens,
-        netSaving,
-      }
+    /** True when the saved catalog was built from exactly this deferred set. */
+    function catalogMatchesDraft(preset, deferredNames) {
+      if (preset?.mode !== 'governance') return false
+      const saved = savedDeferredNames(preset)
+      const draft = [...deferredNames].sort()
+      return saved.length === draft.length && saved.every((name, index) => name === draft[index])
     }
 
     /**
-     * Full budget breakdown of one preset, for the analytics view.
-     *
-     * `draftMetrics` answers "what would this save?" for the governance form;
-     * the analytics view must also cover passthrough / preset-only presets and
-     * charge the catalog's own text against the saving. Rules:
+     * Single budget breakdown of one preset, shared by the policy and the
+     * analytics views. Rules:
      * - passthrough ignores stored per-tool states entirely;
      * - preset-only keeps `presetOwn ∪ keep ∪ keepPrefixes` and blocks the rest;
      * - governance applies the draft tri-state;
      * - upstream-managed rows are never resident and count as their own band.
-     * `catalogChars` is the saved catalog text: an unsaved draft cannot know
-     * the text the host would build, so the tile says "saved" explicitly.
+     * `netSaving` counts tool definitions only; `withCatalogSaving` additionally
+     * charges the on-demand catalog's own text. `catalogTokens` is the saved
+     * catalog text: an unsaved draft cannot know the text the host would build,
+     * so when the draft's deferred set differs from the saved one, or the draft
+     * carries unsaved summary/cluster-intro edits (`draft.catalogDirty`),
+     * `catalogStale` is true and callers mark the value as pending save.
      * @param {object} preset - one `/state` preset entry.
-     * @param {{mode: string, tools: Record<string,string>, keep: string[], keepPrefixes: string[]}} [draft] - edited draft.
-     * @returns {{mode: string, residentChars: number, catalogChars: number, deferredChars: number, disabledChars: number, upstreamChars: number, totalChars: number, deferredCount: number, disabledCount: number, upstreamCount: number, netSaving: number, trueSaving: number}} breakdown.
+     * @param {{mode: string, tools: Record<string,string>, keep: string[], keepPrefixes: string[], catalogDirty?: boolean}} [draft] - edited draft.
+     * @returns {{mode: string, residentChars: number, catalogChars: number, deferredChars: number, disabledChars: number, upstreamChars: number, totalChars: number, deferredCount: number, disabledCount: number, upstreamCount: number, netSaving: number, withCatalogSaving: number, catalogStale: boolean}} breakdown.
      */
     function presetStats(preset, draft) {
       const mode = draft?.mode ?? preset?.mode ?? 'passthrough'
@@ -1205,6 +1135,7 @@ window.__ModuleLoader__.load({
       let deferredCount = 0
       let disabledCount = 0
       let upstreamCount = 0
+      const deferredNames = []
 
       if (mode === 'passthrough') {
         for (const row of rows) {
@@ -1265,6 +1196,7 @@ window.__ModuleLoader__.load({
           activeTotalCount += 1
           if (state === 'deferred') {
             deferredCount += 1
+            deferredNames.push(row.name)
             deferredChars += row.chars
             deferredTokens += tok
           } else if (state === 'disabled') {
@@ -1291,13 +1223,16 @@ window.__ModuleLoader__.load({
 
       const catalogChars = mode === 'governance' && deferredCount > 0 ? (preset?.catalog?.chars ?? 0) : 0
       const catalogTokens = mode === 'governance' && deferredCount > 0 ? catalogTokensOf(preset) : 0
+      const catalogStale = mode === 'governance' && deferredCount > 0
+        && (draft?.catalogDirty === true || !catalogMatchesDraft(preset, deferredNames))
       const totalChars = residentChars + slimSavedChars + deferredChars + disabledChars
       const totalTokens = residentTokens + slimSavedTokens + deferredTokens + disabledTokens
       const netSaving = totalTokens > 0 ? Math.max(0, 1 - residentTokens / totalTokens) : 0
       // `totalTokens` is the governed budget (it excludes upstream-managed tools
-      // this layer cannot crop), which is the same basis as `netSaving`. The
-      // stacked bar reports `budgetTokens` and names the upstream part separately.
-      const trueSaving = totalTokens > 0 ? Math.max(0, 1 - (residentTokens + catalogTokens) / totalTokens) : 0
+      // this layer cannot crop), which is the same basis as both saving fields.
+      // `netSaving` counts tool definitions; `withCatalogSaving` also charges
+      // the on-demand catalog text.
+      const withCatalogSaving = totalTokens > 0 ? Math.max(0, 1 - (residentTokens + catalogTokens) / totalTokens) : 0
       return {
         mode,
         residentChars,
@@ -1326,7 +1261,8 @@ window.__ModuleLoader__.load({
         disabledCount,
         upstreamCount,
         netSaving,
-        trueSaving,
+        withCatalogSaving,
+        catalogStale,
       }
     }
 
@@ -1829,12 +1765,6 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 .dsh-tg-summary-strip strong{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328);margin:0 3px}
 .dsh-tg-linkbtn{border:none;background:transparent;color:var(--dsw-alias-brand-primary,#0969da);font-size:12px;cursor:pointer;padding:2px 4px;white-space:nowrap}
 @media (hover:hover){.dsh-tg-linkbtn:hover{text-decoration:underline}}
-.dsh-tg-stats-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));grid-auto-rows:1fr;gap:8px}
-.dsh-tg-stat{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
-.dsh-tg-stat.accent{border-bottom:2px solid var(--dsw-alias-brand-primary,#0969da)}
-.dsh-tg-stat-val{font-size:17px;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1f2328)}
-.dsh-tg-stat-val.brand{color:var(--dsw-alias-brand-primary,#0969da)}
-.dsh-tg-stat-label{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a))}
 .dsh-tg-table-wrap{overflow-x:auto;border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px}
 .dsh-tg-table{width:100%;border-collapse:collapse;font-size:12px}
 .dsh-tg-table th{font-size:11px;font-weight:600;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));text-align:left;padding:5px 5px;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));white-space:normal;line-height:1.25}
@@ -1897,7 +1827,6 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
   .dsh-tg-slim-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 96px 56px 88px}
   .dsh-tg-sum-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 86px 104px}
   .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 52px 42px 62px 204px}
-  .dsh-tg-stats-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .dsh-tg-wiz-scan{grid-template-columns:minmax(0,1fr) 52px}
   .dsh-tg-wiz-scan > .dsh-tg-hide-narrow{display:none}
 }
@@ -1913,7 +1842,6 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
      single wrapping line of labels instead. */
   .dsh-tg-tool-head{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
   .dsh-tg-tool-head > .dsh-tg-col-head,.dsh-tg-tool-head > .dsh-tg-num{justify-self:auto !important;text-align:left !important}
-  .dsh-tg-stats-kpis{grid-template-columns:minmax(0,1fr)}
 }
 `
 
@@ -2608,6 +2536,16 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         return candidate !== undefined && canonical(candidate) !== canonical(draftFromPreset(item))
       }, [drafts])
 
+      // Summary and cluster-intro drafts are edited inside the governance view
+      // only. Hide their dirty marker while the preset's draft mode is not
+      // governance so saving passthrough / preset-only cannot leave a star or
+      // "other presets unsaved" notice with no editor to clear it. The drafts
+      // stay in memory, so switching back to governance surfaces them again.
+      const summaryDirtyOf = useCallback(item => {
+        if (item === undefined || summaryDirtyByPreset[item.id] !== true) return false
+        return (drafts[item.id] ?? draftFromPreset(item)).mode === 'governance'
+      }, [drafts, summaryDirtyByPreset])
+
       const updateDraft = useCallback(patch => {
         if (preset === undefined) return
         setDrafts(previous => ({
@@ -2955,12 +2893,13 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       }
 
       const rows = preset?.rows ?? []
-      const savedMetrics = draftMetrics(rows)
-      const liveMetrics = draftMetrics(rows, draft?.tools)
+      const emptyMetrics = presetStats({ mode: 'passthrough', rows: [], presetOwn: [], keep: [], keepPrefixes: [] })
+      const savedMetrics = preset === undefined ? emptyMetrics : presetStats(preset, draftFromPreset(preset))
+      const activeSummaryDirty = summaryDirtyOf(preset)
+      const liveMetrics = preset === undefined ? emptyMetrics : presetStats(preset, { ...draft, catalogDirty: activeSummaryDirty })
       const deferredSaved = deferredRowsOf(rows)
       const staleRows = rows.filter(row => row.stale)
       const staleCount = staleRows.length
-      const activeSummaryDirty = preset !== undefined && summaryDirtyByPreset[preset.id] === true
       const inSummaryView = draft?.mode === 'governance' && subTab === 'summaries'
       // Go through the projection, not `presetOnlyBlocked()` directly: the two
       // used to disagree when a draft omitted `keep` (the raw helper reads that
@@ -2971,7 +2910,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         : { total: 0, keptCount: 0, blockedCount: 0, blocked: [] }
       // Budget of the currently selected mode, used by the compact strips for
       // `preset-only` / `passthrough` before the user opens the analytics tab.
-      const modeStats = preset !== undefined && draft !== undefined ? presetStats(preset, draft) : undefined
+      const modeStats = preset !== undefined && draft !== undefined
+        ? presetStats(preset, { ...draft, catalogDirty: activeSummaryDirty })
+        : undefined
 
       const draftStateOf = row => effectiveState(row, draft?.tools)
       const policyQueryTerm = query.trim().toLowerCase()
@@ -3026,15 +2967,15 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       // Cross-preset dirty state drives the 策略配置 tab dot and the scope-bar
       // pill, so a draft left on another preset is never silently forgotten.
       const anyDirty = presets.some(item => policyDirtyOf(item)
-        || summaryDirtyByPreset[item.id] === true
+        || summaryDirtyOf(item)
         || slimDirtyOf(item))
       const otherDirty = presets.filter(item => item.id !== preset?.id
-        && (policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item))).length
+        && (policyDirtyOf(item) || summaryDirtyOf(item) || slimDirtyOf(item))).length
       // A draft left on another preset needs a one-click way back to it: the
       // scope-bar pill and the save bar both jump to that preset instead of
       // only counting it.
       const firstOtherDirty = presets.find(item => item.id !== preset?.id
-        && (policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item)))
+        && (policyDirtyOf(item) || summaryDirtyOf(item) || slimDirtyOf(item)))
 
       /**
        * Switch the editor to another preset without carrying view filters over.
@@ -3105,6 +3046,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       const deltaLabel = deltaResident !== 0 || deltaSaving !== 0
         ? t("（预计 {p0}{p1}% / {p2}）", { p0: deltaSaving > 0 ? '+' : '', p1: deltaSaving, p2: signedTokens(deltaResident) || '0' })
         : ''
+      // A stale draft whose saved catalog is empty cannot know the catalog
+      // cost the host will build, so show an honest dash instead of repeating
+      // the net value.
+      const catalogSavingText = metrics => metrics.catalogStale && metrics.catalogTokens === 0
+        ? '—'
+        : `${Math.round(metrics.withCatalogSaving * 100)}%`
       // Plan 2: full-width dedicated metric strip below the sub-tabs row so
       // long breakdown counters never wrap into a floating right-aligned stair.
       const compactSummary = h('div', {
@@ -3124,7 +3071,22 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             h('span', { style: styles.dim }, t("（{p0} 字）", { p0: formatChars(liveMetrics.residentChars) })),
           ),
           deltaLabel !== '' ? h('span', { className: 'dsh-tg-kpi-delta' }, deltaLabel) : null,
-          h('span', { className: 'dsh-tg-metric-item' }, t("· 节省"), h('strong', { className: liveMetrics.netSaving > 0 ? 'dsh-tg-metric-saving' : undefined }, `${Math.round(liveMetrics.netSaving * 100)}%`)),
+          h('span', { className: 'dsh-tg-metric-item' }, t("· 净节省"), h('strong', { className: liveMetrics.netSaving > 0 ? 'dsh-tg-metric-saving' : undefined }, `${Math.round(liveMetrics.netSaving * 100)}%`)),
+          liveMetrics.catalogTokens > 0 || liveMetrics.catalogStale
+            ? h('span', {
+                className: 'dsh-tg-metric-item',
+                'data-tg-tip': liveMetrics.catalogStale
+                  ? t("目录开销按已保存策略计，保存后更新")
+                  : t("已扣除按需目录的估算 tokens"),
+                'data-tg-tip-pos': 'below left',
+              },
+                t("· 含目录"),
+                h('strong', null, catalogSavingText(liveMetrics)),
+                liveMetrics.catalogStale
+                  ? h('span', { className: 'dsh-tg-badge warn', 'data-tg-tip': t("目录开销按已保存策略计，保存后更新"), 'data-tg-tip-pos': 'below' }, t("待保存"))
+                  : null,
+              )
+            : null,
         ),
         h('span', { className: 'dsh-tg-subnav-metrics-sub' },
           h('span', { className: 'dsh-tg-metric-item' },
@@ -3138,6 +3100,15 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
                 'data-tg-tip-pos': 'below',
               }, t("· 精简省 {p0}", { p0: formatChars(liveMetrics.slimSavedTokens) }))
+            : null,
+          liveMetrics.catalogTokens > 0 || liveMetrics.catalogStale
+            ? h('span', {
+                className: 'dsh-tg-metric-item',
+                'data-tg-tip': liveMetrics.catalogStale
+                  ? t("目录开销按已保存策略计，保存后更新")
+                  : t("按需目录文本的估算 tokens"),
+                'data-tg-tip-pos': 'below',
+              }, t("· 目录开销"), h('strong', null, formatChars(liveMetrics.catalogTokens)))
             : null,
           h('span', { className: 'dsh-tg-metric-item' }, t("· 按需"), h('strong', null, String(liveMetrics.deferredCount))),
           h('span', { className: 'dsh-tg-metric-item' }, t("· 禁用"), h('strong', null, String(liveMetrics.disabledCount))),
@@ -4348,7 +4319,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             onChange: event => switchPreset(event.target.value),
           },
             presets.map(item => {
-              const itemDirty = policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true || slimDirtyOf(item)
+            const itemDirty = policyDirtyOf(item) || summaryDirtyOf(item) || slimDirtyOf(item)
               const itemDraft = drafts[item.id] ?? draftFromPreset(item)
               return h('option', { key: item.id, value: item.id },
                 `${presetLabel(item)}`
@@ -4403,10 +4374,28 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         const active = presets.filter(item => !item.stalePreset)
         const scope = statsScope === 'all' || active.some(item => item.id === statsScope) ? statsScope : 'all'
         const draftOf = item => drafts[item.id] ?? draftFromPreset(item)
-        const dirtyOf = item => policyDirtyOf(item) || summaryDirtyByPreset[item.id] === true
-        const statsOf = item => presetStats(item, draftOf(item))
+        const dirtyOf = item => policyDirtyOf(item) || summaryDirtyOf(item)
+        const statsOf = item => presetStats(item, { ...draftOf(item), catalogDirty: summaryDirtyOf(item) })
 
-        const selector = h('div', { className: 'dsh-tg-scope-inline' },
+        // The analytics view now wears the policy view's skeleton: one
+        // `dsh-tg-tabpanel` holding a `scope-inline` bar, a `subnav` carrying the
+        // metric strip (no sub-tab row — analytics has nothing to switch
+        // between) and a `pane` for the charts and tables. The KPI card grid is
+        // gone; every number it carried now sits in the strip with its own
+        // tooltip, so no figure or explanation is lost.
+        const tipProps = (text, pos) => ({
+          title: text,
+          'data-tg-tip': text,
+          ...(pos === undefined ? {} : { 'data-tg-tip-pos': pos }),
+        })
+        const metricItem = (label, value, props = undefined) => h('span', { className: 'dsh-tg-metric-item', ...(props ?? {}) },
+          label,
+          h('strong', null, value),
+        )
+
+        // One bar per view, so the scope row, the strip and the pane line up
+        // with the policy view row for row.
+        const statsScopeBar = hint => h('div', { className: 'dsh-tg-scope-inline', 'data-scope-layout': 'compact-b' },
           h('div', { className: 'dsh-tg-scope-inline-left' },
             h('span', { style: styles.dim }, t("分析对象")),
             h('select', {
@@ -4420,34 +4409,67 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 `${presetLabel(item)} · ${modeLabels()[draftOf(item).mode] ?? draftOf(item).mode}${dirtyOf(item) ? ' *' : ''}`)),
             ),
           ),
-          scope === 'all'
-            ? null
-            : h('button', {
-                type: 'button',
-                className: btnClass(),
-                onClick: () => switchPreset(scope, { toConfig: true }),
-              }, t("配置该预设 →")),
+          h('div', { className: 'dsh-tg-scope-inline-right' },
+            scope === 'all'
+              ? null
+              : h('button', {
+                  type: 'button',
+                  className: btnClass(),
+                  onClick: () => switchPreset(scope, { toConfig: true }),
+                }, t("配置该预设 →")),
+            h('span', {
+              className: 'dsh-tg-info-tip',
+              tabIndex: 0,
+              role: 'note',
+              'aria-label': hint,
+            },
+              'i',
+              h('span', { className: 'dsh-tg-info-pop' }, hint),
+            ),
+          ),
+        )
+
+        // The strip is the whole metric block: a primary line and a secondary
+        // line, both built from the same `dsh-tg-metric-item` atoms the policy
+        // view uses.
+        const statsMetrics = (primary, secondary) => h('div', { className: 'dsh-tg-subnav' },
+          h('div', {
+            className: 'dsh-tg-subnav-metrics',
+            role: 'status',
+            'aria-label': t("统计指标"),
+          },
+            h('span', { className: 'dsh-tg-subnav-metrics-line' }, primary),
+            h('span', { className: 'dsh-tg-subnav-metrics-sub' }, secondary),
+          ),
         )
 
         const allView = () => {
           const items = active.map(item => ({ preset: item, stats: statsOf(item), dirty: dirtyOf(item) }))
-          const best = items.slice().sort((a, b) => b.stats.trueSaving - a.stats.trueSaving)[0]
+          const best = items.slice().sort((a, b) => b.stats.withCatalogSaving - a.stats.withCatalogSaving)[0]
+          const hasCatalog = items.some(entry => entry.stats.catalogTokens > 0 || entry.stats.catalogStale)
           const cropped = items.filter(entry => entry.stats.mode !== 'passthrough').length
           return h(React.Fragment, null,
-            h('div', { className: 'dsh-tg-stats-kpis' },
-              h('div', { className: 'dsh-tg-stat' },
-                h('span', { className: 'dsh-tg-stat-val' }, String(active.length)),
-                h('span', { className: 'dsh-tg-stat-label' }, t("活跃预设总数"))),
-              h('div', { className: 'dsh-tg-stat' },
-                h('span', { className: 'dsh-tg-stat-val' }, `${cropped} / ${active.length}`),
-                h('span', { className: 'dsh-tg-stat-label' }, t("已启用裁剪"))),
-              h('div', { className: 'dsh-tg-stat accent' },
-                h('span', { className: 'dsh-tg-stat-val brand' }, `${Math.round((best?.stats.trueSaving ?? 0) * 100)}%`),
-                h('span', { className: 'dsh-tg-stat-label' }, t("最高真实净节省{p0}", { p0: best === undefined ? '' : t("（{p0}）", { p0: presetLabel(best.preset) }) }))),
+            statsScopeBar(t("「净节省」只按工具定义计；「含目录」再扣除按需披露静态目录自身开销（英文 0.3 / 中文 0.6 tok/字，仅供参考）；直通模式预设也可点「分析」查看其潜在可折叠的大工具。")),
+            statsMetrics(
+              [
+                metricItem(t("活跃预设"), String(active.length)),
+                metricItem(t("· 已启用裁剪"), `${cropped} / ${active.length}`),
+              ],
+              [
+                h('span', { className: 'dsh-tg-metric-item' },
+                  hasCatalog ? t("最高含目录节省") : t("最高净节省"),
+                  h('strong', { className: 'dsh-tg-metric-saving' }, best === undefined ? '—' : catalogSavingText(best.stats)),
+                  best === undefined ? null : h('span', { style: styles.dim }, t("（{p0}）", { p0: presetLabel(best.preset) })),
+                  best?.stats.catalogStale
+                    ? h('span', { className: 'dsh-tg-badge warn', 'data-tg-tip': t("目录开销按已保存策略计，保存后更新"), 'data-tg-tip-pos': 'below' }, t("待保存"))
+                    : null,
+                ),
+              ],
             ),
-            items.length === 0
-              ? h('p', { style: styles.hint }, t("没有活跃的预设。"))
-              : h('div', { className: 'dsh-tg-table-wrap' },
+            h('div', { className: 'dsh-tg-pane', style: { display: 'flex' } },
+              items.length === 0
+                ? h('p', { style: styles.hint }, t("没有活跃的预设。"))
+                : h('div', { className: 'dsh-tg-table-wrap' },
                   h('table', { className: 'dsh-tg-table dsh-tg-compare-table' },
                     h('thead', null, h('tr', null,
                       h('th', { scope: 'col' }, t("Agent 预设")),
@@ -4455,11 +4477,15 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                       h('th', { scope: 'col', className: 'num' }, t("常驻工具数")),
                       h('th', { scope: 'col', className: 'num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("常驻 Tokens")),
                       h('th', { scope: 'col', className: 'num', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("目录开销")),
-                      h('th', { scope: 'col', className: 'num' }, t("真实净节省")),
+                      h('th', { scope: 'col', className: 'num', title: t("净节省 / 含目录：净节省只按工具定义计，含目录再扣除按需目录开销") }, t("节省")),
                       h('th', { scope: 'col', className: 'num' }, t("操作")),
                     )),
                     h('tbody', null, items.map(entry => {
-                      const pct = Math.round(entry.stats.trueSaving * 100)
+                      const pct = Math.round(entry.stats.netSaving * 100)
+                      const pctWithCatalog = Math.round(entry.stats.withCatalogSaving * 100)
+                      const catalogPctText = entry.stats.catalogStale && entry.stats.catalogTokens === 0
+                        ? '—'
+                        : `${pctWithCatalog}%`
                       return h('tr', { key: entry.preset.id },
                         h('td', null,
                           h('div', { className: 'dsh-tg-compare-preset' },
@@ -4489,10 +4515,18 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                             ? t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(entry.stats.catalogChars) })
                             : undefined,
                         }, entry.stats.catalogTokens > 0 ? formatChars(entry.stats.catalogTokens) : '—'),
-                        h('td', { className: 'num' },
+                        h('td', {
+                          className: 'num',
+                          title: entry.stats.catalogTokens > 0 || entry.stats.catalogStale
+                            ? t("净节省 / 含目录：净节省只按工具定义计，含目录再扣除按需目录开销")
+                            : t("净节省只按工具定义计"),
+                        },
                           h('span', { className: 'dsh-tg-minibar' },
                             h('span', { style: { width: `${Math.max(0, Math.min(100, pct))}%` } })),
-                          `${pct}%`),
+                          entry.stats.catalogTokens > 0 || entry.stats.catalogStale ? `${pct}% / ${catalogPctText}` : `${pct}%`,
+                          entry.stats.catalogStale
+                            ? h('span', { className: 'dsh-tg-badge warn', 'data-tg-tip': t("目录开销按已保存策略计，保存后更新"), 'data-tg-tip-pos': 'below' }, t("待保存"))
+                            : null),
                         h('td', { className: 'num' },
                           h('button', {
                             type: 'button',
@@ -4504,7 +4538,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                     })),
                   ),
                 ),
-            h('p', { style: styles.hint }, t("「真实净节省」按估算 tokens 计算，已扣除按需披露静态目录自身开销（英文 0.3 / 中文 0.6 tok/字，仅供参考）；直通模式预设也可点「分析」查看其潜在可折叠的大工具。")),
+            ),
           )
         }
 
@@ -4512,7 +4546,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           const target = active.find(item => item.id === scope)
           if (target === undefined) return h('p', { style: styles.hint }, t("该预设已失效，无法统计。"))
           const targetDraft = draftOf(target)
-          const stats = presetStats(target, targetDraft)
+          const stats = statsOf(target)
           const mode = stats.mode
           // `preset-only` rows carry a `blocked` flag computed by the same
           // helper the counters use, so a row badged 「禁用」 is a row the KPI
@@ -4569,7 +4603,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
           // Two denominators are on purpose, and both are labelled: the stacked
           // bar shows the whole sampled budget (governed + upstream-managed,
-          // and its slices sum to exactly that), while 真实净节省 divides by the
+          // and its slices sum to exactly that); the catalog charge covers the
           // governed part only and charges the catalog cost on top.
           const totalRaw = stats.budgetTokens
           const totalAll = Math.max(1, totalRaw)
@@ -4629,47 +4663,47 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             return stateLabels()[state] ?? state
           }
 
+          // The catalog note used to trail the stacked bar as a loose
+          // paragraph; it now lives in the scope bar's info bubble, where the
+          // policy view keeps its own caveats.
+          const catalogHint = mode === 'governance'
+            ? t("按需目录的 {p0}（{p1} 字符）作为额外开销已从「含目录」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。", { p0: formatChars(stats.catalogTokens), p1: formatChars(stats.catalogChars) })
+            : t("该模式不生成按需目录，目录开销为零。")
+
           return h(React.Fragment, null,
-            dirtyOf(target)
-              ? h('div', { style: styles.alert(TOKEN.warn) }, t("当前图表基于「策略」中的未保存草稿实时计算；返回策略页可保存或撤销。"))
-              : null,
-            h('div', { className: 'dsh-tg-stats-kpis' },
-              h('div', {
-                className: 'dsh-tg-stat',
-                title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.residentChars) }),
-                'data-tg-tip': t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.residentChars) }),
-                'data-tg-tip-pos': 'below left',
-              },
-                h('span', { className: 'dsh-tg-stat-val' }, formatChars(stats.residentTokens)),
-                h('span', { className: 'dsh-tg-stat-label' }, t("常驻 Tokens（{p0} / {p1} 项）", { p0: stats.residentCount, p1: stats.activeTotalCount }))),
-              h('div', {
-                className: 'dsh-tg-stat',
-                title: stats.catalogChars > 0 ? t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.catalogChars) }) : t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
-                'data-tg-tip': stats.catalogChars > 0 ? t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.catalogChars) }) : t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
-                'data-tg-tip-pos': 'below',
-              },
-                h('span', { className: 'dsh-tg-stat-val' }, stats.catalogTokens > 0 ? formatChars(stats.catalogTokens) : '0'),
-                h('span', { className: 'dsh-tg-stat-label' }, t("按需目录开销"))),
-              h('div', {
-                className: 'dsh-tg-stat accent',
-                title: t("分母为可治理估算 tokens（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪"),
-                'data-tg-tip': t("分母为可治理估算 tokens（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪"),
-                'data-tg-tip-pos': 'below',
-              },
-                h('span', { className: 'dsh-tg-stat-val brand' }, `${Math.round(stats.trueSaving * 100)}%`),
-                h('span', {
-                  className: 'dsh-tg-stat-label',
-                }, t("真实净节省（扣目录，不含内置自管）"))),
-              h('div', {
-                className: 'dsh-tg-stat',
-                title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.upstreamChars) }),
-                'data-tg-tip': t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.upstreamChars) }),
-                'data-tg-tip-pos': 'below',
-              },
-                h('span', { className: 'dsh-tg-stat-val' }, t("{p0} 项", { p0: stats.upstreamCount })),
-                h('span', { className: 'dsh-tg-stat-label' }, t("内置自管 · {p0}", { p0: formatChars(stats.upstreamTokens) }))),
+            statsScopeBar(catalogHint),
+            statsMetrics(
+              [
+                metricItem(t("常驻"), formatChars(stats.residentTokens),
+                  tipProps(t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.residentChars) }), 'below left')),
+                h('span', { style: styles.dim }, t("（{p0} 字）", { p0: formatChars(stats.residentChars) })),
+                metricItem(t("· 净节省"), `${Math.round(stats.netSaving * 100)}%`,
+                  tipProps(t("分母为可治理估算 tokens（常驻 + 已省 + 按需 + 禁用），不含内置自管——那部分本插件无法裁剪"), 'below')),
+                stats.catalogTokens > 0 || stats.catalogStale
+                  ? h('span', { className: 'dsh-tg-metric-item' },
+                      t("· 含目录"),
+                      h('strong', null, catalogSavingText(stats)),
+                      stats.catalogStale
+                        ? h('span', { className: 'dsh-tg-badge warn', 'data-tg-tip': t("目录开销按已保存策略计，保存后更新"), 'data-tg-tip-pos': 'below' }, t("待保存"))
+                        : null,
+                    )
+                  : null,
+              ],
+              [
+                metricItem(t("常驻"), t("{p0} / {p1} 项", { p0: stats.residentCount, p1: stats.activeTotalCount })),
+                metricItem(t("· 目录开销"), stats.catalogTokens > 0 ? formatChars(stats.catalogTokens) : '0',
+                  tipProps(stats.catalogChars > 0
+                    ? t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.catalogChars) })
+                    : t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"), 'below')),
+                metricItem(t("· 内置自管"), t("{p0} 项 {p1}", { p0: stats.upstreamCount, p1: formatChars(stats.upstreamTokens) }),
+                  tipProps(t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(stats.upstreamChars) }), 'below')),
+              ],
             ),
-            h('div', { style: styles.card },
+            h('div', { className: 'dsh-tg-pane', style: { display: 'flex' } },
+              dirtyOf(target)
+                ? h('div', { style: styles.alert(TOKEN.warn) }, t("当前图表基于「策略」中的未保存草稿实时计算；返回策略页可保存或撤销。"))
+                : null,
+              h('div', { style: styles.card },
               h('strong', {
                 style: { fontSize: '12px', alignSelf: 'flex-start' },
                 title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
@@ -4695,12 +4729,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 h('span', null, h('span', { className: 'sw', style: { background: TOKEN.sub } }), t("禁用 {p0}", { p0: formatChars(stats.disabledTokens) })),
                 h('span', null, h('span', { className: 'sw', style: { background: TOKEN.warnFill } }), t("内置自管 {p0}", { p0: formatChars(stats.upstreamTokens) })),
               ),
-              h('p', { style: styles.hint }, mode === 'governance'
-                ? t("按需目录的 {p0}（{p1} 字符）不计入本比例，它作为额外开销已从「真实净节省」中扣除；该数值按已保存的目录文本计，保存策略后随新的按需集合更新。", { p0: formatChars(stats.catalogTokens), p1: formatChars(stats.catalogChars) })
-                : t("该模式不生成按需目录，目录开销为零。")),
-            ),
-            diagnostics,
-            h('div', { className: 'dsh-tg-table-wrap' },
+              ),
+              diagnostics,
+              h('div', { className: 'dsh-tg-table-wrap' },
               h('table', { className: 'dsh-tg-table' },
                 h('thead', null, h('tr', null,
                   h('th', { scope: 'col' }, t("按工具簇分布")),
@@ -4725,8 +4756,8 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                   }, formatRate(entry.rateCount > 0 ? entry.rateSum / entry.rateCount : null)),
                 ))),
               ),
-            ),
-            h('div', { className: 'dsh-tg-table-wrap' },
+              ),
+              h('div', { className: 'dsh-tg-table-wrap' },
               h('table', { className: 'dsh-tg-table' },
                 h('thead', null, h('tr', null,
                   h('th', { scope: 'col' }, t("Top 10 最占 Tokens 工具")),
@@ -4751,11 +4782,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                   h('td', { className: 'num' }, h('span', { className: 'dsh-tg-pill' }, badgeOf(row))),
                 ))),
               ),
+              ),
             ),
           )
         }
 
-        return h(React.Fragment, null, selector, scope === 'all' ? allView() : singleView())
+        return scope === 'all' ? allView() : singleView()
       }
 
       /**
@@ -4768,11 +4800,23 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       const renderWizard = () => {
         const reentry = configExists
         const draftOfItem = item => initDraftOf(item)
-        const statsOf = item => presetStats(item, draftOfItem(item))
+        const statsOf = item => presetStats(item, {
+          ...draftOfItem(item),
+          catalogDirty: summaryDirtyByPreset[item.id] === true,
+        })
+        const catalogTailOf = stats => {
+          if (stats.catalogTokens <= 0 && !stats.catalogStale) return ''
+          const value = stats.catalogStale && stats.catalogTokens === 0
+            ? t(" · 含目录 {p0}", { p0: '—' })
+            : t(" · 含目录 {p0}%", { p0: Math.round(stats.withCatalogSaving * 100) })
+          return value + (stats.catalogStale ? t("（待保存）") : '')
+        }
         let before = 0
         let saved = 0
+        let catalogCost = 0
         let governed = 0
         let hasGovernance = false
+        let hasStaleCatalog = false
         for (const item of initTargets) {
           const stats = statsOf(item)
           const itemDraft = draftOfItem(item)
@@ -4781,12 +4825,15 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             hasGovernance = true
             governed += 1
             saved += stats.deferredTokens + stats.disabledTokens + stats.slimSavedTokens
+            catalogCost += stats.catalogTokens
+            if (stats.catalogStale) hasStaleCatalog = true
           } else if (itemDraft.mode === 'preset-only') {
             governed += 1
             saved += stats.disabledTokens
           }
         }
-        const pct = before > 0 ? Math.round((saved / before) * 100) : 0
+        const savedNet = Math.max(0, saved - catalogCost)
+        const pct = before > 0 ? Math.round((savedNet / before) * 100) : 0
 
         let body
         if (wizardStep === 1) {
@@ -4862,6 +4909,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             const itemDraft = draftOfItem(item)
             const stats = statsOf(item)
             const savingPct = stats.totalTokens > 0 ? Math.round(stats.netSaving * 100) : 0
+            const catalogTail = catalogTailOf(stats)
             const previewRows = (item.rows ?? [])
               .filter(row => !row.stale && !row.upstream && itemDraft.tools?.[row.name] === 'deferred')
               .sort((left, right) => rowTokens(right) - rowTokens(left))
@@ -4874,12 +4922,12 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                 )
               : null
             const blockedCount = presetOnlyProjection(item, itemDraft).blockedCount
-            // 「屏蔽其余全局工具」只在真有可屏蔽项时成立；否则那句话与净省 0% 会互相打架。
+            // 「屏蔽其余全局工具」只在真有可屏蔽项时成立；否则那句话与净节省 0% 会互相打架。
             const presetOnlyTail = blockedCount > 0
-              ? t("屏蔽其余 {p0} 项全局工具 · 净省 {p1}%", { p0: blockedCount, p1: savingPct })
+              ? t("屏蔽其余 {p0} 项全局工具 · 净节省 {p1}%", { p0: blockedCount, p1: savingPct })
               : t("其余全局工具均由内置自管，本层无需屏蔽")
             const detail = itemDraft.mode === 'governance'
-              ? t("预计常驻 {p0} · 按需 {p1} 项 · 净省 {p2}%", { p0: formatChars(stats.residentTokens), p1: previewRows.length, p2: savingPct })
+              ? t("预计常驻 {p0} · 按需 {p1} 项 · 净节省 {p2}%", { p0: formatChars(stats.residentTokens), p1: previewRows.length, p2: savingPct }) + catalogTail
               : itemDraft.mode === 'preset-only'
                 ? t("仅保留预设自带 {p0} · {p1}", { p0: (item.presetOwn ?? []).join('、') || t('（无）'), p1: presetOnlyTail })
                 : t("保持直通（零干预，不裁剪、不注入装载器）")
@@ -4939,7 +4987,11 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
             h('div', { className: 'dsh-tg-summary-strip' },
               h('span', null,
                 t("已启用治理"), h('strong', null, `${governed} / ${initTargets.length}`), t("个预设 · 预计首轮节省"),
-                h('strong', { className: 'dsh-tg-wiz-save', title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考") }, t("{p0}%（-{p1}）", { p0: pct, p1: formatChars(saved) }))),
+                h('strong', {
+                  className: 'dsh-tg-wiz-save',
+                  title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考")
+                    + (hasStaleCatalog ? t("目录开销按已保存策略计，保存后更新") : ''),
+                }, t("{p0}%（-{p1}）", { p0: pct, p1: formatChars(savedNet) }) + (hasStaleCatalog ? t("（待保存）") : ''))),
               h('div', { style: styles.row },
                 h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: applyRecommendations }, t("套用保守推荐")),
                 h('button', { type: 'button', className: 'dsh-tg-linkbtn', disabled: initBusy, onClick: allPassthrough }, t("全部设为直通")),
@@ -4951,9 +5003,10 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           const confirmRows = initTargets.map(item => {
             const itemDraft = draftOfItem(item)
             const stats = statsOf(item)
+            const catalogTail = catalogTailOf(stats)
             const effect = itemDraft.mode === 'passthrough'
               ? t("零干预（不写裁剪项）")
-              : t("预计常驻 {p0} · 净省 {p1}%", { p0: formatChars(stats.residentTokens), p1: Math.round(stats.netSaving * 100) })
+              : t("预计常驻 {p0} · 净节省 {p1}%", { p0: formatChars(stats.residentTokens), p1: Math.round(stats.netSaving * 100) }) + catalogTail
             return h('tr', { key: item.id },
               h('td', null, h('strong', null, presetLabel(item)), h('span', { style: { ...styles.dim, marginLeft: '6px' } }, item.id)),
               h('td', null, h('span', { className: 'dsh-tg-pill' }, modeLabels()[itemDraft.mode])),
@@ -5205,7 +5258,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         ),
 
         topTab === 'stats'
-          ? h('div', { role: 'tabpanel', id: 'dsh-tg-panel-stats', 'aria-labelledby': 'dsh-tg-tab-stats' }, renderStats())
+          ? h('div', { className: 'dsh-tg-tabpanel', role: 'tabpanel', id: 'dsh-tg-panel-stats', 'aria-labelledby': 'dsh-tg-tab-stats' }, renderStats())
           : h('div', { className: 'dsh-tg-tabpanel', role: 'tabpanel', id: 'dsh-tg-panel-config', 'aria-labelledby': 'dsh-tg-tab-config' },
               h(React.Fragment, null,
         scopeBar,
@@ -6069,12 +6122,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 
       useEffect(() => {
         if (typeof onDirtyChange === 'function') onDirtyChange(dirty)
-        // Unmounting (mode switch, sub-view switch) must clear the dirty dot
-        // for the preset it was reported for; otherwise the dot outlives the
-        // editor that raised it.
-        return () => {
-          if (typeof onDirtyChange === 'function') onDirtyChange(false)
-        }
+        // The panel keeps the drafts of every preset across sub-view, mode and
+        // top-tab switches, so the reported dirty state stays true until the
+        // draft is saved or discarded instead of being cleared on unmount.
       }, [dirty, onDirtyChange, preset?.id])
 
       useEffect(() => {
@@ -6551,7 +6601,6 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         DICTIONARY_EN,
         DICTIONARY_ZH,
         LOCALE_NS,
-        draftMetrics,
         presetStats,
         presetOnlyBlocked,
         presetOnlyProjection,

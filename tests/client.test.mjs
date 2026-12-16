@@ -349,7 +349,7 @@ test('an upstream-managed row is wired to a two-option 上游自管 / 屏蔽 con
   const text = textOf(element).replace(/\s+/g, ' ');
   // v1.35 moves the compact live summary into the sub-view navigation row;
   // the upstream count stays visible without inflating the resident budget.
-  assert.ok(text.includes('常驻 0 （0 字） · 节省 0%'));
+  assert.ok(text.includes('常驻 0 （0 字） · 净节省 0%'));
   assert.ok(text.includes('按需 0 · 禁用 0 · 内置 1'));
   assert.ok(text.includes('内置自管，由宿主按技能/状态放行'));
 });
@@ -444,10 +444,10 @@ test('an exempt row keeps the five-column layout with a disabled tri-state contr
   assert.equal(collect(element, node => textOf(node) === '不受治理').length, 0);
 });
 
-test('draftMetrics recomputes resident, deferred, disabled and upstream totals from the draft', () => {
+test('presetStats recomputes resident, deferred, disabled and upstream totals from the draft', () => {
   const entry = loadClient();
   const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
-  const { draftMetrics } = exported.__test;
+  const { presetStats } = exported.__test;
   const rows = [
     { name: 'bash', chars: 1000, state: 'resident' },
     { name: 'read_pdf', chars: 500, state: 'deferred' },
@@ -455,8 +455,9 @@ test('draftMetrics recomputes resident, deferred, disabled and upstream totals f
     { name: 'univer_sheet', chars: 200, state: 'resident', upstream: true },
     { name: 'legacy', chars: 999, state: 'deferred', stale: true },
   ];
+  const preset = { mode: 'governance', rows, presetOwn: [], keep: [], keepPrefixes: [] };
 
-  const saved = draftMetrics(rows);
+  const saved = presetStats(preset);
   assert.equal(saved.residentChars, 1000);
   assert.equal(saved.totalChars, 1800);
   assert.equal(saved.deferredCount, 1);
@@ -467,28 +468,18 @@ test('draftMetrics recomputes resident, deferred, disabled and upstream totals f
 
   // Moving a row to deferred and disabling the upstream row must be visible
   // immediately, without waiting for a save/reload cycle.
-  const draft = draftMetrics(rows, { workflow: 'disabled', univer_sheet: 'disabled' });
+  const draft = presetStats(preset, { mode: 'governance', tools: { workflow: 'disabled', univer_sheet: 'disabled' } });
   assert.equal(draft.residentChars, 1500);
   assert.equal(draft.deferredCount, 0);
   assert.equal(draft.disabledCount, 2);
   assert.equal(draft.upstreamCount, 0);
   assert.equal(draft.upstreamChars, 0);
-  // A blocked upstream tool is a saving this layer did make, so its characters
-  // join the governed budget — the same rule `presetStats` applies. It used to
-  // be dropped here, which made the config page score a draft 0% while the
-  // analytics page scored the identical draft at 40%.
   assert.equal(draft.disabledChars, 300 + 200);
   assert.equal(draft.totalChars, 2000);
   assert.equal(draft.budgetChars, 2000, 'budgetChars adds the unblocked upstream part (none here)');
-
-  // The two aggregators must agree on the same rows and the same draft.
-  const { presetStats } = exported.__test;
-  const preset = { rows: rows.map(row => ({ ...row, upstream: row.upstream === true })) };
-  const stats = presetStats(preset, { mode: 'governance', tools: { workflow: 'disabled', univer_sheet: 'disabled' } });
-  assert.equal(draft.residentChars, stats.residentChars, 'resident characters agree');
-  assert.equal(draft.disabledChars, stats.disabledChars, 'disabled characters agree');
-  assert.equal(draft.totalChars, stats.totalChars, 'the governed denominator agrees');
-  assert.ok(Math.abs(draft.netSaving - stats.netSaving) < 1e-9, 'and so does the saving percentage');
+  assert.equal(draft.netSaving, 1 - 1500 / 2000);
+  assert.equal(draft.withCatalogSaving, draft.netSaving, 'no catalog text, so both saving fields agree');
+  assert.equal(draft.catalogStale, false);
 });
 
 test('presetOnlyBlocked expands keepPrefixes and counts each kept name only once', () => {
@@ -796,10 +787,11 @@ test('presetStats covers governance, preset-only and passthrough and charges the
   assert.equal(gov.upstreamChars, 200);
   assert.equal(gov.upstreamCount, 1);
   assert.equal(gov.totalChars, 1800, 'stale rows stay out of the budget');
-  // The catalog itself is charged, so the true saving is lower than netSaving.
-  const expectedTrueSaving = 1 - (gov.residentTokens + gov.catalogTokens) / gov.totalTokens;
-  assert.ok(Math.abs(gov.trueSaving - expectedTrueSaving) < 1e-9);
-  assert.ok(gov.trueSaving < gov.netSaving);
+  // The catalog itself is charged, so saving incl. catalog is lower than netSaving.
+  const expectedWithCatalog = 1 - (gov.residentTokens + gov.catalogTokens) / gov.totalTokens;
+  assert.ok(Math.abs(gov.withCatalogSaving - expectedWithCatalog) < 1e-9);
+  assert.ok(gov.withCatalogSaving < gov.netSaving);
+  assert.equal(gov.catalogStale, false, 'the saved deferred set matches the draft');
 
   const poi = presetStats({ ...preset, mode: 'preset-only' }, {
     mode: 'preset-only',
@@ -815,7 +807,8 @@ test('presetStats covers governance, preset-only and passthrough and charges the
   assert.equal(poi.disabledCount, 2);
   assert.equal(poi.upstreamChars, 0, 'preset-only has no upstream bucket');
   assert.equal(poi.catalogChars, 0);
-  assert.equal(poi.trueSaving, poi.netSaving);
+  assert.equal(poi.withCatalogSaving, poi.netSaving);
+  assert.equal(poi.catalogStale, false);
 
   const pass = presetStats({ ...preset, mode: 'passthrough' }, {
     mode: 'passthrough',
@@ -827,7 +820,8 @@ test('presetStats covers governance, preset-only and passthrough and charges the
   assert.equal(pass.deferredChars, 0);
   assert.equal(pass.disabledChars, 0);
   assert.equal(pass.netSaving, 0);
-  assert.equal(pass.trueSaving, 0);
+  assert.equal(pass.withCatalogSaving, 0);
+  assert.equal(pass.catalogStale, false);
 
   const guarded = presetStats({
     mode: 'preset-only',
@@ -935,7 +929,9 @@ test('v3 config view uses a preset dropdown, a mode segmented control and one su
   assert.equal(collect(subnav, node => node.props?.className === 'dsh-tg-subnav-metrics').length, 1);
   assert.equal(collect(element, node => node.props?.className === 'dsh-tg-summary-strip').length, 0);
   const text = textOf(element).replace(/\s+/g, ' ');
-  assert.ok(text.includes('常驻 825 （2500 字） · 节省 17%'));
+  assert.ok(text.includes('常驻 825 （2500 字） · 净节省 17%'));
+  assert.ok(text.includes('· 含目录'));
+  assert.ok(text.includes('· 目录开销'));
   assert.ok(text.includes('按需 1 · 禁用 0 · 内置 1'));
   assert.ok(text.includes('查看统计 →'));
 });
@@ -1261,13 +1257,14 @@ test('v3 analytics tab compares every active preset and can drill into one', asy
   assert.ok(textOf(options[0]).includes('全部预设对比（2）'));
 
   let text = textOf(element);
-  assert.ok(text.includes('活跃预设总数'));
+  assert.ok(text.includes('活跃预设'));
   assert.ok(text.includes('已启用裁剪'));
   assert.ok(text.includes('1 / 2'));
-  assert.ok(text.includes('最高真实净节省（标准模式）'));
+  assert.ok(text.includes('最高含目录节省'));
+  assert.ok(text.includes('（标准模式）'));
   assert.ok(text.includes('Agent 预设'));
   assert.ok(text.includes('目录开销'));
-  assert.ok(text.includes('真实净节省'));
+  assert.ok(text.includes('节省'));
   assert.ok(text.includes('分析'));
 });
 
@@ -1318,10 +1315,13 @@ test('v3 single-preset analytics shows budget, diagnostics, clusters and Top 10'
 
   const text = textOf(element).replace(/\s+/g, ' ');
   assert.ok(text.includes('常驻 Tokens'));
-  assert.ok(text.includes('按需目录开销'));
-  assert.ok(text.includes('真实净节省（扣目录，不含内置自管）'), 'the KPI names its denominator');
+  assert.ok(text.includes('目录开销'));
+  assert.ok(text.includes('· 净节省'), 'the metric strip carries the net saving');
+  assert.ok(text.includes('· 含目录'), 'the metric strip carries the saving incl. catalog');
+  assert.ok(collect(element, node => String(node.props?.['data-tg-tip'] ?? '').startsWith('分母为可治理估算 tokens')).length > 0,
+    'the strip names its denominator in the tooltip');
   assert.ok(text.includes('可治理') && text.includes('内置自管'), 'the stacked bar splits the two populations');
-  assert.ok(text.includes('内置自管 · 66'));
+  assert.ok(text.includes('内置自管 1 项 66'), 'the strip keeps the upstream band count and tokens');
   const stack = collect(element, node => node.props?.role === 'img'
     && String(node.props?.['aria-label'] ?? '').includes('占比条'))[0];
   assert.ok(stack !== undefined, 'stacked budget bar is missing');
@@ -1336,6 +1336,45 @@ test('v3 single-preset analytics shows budget, diagnostics, clusters and Top 10'
   const tipWithNativeChild = collect(element, node => typeof node.props?.['data-tg-tip'] === 'string'
     && collect(node, child => typeof child.props?.title === 'string').length > 0);
   assert.equal(tipWithNativeChild.length, 0, 'a data-tg-tip node must not wrap a child with its own native title tooltip');
+});
+
+test('the analytics view wears the policy view skeleton: tabpanel, scope bar, metric strip, pane', async () => {
+  // The regression this guards: the analytics tabpanel used to be a bare
+  // `role="tabpanel"` div, so its blocks sat flush against each other while
+  // the policy view spaced them by 10px, and the metrics were a KPI card grid
+  // the policy view does not have.
+  const element = await renderPanel(v3State(), [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+  const panel = collect(element, node => node.props?.id === 'dsh-tg-panel-stats')[0];
+  assert.ok(panel !== undefined, 'the analytics tabpanel is missing');
+  assert.equal(panel.props.className, 'dsh-tg-tabpanel',
+    'the analytics tabpanel must carry the same flex/gap container as the policy view');
+
+  // Same three layers, same order: scope bar -> metric strip -> pane.
+  const layers = collect(panel, node => ['dsh-tg-scope-inline', 'dsh-tg-subnav', 'dsh-tg-pane']
+    .includes(node.props?.className)).map(node => node.props.className);
+  assert.deepEqual([...new Set(layers)], ['dsh-tg-scope-inline', 'dsh-tg-subnav', 'dsh-tg-pane']);
+
+  // No sub-tab row: analytics has nothing to switch between.
+  assert.equal(collect(panel, node => node.props?.className === 'dsh-tg-subtabs').length, 0);
+  assert.equal(collect(panel, node => node.props?.className === 'dsh-tg-subnav-metrics').length, 1);
+
+  // The KPI card grid is gone.
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-stats-kpis').length, 0);
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-stat').length, 0);
+
+  // The action button and the caveat bubble share the policy view's right-hand
+  // slot instead of sitting loose next to the selector.
+  const scope = collect(panel, node => node.props?.className === 'dsh-tg-scope-inline')[0];
+  const right = collect(scope, node => node.props?.className === 'dsh-tg-scope-inline-right')[0];
+  assert.ok(right !== undefined, 'the scope bar must keep a right-hand action slot');
+  assert.equal(collect(right, node => node.props?.className === 'dsh-tg-info-tip').length, 1);
 });
 
 test('a diagnostics fix writes a draft and the analytics view says so', async () => {
@@ -1364,6 +1403,122 @@ test('a diagnostics fix writes a draft and the analytics view says so', async ()
   // Back on 策略, the top tab must carry the unsaved dot.
   const dots = collect(element, node => node.props?.['data-top-tab'] === 'config');
   assert.equal(dots.length, 1);
+});
+
+test('a stale on-demand catalog shows a pending-save badge in the analytics views', async () => {
+  const changeDraft = [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.props?.['aria-label'] === '分析 标准模式')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '切为按需')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ];
+
+  // Single-preset view: both saving numbers plus the pending-save badge.
+  const single = await renderPanel(v3State(), changeDraft);
+  const singleText = textOf(single).replace(/\s+/g, ' ');
+  assert.ok(singleText.includes('· 净节省'));
+  assert.ok(singleText.includes('· 含目录'));
+  assert.ok(singleText.includes('待保存'));
+
+  // All-presets comparison: the stale cell and the top KPI carry the badge.
+  const all = await renderPanel(v3State(), [
+    ...changeDraft,
+    tree => {
+      const select = collect(tree, node => node.type === 'select'
+        && node.props?.['aria-label'] === '选择统计分析的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'all' } });
+      return true;
+    },
+  ]);
+  const allText = textOf(all).replace(/\s+/g, ' ');
+  assert.ok(allText.includes('最高含目录节省'), 'a mixed catalog/passthrough comparison uses the catalog-aware KPI label');
+  assert.ok(allText.includes('待保存'), 'the stale comparison row marks the saved catalog value as pending');
+  assert.match(allText, /\d+% \/ \d+%/, 'the single saving column carries both percentages');
+
+  // A no-catalog preset that wins on saving incl. catalog must not be labelled
+  // as the best net saving when another preset has a higher net saving.
+  const mixed = v3State();
+  const standardPreset = mixed.presets.find(item => item.id === 'standard');
+  mixed.presets.push({
+    ...standardPreset,
+    id: 'lean',
+    name: 'minimal',
+    mode: 'preset-only',
+    presetOwn: ['keep'],
+    keep: [],
+    keepPrefixes: [],
+    catalog: { text: '', chars: 0 },
+    rows: [
+      v3Row({ name: 'keep', chars: 2640 }),
+      v3Row({ name: 'blocked', chars: 360 }),
+    ],
+  });
+  const mixedElement = await renderPanel(mixed, [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+  const mixedText = textOf(mixedElement).replace(/\s+/g, ' ');
+  assert.ok(mixedText.includes('最高含目录节省'), 'the KPI stays catalog-aware even when the winner has no catalog');
+  assert.ok(!mixedText.includes('最高净节省'));
+
+  // Saved catalog=0 with a draft that adds on-demand tools: the catalog value
+  // is unknown, so every surface shows "—" plus the pending-save marker.
+  const emptyState = v3State();
+  const emptyStandard = emptyState.presets.find(item => item.id === 'standard');
+  emptyStandard.rows = emptyStandard.rows.map(row => row.name === 'read_pdf'
+    ? { ...row, state: 'resident' }
+    : row);
+  emptyStandard.catalog = { text: '', chars: 0 };
+  const emptySingle = await renderPanel(emptyState, changeDraft);
+  assert.ok(textOf(emptySingle).replace(/\s+/g, ' ').includes('—'));
+  assert.ok(textOf(emptySingle).includes('待保存'));
+  const emptyAll = await renderPanel(emptyState, [
+    ...changeDraft,
+    tree => {
+      const select = collect(tree, node => node.type === 'select'
+        && node.props?.['aria-label'] === '选择统计分析的 Agent 预设')[0];
+      if (select === undefined) return false;
+      select.props.onChange({ target: { value: 'all' } });
+      return true;
+    },
+  ]);
+  const emptyAllText = textOf(emptyAll).replace(/\s+/g, ' ');
+  assert.match(emptyAllText, /最高含目录节省\s*—/, 'the KPI uses a dash when the saved catalog is empty and stale');
+  assert.ok(emptyAllText.includes('待保存'));
+
+  // With no catalog anywhere, the label drops back to the single metric name.
+  const passthroughState = v3State();
+  passthroughState.presets = passthroughState.presets.filter(item => item.id === 'cordis');
+  const passthrough = await renderPanel(passthroughState, [
+    tree => {
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+  const passthroughText = textOf(passthrough).replace(/\s+/g, ' ');
+  assert.ok(passthroughText.includes('最高净节省'), 'no catalog means the net-saving label');
+  assert.ok(!passthroughText.includes('最高含目录节省'));
 });
 
 test('a toast carries a close button that dismisses it', async () => {
@@ -2245,6 +2400,75 @@ test('the wizard walks from inventory to the confirmation step without writing a
   assert.equal(requests.filter(entry => entry.url.endsWith('/initialize')).length, 0);
 });
 
+test('the wizard top summary marks a stale catalog as pending save', async () => {
+  const nextStep = tree => {
+    const button = collect(tree, node => node.type === 'button' && textOf(node) === '下一步：选择初始策略 →')[0];
+    if (button === undefined) return false;
+    button.props.onClick();
+    return true;
+  };
+
+  // An uninitialized profile recommends governance for the standard preset,
+  // while the saved state is still passthrough and has no catalog text.
+  const pending = await renderPanel(initState({ scanned: true }), [nextStep]);
+  const pendingSummary = collect(pending, node => node.props?.className === 'dsh-tg-wiz-save')[0];
+  assert.ok(pendingSummary !== undefined, 'the wizard summary strip renders');
+  assert.ok(textOf(pendingSummary).includes('待保存'), 'a stale draft catalog marks the top summary as pending save');
+  assert.ok(pendingSummary.props.title.includes('保存后更新'), 'the title explains why the number is pending');
+
+  // A saved governance preset whose catalog already matches the draft stays clean.
+  const saved = initState({ scanned: true });
+  const standard = saved.presets.find(item => item.id === 'standard');
+  standard.mode = 'governance';
+  standard.rows = standard.rows.map(row => row.name === 'bash' || row.name === 'workflow'
+    ? { ...row, state: 'deferred' }
+    : row);
+  standard.catalog = { text: '目录', chars: 2 };
+  const clean = await renderPanel(saved, [nextStep]);
+  const cleanSummary = collect(clean, node => node.props?.className === 'dsh-tg-wiz-save')[0];
+  assert.ok(cleanSummary !== undefined, 'the wizard summary strip renders');
+  assert.ok(!textOf(cleanSummary).includes('待保存'), 'a matching saved catalog needs no pending-save marker');
+});
+
+test('re-entering the wizard keeps the pending-save marker for unsaved summary edits', async () => {
+  const state = initState({ exists: true, scanned: true });
+  const standard = state.presets.find(item => item.id === 'standard');
+  standard.mode = 'governance';
+  standard.rows = standard.rows.map(row => row.name === 'bash' || row.name === 'workflow'
+    ? { ...row, state: 'deferred' }
+    : row);
+  standard.catalog = { text: '目录', chars: 2 };
+
+  const element = await renderPanel(state, [
+    tree => {
+      const studio = collect(tree, node => typeof node.props?.onDirtyChange === 'function')[0];
+      if (studio === undefined) return false;
+      studio.props.onDirtyChange(true);
+      return true;
+    },
+    tree => {
+      const more = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '更多操作')[0];
+      if (more === undefined) return false;
+      more.props.onClick();
+      return true;
+    },
+    tree => {
+      const button = collect(tree, node => node.type === 'button' && textOf(node) === '重新运行初始化向导')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+
+  const summary = collect(element, node => node.props?.className === 'dsh-tg-wiz-save')[0];
+  assert.ok(summary !== undefined, 'the re-entered wizard summary strip renders');
+  assert.ok(
+    textOf(summary).includes('待保存'),
+    'unsaved summary edits must mark the wizard top summary as pending save even when the saved catalog matches',
+  );
+  assert.ok(summary.props.title.includes('保存后更新'), 'the title explains why the number is pending');
+});
+
 test('re-entering the wizard and applying recommendations keeps the saved subagent scope', async () => {
   const state = initState({ exists: true, scanned: true });
   state.presets[0].mode = 'governance';
@@ -2838,6 +3062,61 @@ test('floating bar switches to summary actions when the summary sub-view is dirt
   assert.equal(discardedCalls, 1);
 });
 
+test('unsaved catalog summary edits mark the catalog-derived saving as pending save', async () => {
+  let policyText = '';
+  const element = await renderPanel(v3State(), [
+    tree => {
+      const studio = collect(tree, node => typeof node.props?.onDirtyChange === 'function')[0];
+      if (studio === undefined) return false;
+      studio.props.onDirtyChange(true);
+      return true;
+    },
+    tree => {
+      policyText = textOf(tree).replace(/\s+/g, ' ');
+      const button = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (button === undefined) return false;
+      button.props.onClick();
+      return true;
+    },
+  ]);
+
+  assert.ok(policyText.includes('待保存'), 'the policy strip marks unsaved summary/intro edits as pending save');
+  assert.ok(textOf(element).includes('待保存'), 'the analytics view keeps the pending-save marker after a top-tab switch');
+});
+
+test('unsaved summary edits do not leave a stranded dirty marker after saving passthrough', async () => {
+  const state = v3State();
+  const element = await renderPanel(state, [
+    tree => {
+      const studio = collect(tree, node => typeof node.props?.onDirtyChange === 'function')[0];
+      if (studio === undefined) return false;
+      studio.props.onDirtyChange(true);
+      return true;
+    },
+    tree => {
+      const chip = collect(tree, node => node.type === 'button' && node.props?.['aria-label'] === '切换工具治理')[0];
+      if (chip === undefined) return false;
+      chip.props.onClick();
+      return true;
+    },
+    async tree => {
+      // The next /state read reflects the just-saved passthrough mode.
+      state.presets.find(item => item.id === 'standard').mode = 'passthrough';
+      const bar = collect(tree, node => node.props?.className === 'dsh-tg-float-bar')[0];
+      const save = collect(bar, node => node.type === 'button' && textOf(node) === '保存')[0];
+      if (save === undefined) return false;
+      await save.props.onClick();
+      return true;
+    },
+  ]);
+
+  const select = collect(element, node => node.type === 'select' && node.props?.['aria-label'] === '选择要配置的 Agent 预设')[0];
+  const standardOption = select.props.children.find(node => node.props?.value === 'standard');
+  assert.ok(!textOf(standardOption).includes('*'), 'the saved passthrough preset must not keep a summary dirty star');
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-float-bar').length, 0, 'no unsaved bar without an open summary editor');
+  assert.ok(!textOf(element).includes('另有'), 'no other-preset unsaved notice should point at hidden summary drafts');
+});
+
 test('clusterHintSavePlan computes per-cluster diffs and removals against the saved table', () => {
   const entry = loadClient();
   const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
@@ -3022,12 +3301,12 @@ test('summary editor groups deferred tools by cluster, edits cluster hints for m
   assert.deepEqual(JSON.parse(put.body).clusters, { 'multi-agent': '自定义多代理簇导语' });
 });
 
-test('presetStats and draftMetrics compute residentCount and activeTotalCount across all three modes', () => {
+test('presetStats computes residentCount and activeTotalCount across all three modes', () => {
   const exported = loadClient().factory(name => {
     if (name === 'react') return { createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() };
     throw new Error(`unexpected require: ${name}`);
   });
-  const { presetStats, draftMetrics, SPARSE_MODEL_RESIDENT_SOFT_CAP } = exported.__test;
+  const { presetStats, SPARSE_MODEL_RESIDENT_SOFT_CAP } = exported.__test;
   assert.equal(SPARSE_MODEL_RESIDENT_SOFT_CAP, 20);
 
   const rows = [
@@ -3054,10 +3333,6 @@ test('presetStats and draftMetrics compute residentCount and activeTotalCount ac
   const gov = presetStats(preset, { mode: 'governance', tools: { browser_open: 'deferred', legacy_tool: 'disabled' } });
   assert.equal(gov.activeTotalCount, 6);
   assert.equal(gov.residentCount, 4);
-  const dm = draftMetrics(rows);
-  assert.equal(dm.activeTotalCount, 6);
-  assert.equal(dm.residentCount, 4);
-
   // Passthrough: all 6 active non-upstream tools are resident.
   const pass = presetStats(preset, { mode: 'passthrough', tools: {} });
   assert.equal(pass.activeTotalCount, 6);
@@ -3231,19 +3506,13 @@ test('regular panel 套用推荐 button applies v2.0.0 frequency-first recommend
 test('four-state governance rows gate slim on ready descriptions and deduct slimSavedChars from residentChars', async () => {
   const entry = loadClient();
   const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
-  const { draftMetrics, presetStats } = exported.__test;
+  const { presetStats } = exported.__test;
   const rows = [
     { name: 'read_file', chars: 1800, descriptionChars: 1100, state: 'slim', slimEligible: true, slimStatus: 'ready', slimChars: 100, slimSavedChars: 1000, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
     { name: 'edit_file', chars: 2000, descriptionChars: 1300, state: 'resident', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
     { name: 'dyn_tool', chars: 1200, descriptionChars: 800, state: 'resident', slimEligible: false, slimIneligibleReason: 'dynamic-description', slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: false },
     { name: 'job_list', chars: 1000, descriptionChars: 600, state: 'deferred', slimEligible: true, slimStatus: 'missing', slimChars: null, slimSavedChars: 0, upstream: false, reserved: false, exempt: false, stale: false, configured: true },
   ];
-  const m = draftMetrics(rows, { read_file: 'slim', job_list: 'deferred' });
-  assert.equal(m.residentCount, 3);
-  assert.equal(m.slimCount, 1);
-  assert.equal(m.slimSavedChars, 1000);
-  // 1800 - 1000 + 2000 + 1200 = 4000
-  assert.equal(m.residentChars, 4000);
   const ps = presetStats({ mode: 'governance', rows, catalog: { chars: 200 } }, { mode: 'governance', tools: { read_file: 'slim', job_list: 'deferred' }, keep: [], keepPrefixes: [] });
   assert.equal(ps.residentCount, 3);
   assert.equal(ps.slimCount, 1);
@@ -4612,7 +4881,7 @@ test('G batch: bulk resident keeps upstream 禁用, stats split the two denomina
   assert.equal(stats.totalChars, stats.residentChars + stats.slimSavedChars + stats.deferredChars + stats.disabledChars);
   assert.equal(typeof stats.upstreamChars, 'number');
   assert.equal(stats.budgetChars, stats.totalChars + (stats.upstreamChars ?? 0), 'the bar denominator adds the upstream part explicitly');
-  assert.ok(stats.trueSaving >= 0 && stats.trueSaving <= 1);
+  assert.ok(stats.withCatalogSaving >= 0 && stats.withCatalogSaving <= 1);
 
   const source = readFileSync(join(here, '..', 'src', 'client.js'), 'utf8');
   // G1: a policy draft stays reachable from every sub-view.
@@ -4620,6 +4889,9 @@ test('G batch: bulk resident keeps upstream 禁用, stats split the two denomina
   // G2: a broken preset is named in both views.
   assert.ok(source.includes('的注册记录已损坏，宿主不会加载它'), 'the config view explains a broken preset');
   assert.ok(source.includes("t(\"损坏\"))"), 'the stats table badges it');
+  // The catalog saving is marked as pending save while the draft deferred set
+  // differs from the saved catalog text.
+  assert.ok(source.includes('catalogStale') && source.includes('t("待保存")'), 'a stale catalog saving carries the pending-save badge');
   // G3/Q6: the bulk action no longer wipes a stored upstream 禁用, and it
   // reports what it preserved (a title written before the click cannot).
   const bulk = /\}, t\("全设为常驻"\)\)/.exec(source);
@@ -4910,8 +5182,8 @@ test('F4: the stacked budget bar divides by exactly what it draws', () => {
     assert.ok(drawn > 0, `${item.name}: the bar is not empty`);
   }
 
-  // Catalog cost is charged to the net saving instead, and the view says so.
-  assert.match(source, /已从「真实净节省」中扣除/, 'the view explains where the catalog cost went');
+  // Catalog cost is charged to the saving incl. catalog, and the view says so.
+  assert.match(source, /已从「含目录」中扣除/, 'the view explains where the catalog cost went');
 });
 
 
@@ -5187,13 +5459,11 @@ test('B1: the rendered panel is actually English when the host locale is English
 });
 
 
-test('B4: both aggregators agree on every field they publish', () => {
-  // The unification above changed the upstream rule; this pins *all* shared
-  // counters so the two functions cannot drift again one field at a time.
-  // (draftMetrics used to omit deferredChars entirely and draftMetrics reports
-  // only already-resident rows, so the comparison is on a governance draft.)
+test('B4: presetStats is the single saving aggregator and flags a stale catalog', () => {
+  // The policy and analytics views now share one aggregator; this pins its
+  // dual saving fields and the saved-catalog staleness flag.
   const entry = loadClient();
-  const { draftMetrics, presetStats } = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+  const { presetStats } = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
   const rows = [
     { name: 'a', chars: 1000, state: 'resident' },
     { name: 's', chars: 800, state: 'slim', slimStatus: 'ready', slimSavedChars: 300 },
@@ -5203,27 +5473,51 @@ test('B4: both aggregators agree on every field they publish', () => {
     { name: 'u2', chars: 100, state: 'disabled', upstream: true },
     { name: 'st', chars: 999, state: 'deferred', stale: true },
   ];
-  const drafts = [
-    ['saved state', {}],
-    ['deferred and blocked', { d: 'deferred', x: 'disabled', u2: 'disabled' }],
-    ['slim applied', { s: 'slim' }],
-    ['upstream blocked', { u1: 'disabled' }],
-  ];
-  for (const [label, tools] of drafts) {
-    const draft = draftMetrics(rows, tools);
-    const stats = presetStats(
-      { mode: 'governance', rows, presetOwn: [], keep: [], keepPrefixes: [], catalog: { chars: 120 } },
-      { mode: 'governance', tools, keep: [], keepPrefixes: [] },
-    );
-    for (const field of ['residentChars', 'deferredChars', 'disabledChars', 'upstreamChars', 'slimSavedChars', 'totalChars']) {
-      assert.equal(draft[field], stats[field], `${label}: ${field} must agree`);
-    }
-    assert.ok(Math.abs(draft.netSaving - stats.netSaving) < 1e-9, `${label}: netSaving must agree`);
-    // And the governed total must be exactly the sum of its slices.
-    assert.equal(draft.totalChars,
-      draft.residentChars + draft.slimSavedChars + draft.deferredChars + draft.disabledChars,
-      `${label}: totalChars is the sum of the slices`);
-  }
+  const preset = { mode: 'governance', rows, presetOwn: [], keep: [], keepPrefixes: [], catalog: { chars: 120 } };
+
+  const matched = presetStats(preset, {
+    mode: 'governance',
+    tools: { s: 'slim', d: 'deferred', x: 'disabled', u1: 'resident', u2: 'disabled' },
+    keep: [],
+    keepPrefixes: [],
+  });
+  assert.equal(matched.totalChars,
+    matched.residentChars + matched.slimSavedChars + matched.deferredChars + matched.disabledChars,
+    'totalChars is the sum of the slices');
+  assert.ok(matched.catalogTokens > 0);
+  assert.ok(Math.abs(matched.netSaving - (1 - matched.residentTokens / matched.totalTokens)) < 1e-9);
+  assert.ok(Math.abs(matched.withCatalogSaving - (1 - (matched.residentTokens + matched.catalogTokens) / matched.totalTokens)) < 1e-9);
+  assert.ok(matched.withCatalogSaving < matched.netSaving);
+  assert.equal(matched.catalogStale, false, 'the saved deferred set matches the draft');
+
+  const changed = presetStats(preset, {
+    mode: 'governance',
+    tools: { a: 'deferred', s: 'slim', d: 'deferred', x: 'disabled', u1: 'resident', u2: 'disabled' },
+    keep: [],
+    keepPrefixes: [],
+  });
+  assert.equal(changed.catalogStale, true, 'the draft deferred set no longer matches the saved catalog');
+  assert.equal(changed.catalogTokens, matched.catalogTokens, 'the stale marker keeps the saved catalog value visible');
+
+  const dirtyCatalog = presetStats(preset, {
+    mode: 'governance',
+    tools: { s: 'slim', d: 'deferred', x: 'disabled', u1: 'resident', u2: 'disabled' },
+    keep: [],
+    keepPrefixes: [],
+    catalogDirty: true,
+  });
+  assert.equal(dirtyCatalog.catalogStale, true, 'unsaved summary or cluster-intro edits mark the saved catalog stale');
+  assert.equal(dirtyCatalog.catalogTokens, matched.catalogTokens, 'the stale marker still reports the saved catalog tokens');
+
+  const presetOnly = presetStats({ ...preset, mode: 'preset-only' }, { mode: 'preset-only', tools: {}, keep: [], keepPrefixes: [] });
+  assert.equal(presetOnly.catalogTokens, 0);
+  assert.equal(presetOnly.withCatalogSaving, presetOnly.netSaving);
+  assert.equal(presetOnly.catalogStale, false);
+
+  const passthrough = presetStats({ ...preset, mode: 'passthrough' }, { mode: 'passthrough', tools: {}, keep: [], keepPrefixes: [] });
+  assert.equal(passthrough.catalogTokens, 0);
+  assert.equal(passthrough.withCatalogSaving, passthrough.netSaving);
+  assert.equal(passthrough.catalogStale, false);
 });
 
 test('B1/B2: the tier table and the 万 formatter translate at call time, not at load', () => {
@@ -5329,7 +5623,8 @@ test('the analytics badges follow the same preset-only population as the KPI', a
   // The KPI must describe the same split: two upstream rows, one cropped row.
   const text = textOf(element).replace(/\s+/g, ' ');
   assert.ok(text.includes('常驻 Tokens'), 'the KPI label is missing');
-  assert.ok(text.includes('内置自管 · 363'), 'the upstream band must hold both upstream rows (132 + 231 tokens)');
+  assert.ok(text.includes('内置自管'), 'the upstream band is still named');
+  assert.ok(text.includes('363'), 'the upstream band must hold both upstream rows (132 + 231 tokens)');
 });
 
 test('apply binds locale asynchronously via ctx.inject and subscribes to language changes', () => {

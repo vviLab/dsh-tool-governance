@@ -43,10 +43,10 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ```bash
 # 方式一：安装正式版安装包（推荐，速度快、版本固定）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.4/dsh-tool-governance-2.5.4.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.5/dsh-tool-governance-2.5.5.tgz
 
 # 方式二：从 GitHub 版本标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.4
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.5
 ```
 
 ### 第 2 步：重启 DSH 并确认生效
@@ -95,7 +95,7 @@ dsh --profile web --dump-config
 
 - **工具列表 / 精简描述 / 按需目录**：三个子页共用单行搜索栏与按分组折叠视图，可按工具名、分组名或文案内容实时筛选，点开任意一行即可就地修改；「精简描述」仅展示当前选为精简的工具，全站体积与节省统一按估算 Token 展示（悬停可查看估算规则与对应字符数），改动实时预览，点击「保存」才落盘。
 - **AI 批量起草与语言选择**：精简描述与按需目录共用起草模型和「生成语言」设置——系统固定引导语统一采用简洁英文（与 DSH 宿主提示语境一致，更省 Token），AI 起草默认推荐 **English**，你也可以随时切换为 **跟随原文** 或 **中文**，后续起草将严格按你选择的语言生成。
-- **数据统计与健康提醒**：横向对比各角色的常驻工具数与净节省比例，列出占用最高的 Top 10 工具；常驻工具超过 20 个时会给出温和提醒，帮助你照顾轻量或稀疏模型的选工具精度。
+- **数据统计与健康提醒**：横向对比各角色的常驻工具数与节省比例——「净节省」只按工具定义计算，「含目录」再把按需目录本身的开销扣掉，两个数同时展示，策略页与统计页口径一致；修改摘要或簇导语后尚未保存时，相关节省数字会标「待保存」，保存后更新；列出占用最高的 Top 10 工具；常驻工具超过 20 个时会给出温和提醒，帮助你照顾轻量或稀疏模型的选工具精度。
 - **跟随界面语言与窄屏适配**：设置面板跟随 DSH 的语言设置自动切换中英文，窗口调窄时自动换行，支持键盘操作。
 
 ---
@@ -116,7 +116,7 @@ dsh --profile web --dump-config
 
 ```bash
 # 升级：将版本号替换为 Releases 页最新版，直接再次执行 add 覆盖后重启 DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.4/dsh-tool-governance-2.5.4.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.5/dsh-tool-governance-2.5.5.tgz
 
 # 卸载：移除插件挂载，重启 DSH 后恢复原状
 dsh plugin --profile web remove dsh-tool-governance
