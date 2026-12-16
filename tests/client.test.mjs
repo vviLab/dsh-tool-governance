@@ -613,16 +613,16 @@ test('governance panel splits policy and summary sub-views and drops the redunda
   assert.ok(text.includes('已保存 '));
 });
 
-test('preset-only renders read-only preset chips, explicit add buttons and a prefix-aware blocked count', async () => {
+test('preset-only renders unified metrics strip, pinned preset-own group, inline prefix bar and binary cluster table', async () => {
   const rows = [
-    { name: 'bash', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
-    { name: 'read_pdf', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
-    { name: 'maid_put', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
-    { name: 'maid_audit', chars: 10, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+    { name: 'bash', chars: 100, tokens: 30, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+    { name: 'read_pdf', chars: 100, tokens: 30, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+    { name: 'maid_put', chars: 100, tokens: 30, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
+    { name: 'maid_audit', chars: 100, tokens: 30, state: 'resident', configured: false, upstream: false, reserved: false, exempt: false, stale: false },
   ];
-  const element = await renderPanel({
+  const makeState = (presetOverrides = {}) => ({
     profile: { policyPath: '/tmp/tool-governance.json' },
-    scan: { toolCount: 4, totalChars: 40, sessions: 1 },
+    scan: { toolCount: 4, totalChars: 400, sessions: 1 },
     presets: [{
       id: 'minimal',
       name: 'minimal',
@@ -637,36 +637,85 @@ test('preset-only renders read-only preset chips, explicit add buttons and a pre
       activeAgents: 0,
       rows,
       tools: [{ id: 'global', name: '全局', builtin: true, tools: rows }],
-      metrics: { toolCount: 4, totalChars: 40, residentChars: 40, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+      metrics: { toolCount: 4, totalChars: 400, residentChars: 400, deferredChars: 0, disabledChars: 0, upstreamChars: 0, catalogChars: 0, netSaving: 0 },
+      ...presetOverrides,
     }],
   });
 
-  const chipEntry = loadClient();
-  const { Chips } = chipEntry.factory(() => ({
-    createElement(type, props, ...children) {
-      return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
-    },
-    useState() { return [undefined, () => {}]; },
-    useEffect() {},
-    useMemo(fn) { return fn(); },
-  })).__test;
-  // The preset-owned chip is read-only: no × button is rendered at all.
-  const readonly = Chips({ items: ['bash'] });
-  assert.equal(collect(readonly, node => node.props?.className === 'dsh-tg-chip').length, 1);
-  assert.equal(collect(readonly, node => node.type === 'button').length, 0);
-  const removable = Chips({ items: ['read_pdf'], onRemove: () => {} });
-  assert.equal(collect(removable, node => node.type === 'button').length, 1);
-  assert.equal(collect(element, node => node.props?.['aria-label']?.startsWith?.('移除 ')).length, 0);
+  const element = await renderPanel(makeState());
 
-  // Both whitelists expose an explicit 添加 button.
+  // Unified skeleton: dsh-tg-subnav-metrics + dsh-tg-pane[data-pane="preset-only"].
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-subnav-metrics').length, 1);
+  assert.equal(collect(element, node => node.props?.['data-pane'] === 'preset-only').length, 1);
+  assert.equal(collect(element, node => node.props?.className === 'dsh-tg-prefix-bar').length, 1);
+
+  // Prefix allow-list keeps one explicit 添加 button and shows live hit count.
   const addButtons = collect(element, node => node.type === 'button' && textOf(node) === '添加');
-  assert.equal(addButtons.length, 2);
+  assert.equal(addButtons.length, 1);
+  assert.ok(textOf(element).includes('命中 2'));
 
-  // `maid_` prefix keeps two tools; only `read_pdf` stays blocked.
-  assert.ok(textOf(element).includes('1 / 4 个可裁剪全局工具'));
-  assert.ok(textOf(element).includes('屏蔽列表：read_pdf'));
-  assert.ok(textOf(element).includes('极简模式'));
-  assert.ok(textOf(element).includes('仅自带工具'));
+  // Pinned read-only 预设自带工具 group shows bash locked to kept.
+  assert.ok(textOf(element).includes('预设自带工具'));
+  const bashSeg = collect(element, node => typeof node.type === 'function' && node.props?.ariaLabel === 'bash 白名单策略（预设自带，不可修改）')[0];
+  assert.ok(bashSeg, 'bash has a read-only binary group');
+  assert.equal(bashSeg.props.disabled, true);
+  assert.equal(bashSeg.props.value, 'kept');
+
+  // Prefix-matched rows are locked to kept with 前缀命中 badge; read_pdf stays blocked.
+  const maidSeg = collect(element, node => typeof node.type === 'function' && node.props?.ariaLabel === 'maid_put 白名单策略（由前缀 maid_ 保留）')[0];
+  assert.ok(maidSeg, 'maid_put is locked by maid_ prefix');
+  assert.equal(maidSeg.props.disabled, true);
+  assert.equal(maidSeg.props.value, 'kept');
+
+  const readPdfSeg = collect(element, node => typeof node.type === 'function' && node.props?.ariaLabel === 'read_pdf 白名单策略')[0];
+  assert.ok(readPdfSeg, 'read_pdf has an editable binary group');
+  assert.equal(readPdfSeg.props.disabled, false);
+  assert.equal(readPdfSeg.props.value, 'blocked');
+
+  // Metrics strip reports 1 blocked global tool and 2 prefix-matched tools.
+  const flat = textOf(element).replace(/\s+/g, ' ');
+  assert.ok(flat.includes('屏蔽 1'));
+  assert.ok(flat.includes('前缀命中 2'));
+  assert.ok(flat.includes('极简模式'));
+  assert.ok(flat.includes('仅自带工具'));
+
+  // Interactive test: toggle read_pdf to kept, then click 清空额外保留 (must keep maid_ prefix).
+  const afterToggleAndClear = await renderPanel(makeState(), [
+    tree => {
+      const seg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'read_pdf 白名单策略')[0];
+      if (seg === undefined) return false;
+      seg.props.onChange('kept');
+      return true;
+    },
+    tree => {
+      const seg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'read_pdf 白名单策略')[0];
+      if (seg === undefined) return false;
+      assert.equal(seg.props.value, 'kept');
+      const clearBtn = collect(tree, node => node.type === 'button' && textOf(node).startsWith('清空额外保留'))[0];
+      assert.equal(clearBtn.props.disabled, false);
+      clearBtn.props.onClick();
+      return true;
+    },
+  ]);
+  const readPdfAfter = collect(afterToggleAndClear, node => typeof node.type === 'function' && node.props?.ariaLabel === 'read_pdf 白名单策略')[0];
+  assert.equal(readPdfAfter.props.value, 'blocked');
+  assert.ok(textOf(afterToggleAndClear).includes('maid_'), 'clearing extra keep preserves prefix rules');
+
+  // Cluster header bulk toggle keeps editable global tools while skipping prefix-locked ones.
+  const afterClusterKeep = await renderPanel(makeState(), [
+    tree => {
+      const clusterSeg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === '全局 工具簇白名单策略')[0];
+      if (clusterSeg === undefined) return false;
+      clusterSeg.props.onChange('kept');
+      return true;
+    },
+  ]);
+  const readPdfCluster = collect(afterClusterKeep, node => typeof node.type === 'function' && node.props?.ariaLabel === 'read_pdf 白名单策略')[0];
+  assert.equal(readPdfCluster.props.value, 'kept');
+
+  // Chat mode (0 presetOwn) omits the pinned 预设自带工具 group entirely.
+  const chatEl = await renderPanel(makeState({ id: 'chat', name: 'chat', presetOwn: [] }));
+  assert.equal(collect(chatEl, node => typeof node.props?.className === 'string' && node.props.className.includes('is-pinned')).length, 0);
 });
 
 /* ------------------------------------------------------------------ */
@@ -1028,7 +1077,7 @@ test('the top level is two-state and governance remembers its strategy and draft
       return true;
     },
     tree => {
-      assert.ok(textOf(tree).includes('预设自带工具（只读）'));
+      assert.equal(collect(tree, node => node.props?.['data-pane'] === 'preset-only').length, 1);
       assert.equal(strategySelect(tree).props.value, 'preset-only');
       return toggleMode(tree);
     },
@@ -1037,7 +1086,7 @@ test('the top level is two-state and governance remembers its strategy and draft
 
   // A round trip restores preset-only rather than defaulting to on-demand.
   const text = textOf(element);
-  assert.ok(text.includes('预设自带工具（只读）'));
+  assert.equal(collect(element, node => node.props?.['data-pane'] === 'preset-only').length, 1);
   assert.ok(text.includes('仅自带工具'));
   const chip = modeChipOf(element);
   assert.equal(chip.props['data-top-mode'], 'on');

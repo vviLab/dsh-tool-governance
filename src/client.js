@@ -712,6 +712,7 @@ window.__ModuleLoader__.load({
       "启动向导": "Start setup",
       "主视图": "Main views",
       "策略": "Policy",
+      "工具名": "Tool name",
       "存在未保存改动": "Unsaved changes exist",
       "统计": "Statistics",
       "预设「{p0}」已不在当前注册表中，其配置不参与任何裁剪。": "Preset \"{p0}\" is no longer registered, so its configuration crops nothing.",
@@ -747,6 +748,43 @@ window.__ModuleLoader__.load({
       "将被屏蔽": "Will be blocked",
       "{p0} / {p1} 个可裁剪全局工具": "{p0} / {p1} croppable global tools",
       "屏蔽列表：{p0}。已纳入前缀保留规则并去重；改动对主会话与同预设子代理同时生效。": "Blocked list: {p0}. Prefix allow-list rules are folded in and deduplicated; the change applies to the main session and same-preset subagents together.",
+      "仅保留预设自带工具、单工具额外保留与前缀保留规则命中的工具，其余全局工具一律屏蔽；改动对主会话与同预设子代理同时生效。": "Keeps only the preset's own tools, extra allowed tools, and prefix-matched tools; every other global tool is blocked for both the main session and same-preset subagents.",
+      "暂无前缀规则（如 maid_ 或 mcp__github__）": "No prefix rules yet (e.g. maid_ or mcp__github__)",
+      "命中 {p0}": "{p0} matched",
+      "待匹配": "Pending",
+      "命中当前 {p0} 个已安装工具，并对未来新装同前缀工具生效": "Matches {p0} installed tools now and any future tools with this prefix",
+      "暂未命中已安装工具，将对未来新装同前缀工具生效": "No installed tools match yet; will apply to future tools with this prefix",
+      "移除前缀 {p0}": "Remove prefix {p0}",
+      "搜索工具或簇名…": "Search tools or clusters…",
+      "全部状态": "All statuses",
+      "保留（{p0}）": "Kept ({p0})",
+      "屏蔽（{p0}）": "Blocked ({p0})",
+      "预设自带（{p0}）": "Preset-owned ({p0})",
+      "前缀命中（{p0}）": "Prefix-matched ({p0})",
+      "清空额外保留": "Clear extra kept",
+      "清空额外保留（{p0}）": "Clear extra kept ({p0})",
+      "仅清空单工具额外保留，不影响前缀保留规则": "Clears only per-tool extra kept items; prefix rules stay intact",
+      "· 屏蔽": " · blocked",
+      "· 前缀命中": " · prefix-matched",
+      "预设自带工具": "Preset-owned tools",
+      "{p0} 个 · 始终保留": "{p0} · always kept",
+      "只读": "Read-only",
+      "预设自带": "Preset-owned",
+      "预设自带工具，在「仅自带工具」下始终保留": "Preset-owned tool; always kept in Preset-only mode",
+      "预设自带工具不可屏蔽": "Preset-owned tools cannot be blocked",
+      "全部由前缀规则保留": "All kept by prefix rules",
+      "前缀命中": "Prefix",
+      "由前缀「{p0}」保留，移除该前缀后可单行屏蔽": "Kept by prefix \"{p0}\"; remove this prefix to block individually",
+      "上游自管工具；在「仅自带工具」下未加入白名单时同样会被屏蔽": "Host-managed tool; also blocked in Preset-only mode unless allow-listed",
+      "保留": "Keep",
+      "屏蔽": "Block",
+      "保留：在「仅自带工具」下对该预设可见；屏蔽：从全局工具层裁剪": "Keep: visible to this preset in Preset-only mode; Block: cropped from the global tool layer",
+      "预设自带：始终保留；前缀命中：由前缀规则锁定保留；自管：上游自管工具": "Preset-owned: always kept; Prefix: locked kept by a prefix rule; Managed: host-managed tool",
+      "{p0} 工具簇白名单策略": "{p0} cluster allow-list policy",
+      "{p0} 白名单策略": "{p0} allow-list policy",
+      "{p0} 白名单策略（预设自带，不可修改）": "{p0} allow-list policy (preset-owned, read-only)",
+      "{p0} 白名单策略（由前缀 {p1} 保留）": "{p0} allow-list policy (kept by prefix {p1})",
+      "当前筛选条件下没有匹配的工具。": "No tools match the current filter.",
       "直通模式不注册装载器、不改写提示、不裁剪工具；该预设不写入任何工具状态。": "Passthrough registers no loader, rewrites no prompt and crops no tool; this preset stores no tool state.",
       "当前预计首轮工具定义 {p0}（{p1} 字符）": "The first turn currently carries {p0} ({p1} chars) of tool definitions",
       "当前预计首轮工具定义约 {p0} tok（{p1} 字符）": "The first turn currently carries ~{p0} tok ({p1} chars) of tool definitions",
@@ -1646,12 +1684,14 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 .dsh-tg-cluster-hint-inline .dsh-tg-input{flex:1 1 180px;height:26px;padding:2px 8px}
 .dsh-tg-cluster-list{display:flex;flex-direction:column;gap:8px}
 .dsh-tg-cluster{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;overflow:visible}
+.dsh-tg-cluster.is-pinned{border-color:color-mix(in srgb,var(--dsh-tg-tone-ok,#15803d) 35%,var(--dsw-alias-border-l2,#eaeef2))}
 .dsh-tg-cluster-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));flex-wrap:wrap;border-radius:7px 7px 0 0}
 .dsh-tg-cluster-head:only-child,.dsh-tg-cluster.is-collapsed .dsh-tg-cluster-head{border-radius:7px}
 .dsh-tg-cluster > :last-child{border-bottom-left-radius:7px;border-bottom-right-radius:7px}
 .dsh-tg-cluster-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--dsw-alias-label-primary,#1f2328);padding:2px 4px;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
 @media (hover:hover){.dsh-tg-cluster-toggle:hover{color:var(--dsw-alias-brand-primary,#0969da)}}
 .dsh-tg-tool{display:grid;grid-template-columns:minmax(0,1fr) 56px 46px 70px 206px;align-items:center;gap:6px 6px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l2,#eaeef2)}
+.dsh-tg-tool.is-preset-only{grid-template-columns:minmax(0,1fr) 56px 46px 84px 108px}
 @media (hover:hover){.dsh-tg-tool:hover{background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}}
 .dsh-tg-tool-head{position:sticky;top:0;z-index:16;border:none;border-bottom:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsw-alias-bg-layer-1,#fff);padding-top:4px;padding-bottom:6px;border-radius:0;box-shadow:none}
 @media (hover:hover){.dsh-tg-tool-head:hover{background:var(--dsw-alias-bg-layer-1,#fff)}}
@@ -1689,8 +1729,16 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
 .dsh-tg-seg-btn:disabled{opacity:.45;cursor:not-allowed}
 .dsh-tg-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .dsh-tg-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);border-radius:999px;padding:1px 8px;font-size:11px;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa))}
+.dsh-tg-chip-meta{color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));font-size:10.5px}
 .dsh-tg-chip-rm{border:none;background:transparent;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));cursor:pointer;padding:0 2px;font-size:12px;line-height:1}
 @media (hover:hover){.dsh-tg-chip-rm:hover{color:var(--dsw-alias-state-error-primary,#cf222e)}}
+.dsh-tg-prefix-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2,#eaeef2);background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));font-size:12px}
+.dsh-tg-prefix-bar .dsh-tg-chips{flex:1 1 auto;min-width:0}
+.dsh-tg-prefix-bar .dsh-tg-chip{background:var(--dsw-alias-bg-layer-1,#fff)}
+.dsh-tg-prefix-label{font-weight:600;color:var(--dsw-alias-label-secondary,#57606a);white-space:nowrap;font-size:11.5px}
+.dsh-tg-prefix-add{display:inline-flex;align-items:center;gap:4px;margin-left:auto}
+.dsh-tg-prefix-add .dsh-tg-input{width:158px;height:24px;padding:2px 8px;font-size:11.5px;background:var(--dsw-alias-bg-layer-1,#fff)}
+.dsh-tg-prefix-add .dsh-tg-btn{height:24px;padding:0 8px;font-size:11.5px}
 .dsh-tg-summary-item{border-top:1px solid var(--dsw-alias-border-l2,#eaeef2);padding-top:8px;display:flex;flex-direction:column;gap:4px}
 .dsh-tg-cluster-summary{border:1px solid var(--dsw-alias-border-l2,#eaeef2);border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);min-width:0}
 .dsh-tg-cluster-summary-head{width:100%;border:0;background:var(--dsh-tg-surface-2,var(--dsw-alias-bg-layer-2,#f6f8fa));padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;color:var(--dsw-alias-label-primary,#1f2328);font:inherit}
@@ -1827,6 +1875,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
   .dsh-tg-slim-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 96px 56px 88px}
   .dsh-tg-sum-row{grid-template-columns:minmax(96px,128px) minmax(0,1fr) 86px 104px}
   .dsh-tg-tool{grid-template-columns:minmax(0,1fr) 52px 42px 62px 204px}
+  .dsh-tg-tool.is-preset-only{grid-template-columns:minmax(0,1fr) 52px 42px 72px 98px}
+  .dsh-tg-prefix-add{margin-left:0;width:100%}
+  .dsh-tg-prefix-add .dsh-tg-input{flex:1 1 auto;width:auto}
   .dsh-tg-wiz-scan{grid-template-columns:minmax(0,1fr) 52px}
   .dsh-tg-wiz-scan > .dsh-tg-hide-narrow{display:none}
 }
@@ -2315,7 +2366,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
       const [draftPlan, setDraftPlan] = useState({ enabled: false, reason: '' })
       const [draftRouting, setDraftRouting] = useState(false)
       const [focusedSlimTool, setFocusedSlimTool] = useState(undefined)
-      const [keepInput, setKeepInput] = useState('')
+      const [presetOnlyFilter, setPresetOnlyFilter] = useState('all')
       const [prefixInput, setPrefixInput] = useState('')
       // Last governance strategy per preset. Toggling 治理 → 直通 → 治理 must
       // return to the same strategy without clearing the tri-state / keep draft.
@@ -2585,6 +2636,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         if (preset === undefined || draft === undefined) return
         if (strategy === 'preset-only' && !presetCanIsolate(preset)) return
         setLastGovStrategy(previous => ({ ...previous, [preset.id]: strategy }))
+        setPresetOnlyFilter('all')
         updateDraft({ mode: strategy })
       }, [draft, preset, updateDraft])
 
@@ -2696,15 +2748,35 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         setSummaryDirtyByPreset(previous => previous[preset.id] === value ? previous : { ...previous, [preset.id]: value })
       }, [preset?.id])
 
-      const addKeep = useCallback(value => {
-        const text = String(value ?? '').trim()
-        if (draft === undefined || text.length === 0) return
-        if (draft.keep.includes(text)) {
-          setMessage({ tone: 'warn', text: t("工具「{p0}」已在保留名单中。", { p0: text }) })
-          return
+      const setPresetOnlyKeep = useCallback((name, keep) => {
+        if (draft === undefined) return
+        const has = draft.keep.includes(name)
+        if (keep && !has) {
+          updateDraft({ keep: [...draft.keep, name] })
+        } else if (!keep && has) {
+          updateDraft({ keep: draft.keep.filter(value => value !== name) })
         }
-        updateDraft({ keep: [...draft.keep, text] })
-        setKeepInput('')
+        setMessage(undefined)
+      }, [draft, updateDraft])
+
+      const setPresetOnlyClusterKeep = useCallback((clusterTools, keep) => {
+        if (draft === undefined || preset === undefined) return
+        const ownSet = new Set(preset.presetOwn ?? [])
+        const prefixes = (draft.keepPrefixes ?? []).filter(prefix => typeof prefix === 'string' && prefix.length > 0)
+        const nextKeep = new Set(draft.keep)
+        for (const item of clusterTools) {
+          if (item.reserved || item.exempt || item.stale || ownSet.has(item.name)) continue
+          if (prefixes.some(prefix => item.name.startsWith(prefix))) continue
+          if (keep) nextKeep.add(item.name)
+          else nextKeep.delete(item.name)
+        }
+        updateDraft({ keep: [...nextKeep] })
+        setMessage(undefined)
+      }, [draft, preset, updateDraft])
+
+      const clearExtraKeep = useCallback(() => {
+        if (draft === undefined || draft.keep.length === 0) return
+        updateDraft({ keep: [] })
         setMessage(undefined)
       }, [draft, updateDraft])
 
@@ -3008,6 +3080,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         // unexplained empty list.
         setSlimFilter('all')
         setFilter('all')
+        setPresetOnlyFilter('all')
         setMessage(undefined)
         if (options.toConfig === true) {
           setSubTab('policy')
@@ -5366,79 +5439,444 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               : null,
 
             draft.mode === 'preset-only'
-              ? h('div', { style: styles.card },
-                  preset.presetUnsupported
-                    ? h('div', { style: styles.alert(TOKEN.warn) }, t("该预设使用 PTC 根：无法枚举预设自带绑定，已降级为不裁剪。"))
-                    : null,
-                  modeStats !== undefined
-                    ? h('div', { className: 'dsh-tg-summary-strip' },
-                        h('span', null,
-                          t("保留定义"), h('strong', {
-                            title: t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(modeStats.residentChars) }),
-                            'data-tg-tip': t("{p0} 字符 · 按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考", { p0: formatChars(modeStats.residentChars) }),
+              ? (() => {
+                  const ownSet = new Set(preset.presetOwn ?? [])
+                  const keepSet = new Set(draft.keep ?? [])
+                  const activePrefixes = (draft.keepPrefixes ?? []).filter(prefix => typeof prefix === 'string' && prefix.length > 0)
+                  const matchedPrefixOf = name => activePrefixes.find(prefix => name.startsWith(prefix)) ?? null
+                  const rowByName = new Map(rows.map(row => [row.name, row]))
+                  const liveRows = rows.filter(row => !row.stale && !row.reserved)
+                  // Pinned preset-own group: include both live exempt rows and any
+                  // presetOwn names even if absent from `rows` in minimal fixtures.
+                  const ownRowMap = new Map()
+                  for (const name of preset.presetOwn ?? []) {
+                    const existing = rowByName.get(name)
+                    ownRowMap.set(name, existing ?? { name, chars: 0, tokens: 0, rate: null, exempt: true, upstream: false, reserved: false, stale: false })
+                  }
+                  for (const row of liveRows) {
+                    if (row.exempt && !ownRowMap.has(row.name)) ownRowMap.set(row.name, row)
+                  }
+                  const ownRows = [...ownRowMap.values()]
+                  const globalLiveRows = liveRows.filter(row => !ownRowMap.has(row.name))
+
+                  const statusOfGlobal = row => {
+                    if (matchedPrefixOf(row.name) !== null) return 'prefix'
+                    return keepSet.has(row.name) ? 'extra' : 'blocked'
+                  }
+                  let prefixHitCount = 0
+                  let keptGlobalCount = 0
+                  let blockedGlobalCount = 0
+                  for (const row of globalLiveRows) {
+                    const st = statusOfGlobal(row)
+                    if (st === 'prefix') {
+                      prefixHitCount += 1
+                      keptGlobalCount += 1
+                    } else if (st === 'extra') {
+                      keptGlobalCount += 1
+                    } else {
+                      blockedGlobalCount += 1
+                    }
+                  }
+                  const keptTotalCount = ownRows.length + keptGlobalCount
+
+                  const matchesPresetOnlyFilter = status => {
+                    if (presetOnlyFilter === 'all') return true
+                    if (presetOnlyFilter === 'kept') return status === 'own' || status === 'prefix' || status === 'extra'
+                    if (presetOnlyFilter === 'blocked') return status === 'blocked'
+                    if (presetOnlyFilter === 'own') return status === 'own'
+                    if (presetOnlyFilter === 'prefix') return status === 'prefix'
+                    return true
+                  }
+                  const searching = policyQueryTerm.length > 0
+                  const matchesQuery = (row, clusterLabel = '') => {
+                    if (!searching) return true
+                    const summaryText = typeof row.summary === 'string' ? row.summary.toLowerCase() : ''
+                    return row.name.toLowerCase().includes(policyQueryTerm)
+                      || clusterLabel.includes(policyQueryTerm)
+                      || summaryText.includes(policyQueryTerm)
+                  }
+
+                  const visibleOwnRows = ownRows.filter(row =>
+                    matchesPresetOnlyFilter('own')
+                    && matchesQuery(row, t("预设自带工具").toLowerCase()),
+                  )
+                  const visibleGlobalNames = new Set(
+                    globalLiveRows
+                      .filter(row => matchesPresetOnlyFilter(statusOfGlobal(row)) && matchesQuery(row, policyClusterNameByTool.get(row.name) ?? ''))
+                      .map(row => row.name),
+                  )
+                  const presetOnlyClusters = (preset?.tools ?? []).map(cluster => ({
+                    ...cluster,
+                    tools: cluster.tools
+                      .filter(item => visibleGlobalNames.has(item.name))
+                      .map(item => {
+                        const fullRow = rowByName.get(item.name)
+                        return fullRow ? { ...item, ...fullRow } : item
+                      }),
+                  })).filter(cluster => cluster.tools.length > 0)
+
+                  const ownKey = `${preset.id}:__preset_own__`
+                  const ownCollapsed = searching
+                    ? (collapsedInSearch[ownKey] ?? false)
+                    : collapsed[ownKey] === true
+                  const toggleClusterCollapse = key => {
+                    const currentCol = searching
+                      ? (collapsedInSearch[key] ?? false)
+                      : collapsed[key] === true
+                    if (searching) {
+                      setCollapsedInSearch(previous => ({ ...previous, [key]: !currentCol }))
+                      setCollapsed(previous => ({ ...previous, [key]: !currentCol }))
+                    } else {
+                      setCollapsed(previous => ({ ...previous, [key]: !currentCol }))
+                    }
+                  }
+
+                  const binaryLabels = { kept: t("保留"), blocked: t("屏蔽") }
+                  const statsRef = modeStats ?? liveMetrics
+
+                  return h(React.Fragment, null,
+                    preset.presetUnsupported
+                      ? h('div', { style: styles.alert(TOKEN.warn) }, t("该预设使用 PTC 根：无法枚举预设自带绑定，已降级为不裁剪。"))
+                      : null,
+                    h('div', { className: 'dsh-tg-subnav' },
+                      h('div', {
+                        className: 'dsh-tg-subnav-metrics',
+                        role: 'status',
+                        'aria-label': t("当前草稿指标"),
+                      },
+                        h('span', { className: 'dsh-tg-subnav-metrics-line' },
+                          h('span', {
+                            className: 'dsh-tg-metric-item',
+                            title: t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
+                            'data-tg-tip': t("按英文 0.3 / 中文 0.6 token 每字符估算，仅供参考"),
                             'data-tg-tip-pos': 'below left',
-                          }, formatChars(modeStats.residentTokens)),
-                          t("· 将屏蔽"), h('strong', null, String(residue.blocked.length)), t("个全局工具（去重后）"),
-                          t("· 净节省"), h('strong', null, `${Math.round(modeStats.netSaving * 100)}%`),
+                          },
+                            t("常驻"),
+                            h('strong', null, formatChars(statsRef.residentTokens)),
+                            h('span', { style: styles.dim }, t("（{p0} 字）", { p0: formatChars(statsRef.residentChars) })),
+                          ),
+                          deltaLabel !== '' ? h('span', { className: 'dsh-tg-kpi-delta' }, deltaLabel) : null,
+                          h('span', { className: 'dsh-tg-metric-item' },
+                            t("· 净节省"),
+                            h('strong', { className: statsRef.netSaving > 0 ? 'dsh-tg-metric-saving' : undefined }, `${Math.round(statsRef.netSaving * 100)}%`),
+                          ),
                         ),
-                        h('button', { type: 'button', className: 'dsh-tg-linkbtn', onClick: () => jumpToStats(preset.id) }, t("详细统计 →")),
-                      )
-                    : null,
-                  h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, t("预设自带工具（只读）")),
-                    h('span', { style: styles.dim }, t("{p0} 个，始终保留", { p0: preset.presetOwn.length })),
-                  ),
-                  h(Chips, { items: preset.presetOwn }),
-                  h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, t("额外保留")),
-                  ),
-                  h(Chips, {
-                    items: draft.keep,
-                    onRemove: item => updateDraft({ keep: draft.keep.filter(value => value !== item) }),
-                  }),
-                  h('div', { style: styles.row },
-                    h('input', {
-                      className: 'dsh-tg-input',
-                      style: { flex: '1 1 160px' },
-                      placeholder: t("输入工具名"),
-                      'aria-label': t("添加额外保留工具名"),
-                      value: keepInput,
-                      onChange: event => setKeepInput(event.target.value),
-                      onKeyDown: event => {
-                        if (event.key === 'Enter') addKeep(event.currentTarget.value)
-                      },
-                    }),
-                    h('button', { type: 'button', className: btnClass(), onClick: () => addKeep(keepInput) }, t("添加")),
-                    h('span', { style: styles.dim }, t("支持逐个工具名")),
-                  ),
-                  h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, t("前缀保留")),
-                  ),
-                  h(Chips, {
-                    items: draft.keepPrefixes,
-                    onRemove: item => updateDraft({ keepPrefixes: draft.keepPrefixes.filter(value => value !== item) }),
-                  }),
-                  h('div', { style: styles.row },
-                    h('input', {
-                      className: 'dsh-tg-input',
-                      style: { flex: '1 1 160px' },
-                      placeholder: t("例如 maid_ 或 mcp__github__"),
-                      'aria-label': t("添加前缀保留"),
-                      value: prefixInput,
-                      onChange: event => setPrefixInput(event.target.value),
-                      onKeyDown: event => {
-                        if (event.key === 'Enter') addPrefix(event.currentTarget.value)
-                      },
-                    }),
-                    h('button', { type: 'button', className: btnClass(), onClick: () => addPrefix(prefixInput) }, t("添加")),
-                    h('span', { style: styles.dim }, t("按前缀保留一组工具")),
-                  ),
-                  h('div', { style: styles.row },
-                    h('span', { style: { fontWeight: 600 } }, t("将被屏蔽")),
-                    h('span', { style: styles.dim }, t("{p0} / {p1} 个可裁剪全局工具", { p0: residue.blocked.length, p1: residue.total })),
-                  ),
-                  h('p', { style: styles.hint }, t("屏蔽列表：{p0}。已纳入前缀保留规则并去重；改动对主会话与同预设子代理同时生效。", { p0: residue.blocked.map(row => row.name).join(', ') || t('无') })),
-                )
+                        h('span', { className: 'dsh-tg-subnav-metrics-sub' },
+                          h('span', { className: 'dsh-tg-metric-item' },
+                            t("常驻"),
+                            h('strong', null, t("{p0} / {p1} 项", { p0: statsRef.residentCount, p1: statsRef.activeTotalCount })),
+                          ),
+                          h('span', { className: 'dsh-tg-metric-item' },
+                            t("· 屏蔽"),
+                            h('strong', null, String(residue.blockedCount)),
+                          ),
+                          prefixHitCount > 0
+                            ? h('span', { className: 'dsh-tg-metric-item' },
+                                t("· 前缀命中"),
+                                h('strong', null, String(prefixHitCount)),
+                              )
+                            : null,
+                          h('button', {
+                            type: 'button',
+                            className: 'dsh-tg-linkbtn',
+                            style: { marginLeft: '4px' },
+                            onClick: () => jumpToStats(preset.id),
+                          }, t("查看统计 →")),
+                        ),
+                      ),
+                    ),
+                    h('div', { className: 'dsh-tg-pane', 'data-pane': 'preset-only' },
+                      h('div', { className: 'dsh-tg-prefix-bar' },
+                        h('span', { className: 'dsh-tg-prefix-label' }, t("前缀保留")),
+                        h('div', { className: 'dsh-tg-chips' },
+                          draft.keepPrefixes.length === 0
+                            ? h('span', { style: styles.dim }, t("暂无前缀规则（如 maid_ 或 mcp__github__）"))
+                            : draft.keepPrefixes.map(prefix => {
+                                const hits = globalLiveRows.filter(row => row.name.startsWith(prefix)).length
+                                const tipText = hits > 0
+                                  ? t("命中当前 {p0} 个已安装工具，并对未来新装同前缀工具生效", { p0: hits })
+                                  : t("暂未命中已安装工具，将对未来新装同前缀工具生效")
+                                return h('span', {
+                                  key: prefix,
+                                  className: 'dsh-tg-chip',
+                                  'data-tg-tip': tipText,
+                                  'data-tg-tip-pos': 'below',
+                                },
+                                  h('span', { style: styles.mono }, prefix),
+                                  h('span', { className: 'dsh-tg-chip-meta' }, hits > 0 ? t("命中 {p0}", { p0: hits }) : t("待匹配")),
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'dsh-tg-chip-rm',
+                                    'aria-label': t("移除前缀 {p0}", { p0: prefix }),
+                                    onClick: () => updateDraft({ keepPrefixes: draft.keepPrefixes.filter(value => value !== prefix) }),
+                                  }, '×'),
+                                )
+                              }),
+                        ),
+                        h('div', { className: 'dsh-tg-prefix-add' },
+                          h('input', {
+                            className: 'dsh-tg-input',
+                            placeholder: t("例如 maid_ 或 mcp__github__"),
+                            'aria-label': t("添加前缀保留"),
+                            value: prefixInput,
+                            onChange: event => setPrefixInput(event.target.value),
+                            onKeyDown: event => {
+                              if (event.key === 'Enter') addPrefix(event.currentTarget.value)
+                            },
+                          }),
+                          h('button', {
+                            type: 'button',
+                            className: btnClass(),
+                            onClick: () => addPrefix(prefixInput),
+                          }, t("添加")),
+                        ),
+                      ),
+                      h('div', { className: 'dsh-tg-toolbar' },
+                        renderSearchBox({
+                          value: query,
+                          onChange: setQuery,
+                          placeholder: t("搜索工具或簇名…"),
+                          ariaLabel: t("搜索工具"),
+                        }),
+                        h('select', {
+                          className: 'dsh-tg-select',
+                          'aria-label': t("按状态筛选"),
+                          value: presetOnlyFilter,
+                          onChange: event => setPresetOnlyFilter(event.target.value),
+                        },
+                          h('option', { value: 'all' }, t("全部状态")),
+                          h('option', { value: 'kept' }, t("保留（{p0}）", { p0: keptTotalCount })),
+                          h('option', { value: 'blocked' }, t("屏蔽（{p0}）", { p0: blockedGlobalCount })),
+                          ownRows.length > 0 ? h('option', { value: 'own' }, t("预设自带（{p0}）", { p0: ownRows.length })) : null,
+                          h('option', { value: 'prefix' }, t("前缀命中（{p0}）", { p0: prefixHitCount })),
+                        ),
+                        h('button', {
+                          type: 'button',
+                          className: btnClass(),
+                          disabled: draft.keep.length === 0,
+                          'data-tg-tip': t("仅清空单工具额外保留，不影响前缀保留规则"),
+                          'data-tg-tip-pos': 'below',
+                          onClick: clearExtraKeep,
+                        }, draft.keep.length > 0 ? t("清空额外保留（{p0}）", { p0: draft.keep.length }) : t("清空额外保留")),
+                        staleCount > 0
+                          ? h('span', { className: 'dsh-tg-tip-wrap is-below' },
+                              h('button', {
+                                type: 'button',
+                                className: btnClass(),
+                                disabled: busy,
+                                onClick: () => void cleanStale(),
+                              }, t("清理失效（{p0}）", { p0: staleCount })),
+                              h('span', { className: 'dsh-tg-popover', role: 'tooltip' },
+                                h('span', { className: 'dsh-tg-popover-body' },
+                                  t("从配置中移除已卸载插件残留的失效条目：{p0}", {
+                                    p0: staleRows.slice(0, 8).map(row => row.name).join(', ') + (staleRows.length > 8 ? ` (+${staleRows.length - 8})` : ''),
+                                  })),
+                              ),
+                            )
+                          : null,
+                      ),
+                      h('div', { className: 'dsh-tg-tool dsh-tg-tool-head is-preset-only' },
+                        h('span', {
+                          className: 'dsh-tg-col-head',
+                          'data-tg-tip': t("工具名"),
+                          'data-tg-tip-pos': 'below',
+                        }, t("工具")),
+                        h('span', {
+                          className: 'dsh-tg-num dsh-tg-col-head',
+                          'data-tg-tip': t("工具定义估算 tokens（英文 0.3 / 中文 0.6 tok/字）：常驻时计入首轮上下文，数值越大越占预算"),
+                          'data-tg-tip-pos': 'below',
+                        }, t("Tokens")),
+                        h('span', {
+                          className: 'dsh-tg-num dsh-tg-col-head',
+                          'data-tg-tip': t("使用率 = 调用过该工具的采样会话数 ÷ 采样窗口内可见或调用过该工具的会话数；悬停行内数字可看具体样本"),
+                          'data-tg-tip-pos': 'below',
+                        }, t("使用率")),
+                        h('span', {
+                          className: 'dsh-tg-col-head',
+                          style: { justifySelf: 'end' },
+                          'data-tg-tip': t("预设自带：始终保留；前缀命中：由前缀规则锁定保留；自管：上游自管工具"),
+                          'data-tg-tip-pos': 'below',
+                        }, t("状态")),
+                        h('span', {
+                          className: 'dsh-tg-col-head',
+                          style: { justifySelf: 'end' },
+                          'data-tg-tip': t("保留：在「仅自带工具」下对该预设可见；屏蔽：从全局工具层裁剪"),
+                          'data-tg-tip-pos': 'below',
+                        }, t("策略")),
+                      ),
+                      h('div', { className: 'dsh-tg-cluster-list' },
+                        visibleOwnRows.length === 0 && presetOnlyClusters.length === 0
+                          ? h('div', { style: { ...styles.hint, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+                              h('span', null,
+                                searching
+                                  ? t("没有匹配「{p0}」的工具。", { p0: query.trim() })
+                                  : t("当前筛选条件下没有匹配的工具。")),
+                              searching || presetOnlyFilter !== 'all'
+                                ? h('button', {
+                                    type: 'button',
+                                    className: 'dsh-tg-linkbtn',
+                                    onClick: () => { setPresetOnlyFilter('all'); setQuery('') },
+                                  }, t("清除筛选"))
+                                : null,
+                            )
+                          : h(React.Fragment, null,
+                              visibleOwnRows.length > 0
+                                ? h('div', {
+                                    key: '__preset_own__',
+                                    className: ownCollapsed ? 'dsh-tg-cluster is-pinned is-collapsed' : 'dsh-tg-cluster is-pinned',
+                                  },
+                                    h('div', { className: 'dsh-tg-cluster-head' },
+                                      h('button', {
+                                        type: 'button',
+                                        className: 'dsh-tg-cluster-toggle',
+                                        'aria-expanded': !ownCollapsed,
+                                        onClick: () => toggleClusterCollapse(ownKey),
+                                      },
+                                        h('span', { 'aria-hidden': true }, ownCollapsed ? '▸' : '▾'),
+                                        h('span', null, t("预设自带工具")),
+                                        h('span', { style: styles.dim }, t("{p0} 个 · 始终保留", { p0: visibleOwnRows.length })),
+                                      ),
+                                      h('span', { style: styles.dim }, t("只读")),
+                                    ),
+                                    ownCollapsed
+                                      ? null
+                                      : visibleOwnRows.map(item => {
+                                          const tok = rowTokens(item)
+                                          return h('div', { key: item.name, className: 'dsh-tg-tool is-preset-only' },
+                                            h('div', { className: 'dsh-tg-tool-name-cell' },
+                                              h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                                            ),
+                                            h('span', {
+                                              className: 'dsh-tg-num',
+                                              style: { cursor: 'help' },
+                                              'data-tg-tip': t("工具定义约 {p0} tok（{p1} 字符；常驻时计入首轮上下文，按英文 0.3 / 中文 0.6 tok/字估算）", { p0: formatChars(tok), p1: formatChars(item.chars ?? 0) }),
+                                              'aria-label': t("工具定义估算 {p0} tokens", { p0: formatChars(tok) }),
+                                            }, formatChars(tok)),
+                                            h('span', {
+                                              className: 'dsh-tg-num',
+                                              style: { cursor: 'help' },
+                                              'data-tg-tip': item.rate === null || item.rate === undefined
+                                                ? t("使用率：采样窗口内该工具未出现过，暂无可比数据")
+                                                : t("使用率：{p0}（{p1} 个会话调用过 / {p2} 个会话可见或调用过）", { p0: formatRate(item.rate), p1: item.callSessions ?? '?', p2: item.visibleSessions ?? '?' }),
+                                              'aria-label': t("使用率 {p0}", { p0: formatRate(item.rate) }),
+                                            }, formatRate(item.rate)),
+                                            h('div', { className: 'dsh-tg-tool-badges' },
+                                              h('span', {
+                                                style: styles.badge(TOKEN.ok),
+                                                'data-tg-tip': t("预设自带工具，在「仅自带工具」下始终保留"),
+                                                'data-tg-tip-pos': 'above',
+                                              }, t("预设自带")),
+                                            ),
+                                            h(Segmented, {
+                                              value: 'kept',
+                                              options: ['kept', 'blocked'],
+                                              labels: binaryLabels,
+                                              onChange: () => {},
+                                              disabled: true,
+                                              title: t("预设自带工具不可屏蔽"),
+                                              ariaLabel: t("{p0} 白名单策略（预设自带，不可修改）", { p0: item.name }),
+                                            }),
+                                          )
+                                        }),
+                                  )
+                                : null,
+                              presetOnlyClusters.map(cluster => {
+                                const key = `${preset.id}:${cluster.id}`
+                                const isCollapsed = searching
+                                  ? (collapsedInSearch[key] ?? false)
+                                  : collapsed[key] === true
+                                const editable = cluster.tools.filter(item => matchedPrefixOf(item.name) === null)
+                                const allKept = editable.length > 0 && editable.every(item => keepSet.has(item.name))
+                                const allBlocked = editable.length > 0 && editable.every(item => !keepSet.has(item.name))
+                                const clusterValue = allKept ? 'kept' : allBlocked ? 'blocked' : 'mixed'
+                                return h('div', {
+                                  key: cluster.id,
+                                  className: isCollapsed ? 'dsh-tg-cluster is-collapsed' : 'dsh-tg-cluster',
+                                },
+                                  h('div', { className: 'dsh-tg-cluster-head' },
+                                    h('button', {
+                                      type: 'button',
+                                      className: 'dsh-tg-cluster-toggle',
+                                      'aria-expanded': !isCollapsed,
+                                      onClick: () => toggleClusterCollapse(key),
+                                    },
+                                      h('span', { 'aria-hidden': true }, isCollapsed ? '▸' : '▾'),
+                                      h('span', null, cluster.name),
+                                      h('span', { style: styles.dim }, t("{p0} 个", { p0: cluster.tools.length })),
+                                    ),
+                                    editable.length > 0
+                                      ? h(Segmented, {
+                                          value: clusterValue,
+                                          options: ['kept', 'blocked'],
+                                          labels: binaryLabels,
+                                          onChange: next => setPresetOnlyClusterKeep(cluster.tools, next === 'kept'),
+                                          ariaLabel: t("{p0} 工具簇白名单策略", { p0: cluster.name }),
+                                        })
+                                      : h('span', { style: styles.dim }, t("全部由前缀规则保留")),
+                                  ),
+                                  isCollapsed
+                                    ? null
+                                    : cluster.tools.map(item => {
+                                        const pref = matchedPrefixOf(item.name)
+                                        const kept = pref !== null || keepSet.has(item.name)
+                                        const tok = rowTokens(item)
+                                        const rowBadges = []
+                                        if (pref !== null) {
+                                          rowBadges.push(h('span', {
+                                            key: 'prefix-hit',
+                                            style: styles.badge(TOKEN.brand),
+                                            'data-tg-tip': t("由前缀「{p0}」保留，移除该前缀后可单行屏蔽", { p0: pref }),
+                                            'data-tg-tip-pos': 'above',
+                                          }, t("前缀命中")))
+                                        }
+                                        if (item.upstream) {
+                                          rowBadges.push(h('span', {
+                                            key: 'upstream',
+                                            style: styles.badge(TOKEN.warn),
+                                            'data-tg-tip': t("上游自管工具；在「仅自带工具」下未加入白名单时同样会被屏蔽"),
+                                            'data-tg-tip-pos': 'above',
+                                          }, t("自管")))
+                                        }
+                                        return h('div', { key: item.name, className: 'dsh-tg-tool is-preset-only' },
+                                          h('div', { className: 'dsh-tg-tool-name-cell' },
+                                            h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                                          ),
+                                          h('span', {
+                                            className: 'dsh-tg-num',
+                                            style: { cursor: 'help' },
+                                            'data-tg-tip': t("工具定义约 {p0} tok（{p1} 字符；常驻时计入首轮上下文，按英文 0.3 / 中文 0.6 tok/字估算）", { p0: formatChars(tok), p1: formatChars(item.chars ?? 0) }),
+                                            'aria-label': t("工具定义估算 {p0} tokens", { p0: formatChars(tok) }),
+                                          }, formatChars(tok)),
+                                          h('span', {
+                                            className: 'dsh-tg-num',
+                                            style: { cursor: 'help' },
+                                            'data-tg-tip': item.rate === null || item.rate === undefined
+                                              ? t("使用率：采样窗口内该工具未出现过，暂无可比数据")
+                                              : t("使用率：{p0}（{p1} 个会话调用过 / {p2} 个会话可见或调用过）", { p0: formatRate(item.rate), p1: item.callSessions ?? '?', p2: item.visibleSessions ?? '?' }),
+                                            'aria-label': t("使用率 {p0}", { p0: formatRate(item.rate) }),
+                                          }, formatRate(item.rate)),
+                                          h('div', { className: 'dsh-tg-tool-badges' }, rowBadges),
+                                          h(Segmented, {
+                                            value: kept ? 'kept' : 'blocked',
+                                            options: ['kept', 'blocked'],
+                                            labels: binaryLabels,
+                                            disabled: pref !== null,
+                                            title: pref !== null ? t("由前缀「{p0}」保留，移除该前缀后可单行屏蔽", { p0: pref }) : undefined,
+                                            onChange: next => setPresetOnlyKeep(item.name, next === 'kept'),
+                                            ariaLabel: pref !== null
+                                              ? t("{p0} 白名单策略（由前缀 {p1} 保留）", { p0: item.name, p1: pref })
+                                              : t("{p0} 白名单策略", { p0: item.name }),
+                                          }),
+                                        )
+                                      }),
+                                )
+                              }),
+                            ),
+                      ),
+                      h('p', { style: styles.hint }, t("仅保留预设自带工具、单工具额外保留与前缀保留规则命中的工具，其余全局工具一律屏蔽；改动对主会话与同预设子代理同时生效。")),
+                    ),
+                  )
+                })()
               : null,
 
             draft.mode === 'passthrough'

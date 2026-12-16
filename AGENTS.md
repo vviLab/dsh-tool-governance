@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复与目录待保存缺口补齐均按 L1 单次降档闭环）。**最新进展**：2026-12-16 发布 `v2.5.5`，完成节省口径统一、目录待保存缺口补齐，以及 `v2.5.4` 的全站估算 tokens 统计口径统一、UI 收口及热重载卸载防僵尸修复——① `scan.js` 新增 `estimateTokens()` / `definitionTokens()`，`/state` 兼容保留 `*Chars` 并补齐 `*Tokens` 与有符号 `slimSavedTokens`；② 全站体积与节省展示统一为估算 tokens（去掉 `~` 与 `tok` 单位，字符数退居副标与编辑硬上限校验），精简描述负优化标橙提示；③ 重分配工具列表与精简描述列宽防止表头截断与行折行，并补齐纯 CSS `[data-tg-tip]` 即时悬浮说明；④ 精简描述子视图按方案 A 收敛为仅展示策略草稿中选为「精简」的工具（无已选工具时给出空状态跳转）；⑤ `h` 包装统一保证同一元素只在 `title` 与 `data-tg-tip` 中保留一个提示源；⑥ 将 `[data-tg-tip]` 从绝对定位伪元素改为挂载 `body` 的 fixed 浮层，按视口夹紧并支持方向翻转，工具列表与统计页使用率表头/单元格纳入自定义提示；⑦ 使用率分母改为“采样窗口内可见或调用过该工具的会话数”（`scanHistory()` 取并集，聚类与预设行防御性夹紧，非数值频率字段按 0 处理）；⑧ 修复多 Agent 存活时插件热重载因 Cordis LIFO 销毁顺序反转导致 `onToolsChange` 异步重挂载僵尸实例，补齐 `pluginDisposed` 守卫、`attachingAgents` 防重入、`tg_load_tools` 解锁后真实可见性校验（含部分成功回滚与 `alreadyLoaded` 诚实拒绝）及 `tools.names()` 优先存活判定；⑨ 统计视图骨架与策略视图统一——`renderStats()` 补挂 `dsh-tg-tabpanel`（flex column + gap 10px），选择器条同构 `dsh-tg-scope-inline`（「配置该预设 →」与口径 `i` 气泡收入右侧动作位），KPI 卡片网格收敛为 `dsh-tg-subnav-metrics` 指标条（原卡片的字符换算与分母口径提示逐条迁到 `data-tg-tip`），图表与表格移入 `dsh-tg-pane`，不设子标签行；⑩ 统一策略页与统计页的节省口径——删除 `draftMetrics` 与 `trueSaving`，两页共用 `presetStats()` 的 `netSaving`（工具定义口径）与 `withCatalogSaving`（再扣目录口径），两页都显示「净节省 X% · 含目录 Y%」，目录为 0 时只显示一个数；对比表用单列「节省」`X% / Y%`，策略页治理模式补「· 目录开销」项；`catalogStale` 覆盖草稿按需集合不一致（`catalogMatchesDraft()`）与未保存摘要/簇导语编辑（`draft.catalogDirty`），策略页、统计页、单预设页、对比表与初始化向导顶部汇总条均以已保存目录值估算并标「待保存」，摘要草稿在策略/统计主标签间切换不再丢失脏标记（脏标记仅在当前草稿模式为治理时参与展示与跨预设聚合，切到直通/仅自带工具并保存后不残留，草稿保留在内存中，切回治理解锁再次呈现），初始化向导顶部汇总条在摘要未保存时同样标「待保存」；388/388 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v2.5.4`–`v1.0.0` 均已发布。
+- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐与仅自带工具子视图统一均按 L1 单次降档闭环）。**最新进展**：2026-12-17 发布 `v2.5.6`，完成「仅自带工具」子视图按方案 A 统一至与「按需披露」一致的指标条、工具栏、紧凑前缀保留条（实时命中计数与命中行锁定）与按簇二态分组表（预设自带工具置顶为只读分组、0 个时隐藏、整簇批量切换与「清空额外保留」），并重写精炼版中英双语 `README.md` / `README.en.md`（纳入 `package.json` `files`）；388/388 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v2.5.5`–`v1.0.0` 均已发布。
 
 ## 长期规则与禁区
 
@@ -45,10 +45,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.5/dsh-tool-governance-2.5.5.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.6/dsh-tool-governance-2.5.6.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.5
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.6
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
