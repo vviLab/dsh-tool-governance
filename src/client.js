@@ -576,7 +576,7 @@ window.__ModuleLoader__.load({
       "该预设已失效，无法统计。": "This preset is no longer registered, so it cannot be analyzed.",
       "其他": "Other",
       "优化诊断建议": "Optimization suggestions",
-      "该模式只保留预设自带工具与白名单，没有可调的三态；如需精细裁剪，可切到「治理」模式。": "This mode keeps only the preset's own tools and the allow list, so there is no per-tool state; switch to Governance for finer control.",
+      "该模式只保留预设自带工具与白名单，没有可调的工具状态；如需精细裁剪，可切到「治理」模式。": "This mode keeps only the preset's own tools and the allow list, so there are no per-tool states; switch to Governance for finer control.",
       "当前未检出明显的大体积低频常驻项或高频折叠项。": "No obviously oversized low-frequency resident tool or frequently folded tool was detected.",
       "定义 {p0}（{p1} 字符）· 使用率仅 {p2} · 当前常驻": "{p0} ({p1} chars) · usage only {p2} · currently resident",
       "定义约 {p0} tok（{p1} 字符）· 使用率仅 {p2} · 当前常驻": "~{p0} tok ({p1} chars) · usage only {p2} · currently resident",
@@ -920,6 +920,8 @@ window.__ModuleLoader__.load({
       "目录预览（{p0} · {p1} 字）": "Catalog preview ({p0} · {p1} chars)",
       "目录预览（约 {p0} tok · {p1} 字）": "Catalog preview (~{p0} tok · {p1} chars)",
       "目录预览（{p0} 字 · 约 {p1} tok）": "Catalog preview ({p0} chars · ~{p1} tok)",
+      "自定义摘要：{p0}": "Custom summary: {p0}",
+      "原描述：{p0}": "Original description: {p0}",
     })
 
     const DICTIONARY_ZH = Object.fromEntries(Object.keys(DICTIONARY_EN).map(key => [key, key]))
@@ -995,6 +997,47 @@ window.__ModuleLoader__.load({
     function truncateCodePoints(text, max) {
       const chars = Array.from(String(text))
       return chars.length <= max ? String(text) : chars.slice(0, max).join('')
+    }
+
+    /**
+     * Resolve the single-line summary shown below a tool name in the policy
+     * tool list (saved catalog override > factory summary > raw description
+     * fallback).
+     */
+    function toolListSummary(row, summaryOverrides) {
+      const name = row?.name
+      if (typeof name === 'string' && summaryOverrides !== undefined && summaryOverrides !== null && Object.hasOwn(summaryOverrides, name)) {
+        const override = typeof summaryOverrides[name] === 'string' ? summaryOverrides[name].trim() : ''
+        if (override.length > 0) return { text: override, isOverride: true }
+      }
+      const factory = typeof row?.summary === 'string' ? row.summary.trim() : ''
+      if (factory.length > 0) return { text: factory, isOverride: false }
+      const raw = typeof row?.description === 'string' ? row.description.replace(/\s+/gu, ' ').trim() : ''
+      if (raw.length > 0) {
+        const clipped = codePointLength(raw) > 90 ? `${truncateCodePoints(raw, 90)}…` : raw
+        return { text: clipped, isOverride: false }
+      }
+      return { text: '', isOverride: false }
+    }
+
+    /**
+     * Floating tooltip body for a policy tool-list description sub-line:
+     * shows the full summary plus a bounded excerpt of the original description
+     * when it adds detail beyond the summary.
+     */
+    function toolDescriptionTip(row, summaryInfo) {
+      const info = summaryInfo ?? { text: '', isOverride: false }
+      const raw = typeof row?.description === 'string' ? row.description.replace(/\s+/gu, ' ').trim() : ''
+      const rawPreview = raw.length === 0
+        ? ''
+        : (codePointLength(raw) > 240 ? `${truncateCodePoints(raw, 240)}…` : raw)
+      const head = info.text.length > 0
+        ? (info.isOverride ? t("自定义摘要：{p0}", { p0: info.text }) : info.text)
+        : ''
+      if (head.length > 0 && rawPreview.length > 0 && rawPreview !== info.text) {
+        return `${head}\n\n${t("原描述：{p0}", { p0: rawPreview })}`
+      }
+      return head || rawPreview || undefined
     }
 
     /**
@@ -1697,7 +1740,10 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 @media (hover:hover){.dsh-tg-tool-head:hover{background:var(--dsw-alias-bg-layer-1,#fff)}}
 .dsh-tg-col-head{font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));white-space:nowrap;cursor:help;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .dsh-tg-tool-name-cell{display:flex;align-items:center;gap:6px;min-width:0;overflow:visible}
+.dsh-tg-tool > .dsh-tg-tool-name-cell{flex-direction:column;align-items:flex-start;gap:2px}
+.dsh-tg-tool-name-row{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:visible}
 .dsh-tg-tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0}
+.dsh-tg-tool-desc{font-size:11px;line-height:1.35;color:var(--dsw-alias-label-secondary,#57606a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;cursor:help}.dsh-tg-tool-desc:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0969da));outline-offset:1px;border-radius:4px}
 .dsh-tg-tool-badges{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:3px;min-width:0;overflow:visible}
 .dsh-tg-tool-badges > *{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-tg-tool-badges > .dsh-tg-tip-wrap{overflow:visible}
@@ -1713,7 +1759,7 @@ body[data-ds-dark-theme] [data-tg-scope]{--dsh-tg-surface-2:var(--dsw-alias-bg-l
 [data-tg-tip]{cursor:help}
 /* Tooltips live on body, not inside the panel: a narrow scroll pane used to
    clip the absolutely positioned ::after bubble and cut off its left edge. */
-.dsh-tg-floating-tip{position:fixed;z-index:9999;box-sizing:border-box;width:max-content;max-width:min(278px,calc(100vw - 16px));padding:6px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.28));font-size:11px;line-height:1.45;font-weight:400;text-align:left;white-space:normal;word-break:break-word;pointer-events:none;visibility:hidden;opacity:0;transition:opacity .08s ease}
+.dsh-tg-floating-tip{position:fixed;z-index:9999;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));padding:6px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1,#d0d7de);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.28));font-size:11px;line-height:1.45;font-weight:400;text-align:left;white-space:pre-line;word-break:break-word;pointer-events:none;visibility:hidden;opacity:0;transition:opacity .08s ease}
 .dsh-tg-popover-code{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dsh-tg-label-tertiary,var(--dsw-alias-label-tertiary,#57606a));margin-bottom:2px}
 .dsh-tg-popover-title{display:block;font-weight:600;color:var(--dsw-alias-label-primary,#1f2328);margin-bottom:2px}
 .dsh-tg-popover-body{display:block;color:var(--dsw-alias-label-secondary,#57606a)}
@@ -2987,6 +3033,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         : undefined
 
       const draftStateOf = row => effectiveState(row, draft?.tools)
+      const summaryOverrides = data?.summaries?.entries ?? {}
       const policyQueryTerm = query.trim().toLowerCase()
       const policyClusterNameByTool = new Map()
       for (const cluster of preset?.tools ?? []) {
@@ -3001,13 +3048,17 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         } else if (filter !== 'all' && draftStateOf(row) !== filter) return false
         if (policyQueryTerm.length > 0) {
           const clusterLabel = policyClusterNameByTool.get(row.name) ?? ''
-          const summaryText = typeof row.summary === 'string' ? row.summary.toLowerCase() : ''
+          const summaryText = toolListSummary(row, summaryOverrides).text.toLowerCase()
+          const factorySummaryText = typeof row.summary === 'string' ? row.summary.toLowerCase() : ''
+          const rawDescriptionText = typeof row.description === 'string' ? row.description.replace(/\s+/gu, ' ').toLowerCase() : ''
           const slimText = typeof data?.slim?.entries?.[row.name]?.description === 'string'
             ? data.slim.entries[row.name].description.toLowerCase()
             : ''
           if (!row.name.toLowerCase().includes(policyQueryTerm)
             && !clusterLabel.includes(policyQueryTerm)
             && !summaryText.includes(policyQueryTerm)
+            && !factorySummaryText.includes(policyQueryTerm)
+            && !rawDescriptionText.includes(policyQueryTerm)
             && !slimText.includes(policyQueryTerm)) {
             return false
           }
@@ -3528,19 +3579,30 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                         const slimTokDelta = savedTok >= 0
                           ? t("省约 {p0} tok", { p0: formatChars(savedTok) })
                           : t("增约 {p0} tok", { p0: formatChars(Math.abs(savedTok)) })
+                        const descInfo = toolListSummary(item, summaryOverrides)
+                        const descTip = toolDescriptionTip(item, descInfo)
                         return h('div', { key: item.name, className: 'dsh-tg-tool' },
                           h('div', { className: 'dsh-tg-tool-name-cell' },
-                            residentNotice
-                              ? h('span', { className: 'dsh-tg-tip-wrap is-name is-left' },
-                                  h('span', { className: 'dsh-tg-tool-name dsh-tg-tip-trigger', tabIndex: 0 }, item.name),
-                                  renderResidentPopover(true),
-                                )
-                              : h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
-                            item.slimStatus === 'stale'
-                              ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("上游原描述已变更，已回退原版") }, t("精简已陈旧"))
-                              : showRecommendSlim
-                                ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: t("顶层描述约 {p0} tok（{p1} 字，≥ {p2}），可前往「精简描述」优化", { p0: formatChars(rowDescTokens(item)), p1: item.descriptionChars, p2: recommendMin }) }, t("可精简"))
-                                : null,
+                            h('div', { className: 'dsh-tg-tool-name-row' },
+                              residentNotice
+                                ? h('span', { className: 'dsh-tg-tip-wrap is-name is-left' },
+                                    h('span', { className: 'dsh-tg-tool-name dsh-tg-tip-trigger', tabIndex: 0 }, item.name),
+                                    renderResidentPopover(true),
+                                  )
+                                : h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                              item.slimStatus === 'stale'
+                                ? h('span', { style: { ...styles.dim, color: TOKEN.warn, marginLeft: '6px' }, title: t("上游原描述已变更，已回退原版") }, t("精简已陈旧"))
+                                : showRecommendSlim
+                                  ? h('span', { style: { ...styles.dim, marginLeft: '6px' }, title: t("顶层描述约 {p0} tok（{p1} 字，≥ {p2}），可前往「精简描述」优化", { p0: formatChars(rowDescTokens(item)), p1: item.descriptionChars, p2: recommendMin }) }, t("可精简"))
+                                  : null,
+                            ),
+                            descInfo.text.length > 0
+                              ? h('span', {
+                                  className: 'dsh-tg-tool-desc',
+                                  'data-tg-tip': descTip,
+                                  tabIndex: 0,
+                                }, descInfo.text)
+                              : null,
                           ),
                           h('span', {
                             className: 'dsh-tg-num',
@@ -4704,7 +4766,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
           const diagnostics = h('div', { style: styles.card },
             h('strong', { style: { fontSize: '12px' } }, t("优化诊断建议")),
             mode === 'preset-only'
-              ? h('p', { style: styles.hint }, t("该模式只保留预设自带工具与白名单，没有可调的三态；如需精细裁剪，可切到「治理」模式。"))
+              ? h('p', { style: styles.hint }, t("该模式只保留预设自带工具与白名单，没有可调的工具状态；如需精细裁剪，可切到「治理」模式。"))
               : null,
             heavy.length === 0 && frequent.length === 0 && mode !== 'preset-only'
               ? h('p', { style: styles.hint }, t("当前未检出明显的大体积低频常驻项或高频折叠项。"))
@@ -5490,10 +5552,14 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                   const searching = policyQueryTerm.length > 0
                   const matchesQuery = (row, clusterLabel = '') => {
                     if (!searching) return true
-                    const summaryText = typeof row.summary === 'string' ? row.summary.toLowerCase() : ''
+                    const summaryText = toolListSummary(row, summaryOverrides).text.toLowerCase()
+                    const factorySummaryText = typeof row.summary === 'string' ? row.summary.toLowerCase() : ''
+                    const rawDescriptionText = typeof row.description === 'string' ? row.description.replace(/\s+/gu, ' ').toLowerCase() : ''
                     return row.name.toLowerCase().includes(policyQueryTerm)
                       || clusterLabel.includes(policyQueryTerm)
                       || summaryText.includes(policyQueryTerm)
+                      || factorySummaryText.includes(policyQueryTerm)
+                      || rawDescriptionText.includes(policyQueryTerm)
                   }
 
                   const visibleOwnRows = ownRows.filter(row =>
@@ -5742,9 +5808,20 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                                       ? null
                                       : visibleOwnRows.map(item => {
                                           const tok = rowTokens(item)
+                                          const descInfo = toolListSummary(item, summaryOverrides)
+                                          const descTip = toolDescriptionTip(item, descInfo)
                                           return h('div', { key: item.name, className: 'dsh-tg-tool is-preset-only' },
                                             h('div', { className: 'dsh-tg-tool-name-cell' },
-                                              h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                                              h('div', { className: 'dsh-tg-tool-name-row' },
+                                                h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                                              ),
+                                              descInfo.text.length > 0
+                                                ? h('span', {
+                                                    className: 'dsh-tg-tool-desc',
+                                                    'data-tg-tip': descTip,
+                                                    tabIndex: 0,
+                                                  }, descInfo.text)
+                                                : null,
                                             ),
                                             h('span', {
                                               className: 'dsh-tg-num',
@@ -5837,9 +5914,20 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
                                             'data-tg-tip-pos': 'above',
                                           }, t("自管")))
                                         }
+                                        const descInfo = toolListSummary(item, summaryOverrides)
+                                        const descTip = toolDescriptionTip(item, descInfo)
                                         return h('div', { key: item.name, className: 'dsh-tg-tool is-preset-only' },
                                           h('div', { className: 'dsh-tg-tool-name-cell' },
-                                            h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                                            h('div', { className: 'dsh-tg-tool-name-row' },
+                                              h('span', { className: 'dsh-tg-tool-name', title: item.name }, item.name),
+                                            ),
+                                            descInfo.text.length > 0
+                                              ? h('span', {
+                                                  className: 'dsh-tg-tool-desc',
+                                                  'data-tg-tip': descTip,
+                                                  tabIndex: 0,
+                                                }, descInfo.text)
+                                              : null,
                                           ),
                                           h('span', {
                                             className: 'dsh-tg-num',
@@ -7033,6 +7121,8 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         clusterHintDirty,
         codePointLength,
         truncateCodePoints,
+        toolListSummary,
+        toolDescriptionTip,
         draftRouteLabel,
         summaryTierPlan,
         SummaryStudio,

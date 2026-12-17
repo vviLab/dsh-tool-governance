@@ -2,14 +2,14 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架规格（见 `docs/product-specs/v2.5-draft-language-option.md`）并将常驻原因说明改为悬停即时浮窗；2026-12-10 完成目录与 `tg_load_tools` 提示词正交去重、双语退订与调用卡片标题及零折叠空挂抑制；2026-12-15 完成全站估算 tokens 统一口径、fixed 浮层提示与使用率并集口径修复，以及多 Agent 热重载防僵尸卸载与 `tg_load_tools` 解锁后真实可见性校验修复（见 `docs/handoffs/2026-12-15-hmr-zombie-teardown-and-loader-verify.md`）；同日统一策略页与统计页的节省口径为「净节省 / 含目录」双数（见 `docs/handoffs/2026-12-15-unified-saving-metric.md`）；2026-12-16 补齐未保存摘要/簇导语触发的目录待保存标记、摘要草稿跨主标签切换保留与初始化向导顶部待保存提示；首轮独立 Review 后补上向导顶部对摘要未保存的识别，并将摘要脏标记限定在当前草稿模式为治理时参与展示与跨预设聚合（见 `docs/handoffs/2026-12-16-catalog-stale-gaps.md`）。所有条款均与本仓库当前源码（`src/`）及 388 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架规格（见 `docs/product-specs/v2.5-draft-language-option.md`）并将常驻原因说明改为悬停即时浮窗；2026-12-10 完成目录与 `tg_load_tools` 提示词正交去重、双语退订与调用卡片标题及零折叠空挂抑制；2026-12-15 完成全站估算 tokens 统一口径、fixed 浮层提示与使用率并集口径修复，以及多 Agent 热重载防僵尸卸载与 `tg_load_tools` 解锁后真实可见性校验修复（见 `docs/handoffs/2026-12-15-hmr-zombie-teardown-and-loader-verify.md`）；同日统一策略页与统计页的节省口径为「净节省 / 含目录」双数（见 `docs/handoffs/2026-12-15-unified-saving-metric.md`）；2026-12-16 补齐未保存摘要/簇导语触发的目录待保存标记、摘要草稿跨主标签切换保留与初始化向导顶部待保存提示；首轮独立 Review 后补上向导顶部对摘要未保存的识别，并将摘要脏标记限定在当前草稿模式为治理时参与展示与跨预设聚合（见 `docs/handoffs/2026-12-16-catalog-stale-gaps.md`）；2026-12-17 新增策略页与「仅自带工具」视图的工具列表单行摘要及完整摘要/原描述悬停浮窗、`/state` 返回 `summaries.entries`、搜索覆盖摘要与原描述，并将 `governance` 规格由三态补全为四态（含 `slim`，见 `docs/handoffs/2026-12-17-tool-list-summaries-v2.6.md`）。所有条款均与本仓库当前源码（`src/`）及 390 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
 本插件面向 DeepSeek Harness（DSH）多工具环境，通过按 Preset 隔离的 opt-in 工具治理机制，兼顾「降低无关工具噪声以提升稀疏/轻量模型工具选择与推理表现」与「在不破坏 Prompt Cache 前缀的前提下降低每轮请求的工具定义上下文体积」双目标（v2.0.0 增量规格见 [docs/product-specs/v2.0-sparse-model-performance.md](product-specs/v2.0-sparse-model-performance.md)，v2.1.0 精简常驻四态规格见 [docs/product-specs/v2.1-slim-resident-tools.md](product-specs/v2.1-slim-resident-tools.md)）。
 
 - **核心范围**：
-  - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（三态按需披露）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L17]。
+  - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（四态：完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L17]。
   - 通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native（工具数组）与 PTC（程序绑定及 `tools:sdk` 段）两种模式 [src/core/policy.js#L77-L137]。
   - 提供零构建 Web 设置页（3 步初始化向导、单行紧凑配置栏、四态工具表、精简描述与按需目录编辑、数据统计视图；中英双语、按面板宽度适配窄屏、键盘可达）[src/client.js]。
   - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L163] [src/core/sessions.js#L167-L321]。
@@ -24,9 +24,9 @@
 
 插件能力划分为作用域隔离、静态目录与摘要、装载器契约、子代理与恢复、Web UI 面板及配置持久化六大模块。
 
-### 2.1 Preset 作用域与三态裁剪
+### 2.1 Preset 作用域与四态裁剪
 
-- **三态定义**：`governance` 模式下每个工具可选 `resident`（常驻，默认不写盘）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L20]。
+- **四态定义**：`governance` 模式下每个工具可选 `resident`（完整常驻，默认不写盘）、`slim`（精简常驻，保留完整参数 JSON Schema，仅顶层描述改用手写或 AI 起草的精简文案，原文变更按 SHA-256 指纹自动回退，详见 `docs/product-specs/v2.1-slim-resident-tools.md`）、`deferred`（初始折叠、进静态目录、可经 `tg_load_tools` 解锁）与 `disabled`（永久 `deny`、不进目录、拒绝解锁）[src/core/config.js#L20]。
 - **保留与豁免规则**：`run_code` 与 `tg_load_tools` 永不进入 `deny` 集合 [src/core/config.js#L29-L32]；Agent 自有层注册的工具（Agent 可见、但全局视图与预设作用域均不提供）天然豁免于 `restrict()`：对其配置的 `deferred` / `disabled` 不会进入 `deny`、按需目录与禁用计数，面板按实际生效的 `resident` 状态展示并标为「豁免」[src/core/policy.js#L78-L114] [src/index.js#L1365-L1412]；上游自管工具在 `deferred` / `slim` 态下自动退让，仅在显式设为 `disabled` 时施加本层 `deny`。Preset 级「自管」判定仅汇总完整预设作用域差集与受治理**主会话 Agent** 的 `upstreamHidden` 交集，不纳入子代理（避免子代理自身 `toolFilter` 裁剪把主会话正常工具误标为「自管」），且与工具是否已配置为 `deferred` 无关 [src/index.js#L2050-L2073]。
 - **`preset-only` 隔离**：计算全局工具减去 `presetOwn ∪ keep ∪ keepPrefixes ∪ 自有层豁免` 的差集施加 `deny`，不注册 `tg_load_tools`；上游自管工具与普通全局工具同属差集，面板「屏蔽」计数包含它们 [src/core/policy.js#L117-L137]。PTC 等不可枚举预设无法枚举自带绑定，面板禁止选择该模式；若手工把文件写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
 - **第三方自管预设边界**：在 `agent.ctx` 重注册同名工具的预设（如 `claude-code`）会让这些工具落入 Agent 自有层；治理对其配置的 `deferred` / `disabled` 只保留配置值，实际仍常驻，面板按「预设自管」展示、悬停即时浮窗提示「预设自管，实际常驻」并禁用编辑，`slim` 通过能力表预置与后置调度自动让权，动态检测亦兜底未知预设的同名覆写（详见 `docs/product-specs/agent-preset-compatibility.md`）。提示词自管预设（如 `liangshen`）在 `system-prompt/assemble` 后回读 `tool-governance:catalog` 段，缺失时告警且其同类加载器受防死锁保护保持常驻。
@@ -53,6 +53,8 @@
 
 - **冷启动与初始化向导**：`tool-governance.json` 不存在时跳过启动期扫描与预热，设置页默认展示可跳过的 3 步向导（环境盘点 → 按 Preset 保守推荐 → 确认生效），经原子写盘接口单次落盘。向导是带 `role="dialog"` / `aria-modal` / `aria-labelledby` 的模态面，Escape 与「取消并返回」同路径退出（初始化进行中不响应）。
 - **常规面板布局**：顶层为「策略配置 / 数据统计」互斥 Tab；策略配置顶部采用单行紧凑配置栏（Preset 下拉 + 治理开关 + 治理方式 + 子代理范围）；二级导航行左侧为「工具列表 / 精简描述 / 按需目录」，右侧内联两行草稿实时统计简报；存在未保存改动时底部浮现悬浮保存条，支持一键放弃改动。
+- **仅自带工具视图（v2.5.6）**：「仅自带工具」子视图与「按需披露」共用同一套指标条、工具栏与按簇分组列表——预设自带工具置顶为只读分组（0 个时隐藏），全局工具行内提供「保留 / 屏蔽」二态开关与整簇批量切换，顶部为紧凑「前缀保留」条（显示实时命中数，命中行锁定并标「前缀命中」），工具栏提供「清空额外保留」（不误删前缀规则）。该模式下统计页的「优化诊断建议」卡片会提示该模式没有可调的工具状态，并建议需要精细裁剪时切到「治理」模式。
+- **工具列表摘要行（v2.6.0）**：策略配置的「工具列表」与「仅自带工具」子视图中，每个工具名下方渲染一行摘要，来源优先级为「已保存目录覆盖（`/state` 的 `summaries.entries`，去空白后非空）→ 出厂摘要（`row.summary`）→ 原描述空白归一后截断至 90 码点」。摘要行单行省略、最大宽度不超过单元格；悬停或键盘聚焦时由 `body` 级浮窗显示完整摘要，并在原描述与摘要不同时追加原描述（截断至 240 码点）；覆盖摘要以「自定义摘要：」前缀标注，浮窗最大宽 320px、以 `pre-line` 保留换行。搜索同时匹配工具名、簇名、覆盖后摘要、出厂摘要与原描述回退。摘要行作为可聚焦提示触发器（`tabIndex=0`）加入 Tab 序列并提供 `focus-visible` 焦点环，不属于「静态指标文本」；`/state` 的完整快照返回 `summaries.entries`，未初始化轻量快照不返回该字段（此时列表为空，无需覆盖）。
 - **状态列语义**：状态列只渲染配置事实徽标 ——「豁免」（注册在 agent 自有层，不受本插件治理）、「自管」（上游自管，由宿主按技能/状态放行，不受按需折叠治理）与「保护」（同类加载器由插件保护常驻，避免折叠后自锁死）。面板是 Preset 级配置面，不提供会话维度信息，因此不显示任何运行态徽标；判断单个会话是否已解锁须以该会话的请求头 / 上下文为准。失效配置（注册表中已不存在的名字）由顶部「清理失效（N）」按钮与计数体现，行级不再标注。
 - **界面语言（v2.4.0）**：以中文源码为键、经宿主 `locale` 服务注册中英双语字典；`apply()` 用能力探测读取 `ctx.get('locale')` 而非写入 `inject`，宿主无该服务时面板照常挂载并显示中文。所有标签表必须在渲染时求值——在模块加载期求值会冻结成中文（v2.4.0 曾因此让英文界面的下拉、徽标与预设名停在中文）。
 - **窄屏适配（v2.4.0）**：面板根建立 `container-type: inline-size`，按**面板宽度**而非视口宽度分 560px / 440px 两档；窄屏不隐藏关键数字，440px 档整行堆叠且表头收成单行可换行标签带。
@@ -70,7 +72,7 @@
 | 验收编号 | 验收维度 | 判定标准 | 对应功能项 |
 | --- | --- | --- | --- |
 | A01 | 冷启动与零干预 | 无 `tool-governance.json` 时不扫描、不裁剪、不注册 `tg_load_tools`；`/state` 返回未初始化轻量快照 | F01 |
-| A02 | native 三态裁剪 | `governance` 下常驻工具保留、按需工具移出请求头并进静态目录、禁用工具永久 `deny` 且拒绝解锁 | F02 |
+| A02 | native 四态裁剪 | `governance` 下常驻工具保留、精简工具保留参数并替换顶层描述、按需工具移出请求头并进静态目录、禁用工具永久 `deny` 且拒绝解锁 | F02 |
 | A03 | PTC 双模式一致 | PTC 预设下 `tools:sdk` 与程序绑定按 `deny` 差集裁剪，装载后下一步可正常调用 | F03 |
 | A04 | `preset-only` 白名单隔离 | 仅保留预设自带工具与 `keep` / `keepPrefixes` 白名单，不注入 `tg_load_tools`；PTC 预设禁止选择该模式，手写配置运行期降级为不裁剪并告警 | F04 |
 | A05 | 装载器契约与回滚 | 支持部分成功、相似名建议、全成功 `available: []`、整簇豁免 20 项上限及 `restrict` 失败回滚 | F05 |
@@ -82,7 +84,7 @@
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 388 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 390 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 
@@ -98,7 +100,7 @@
 | 策略保存后提示成功但运行中会话目录未变 | 会话内目录摘要在 `attachAgent` 时冻结，避免改写系统提示前缀 [src/index.js#L1045-L1085] | 新建会话验证最新目录；确认无需求更改当前会话的冻结语义 |
 | 损坏策略文件导致治理未生效 | `readPolicy()` 在解析失败时降级为空策略且保留原文件 [src/core/config.js#L217-L254] | 检查 `/state` 的 `warnings` 与 `config.readable`，修复 JSON 语法后重新保存或从 `.bak` 还原 |
 | 面板在深色主题下出现白底白字 | 客户端样式引用了宿主未定义的 CSS 变量 | 运行 `npm test` 验证 `tests/client.test.mjs` 中的宿主主题变量防回归正则断言 |
-| 面板状态列看不到某个工具是否已解锁 | 状态列只渲染「豁免」「自管」两枚配置事实徽标，不显示运行态 [src/client.js#L1715-L1722] | 以本会话请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
+| 面板状态列看不到某个工具是否已解锁 | 状态列只渲染「豁免」「自管」「保护」三枚配置事实徽标，不显示运行态 [src/client.js#L3533-L3544] | 以本会话请求头 / 上下文为准；面板是 Preset 级配置面，不提供会话维度 |
 | 工具在会话 attach 时已是按需且上一轮请求头已携带（或已真实解锁），之后仍暴露 | `pinned` / `loaded` 均排除出 `deny` [src/core/policy.js#L101]，会话中途不卸载工具以保护 Prompt Cache 前缀；钉住集合在 attach 时计算一次后冻结（`restoreLoaded()` 唯一调用点 [src/index.js#L1426]） | 属预期；如需旧会话也折叠，只能关闭该会话或重启宿主 |
 | 把工具从常驻改为按需后，存活会话下一轮请求不再带该工具 | 钉住集合在 attach 时冻结：attach 时该工具仍是常驻、不在钉住集合内，配置改为按需后即被折叠 | 属预期：配置变更即时作用于存活会话；请新建会话验证最新策略 |
 | 配置为「按需」或「屏蔽」的工具仍可见、可直接调用 | 工具由第三方预设注册在 Agent 自有层，`restrict()` 只裁剪继承层 [dsh-tools/lib/index.js#L562-L585] | 面板确认该行是否为「豁免」；属平台预期，改用直通或等待上游支持 |
@@ -110,11 +112,11 @@
 | 测试文件 | 覆盖范围 |
 | --- | --- |
 | `tests/config.test.mjs` | 策略 Schema 归一化、合法性校验、legacy `"skip"` 迁移、原子写入与损坏降级 |
-| `tests/policy.test.mjs` | 三态集合运算、`preset-only` 差集、目录渲染、部分成功展开、相似名建议、静态段撤回与子代理判定 |
+| `tests/policy.test.mjs` | 四态集合运算、`preset-only` 差集、目录渲染、部分成功展开、相似名建议、静态段撤回与子代理判定 |
 | `tests/clusters.test.mjs` | 内置簇归类、名称与空默认导语约束 |
 | `tests/summaries.test.mjs` | 码点长度/截断、三挡提示词、摘要与簇导语持久化及损坏降级 |
 | `tests/draft.test.mjs` | 起草模型路线与长度挡位持久化及回落语义 |
 | `tests/sessions.test.mjs` | zstd 帧解码、事件解析、native/PTC 双通道装载重放与历史频次扫描 |
 | `tests/plugin.test.mjs` | Host 插件完整生命周期、鉴权 HTTP API、事务掩码重试、首次 `guidance` 投递与大簇豁免 |
-| `tests/client.test.mjs` | 客户端模块注册、向导、单行配置栏、三态/上游/豁免渲染、按簇摘要编辑、统计视图与深色 token 守护 |
+| `tests/client.test.mjs` | 客户端模块注册、向导、单行配置栏、四态/上游/豁免渲染、工具列表摘要行与浮窗、按簇摘要编辑、统计视图与深色 token 守护 |
 | `tests/measure-usage.test.mjs` | 真实会话工具体积与首轮占用测量脚本 |

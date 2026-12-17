@@ -1491,8 +1491,12 @@ test('/state rows carry the factory summary even when a local override exists', 
     assert.equal(host.catalog(agent).includes('自定义目录摘要'), false);
     const previewAfterResponse = fakeResponse();
     await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/state'), previewAfterResponse);
-    const previewAfter = JSON.parse(previewAfterResponse.body).presets.find(preset => preset.id === 'standard');
+    const previewAfterRaw = JSON.parse(previewAfterResponse.body);
+    const previewAfter = previewAfterRaw.presets.find(preset => preset.id === 'standard');
     assert.equal(previewAfter.catalog.text.includes('自定义目录摘要'), true);
+    // The panel tool-list sub-line reads the saved override table from /state;
+    // the factory summary on the row stays intact as the cleared-override fallback.
+    assert.deepEqual(previewAfterRaw.summaries, { entries: { workflow: '自定义目录摘要' } });
 
     // The panel needs the factory text as the fallback for a cleared override,
     // so the local table must not leak into the row summary.

@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐与仅自带工具子视图统一均按 L1 单次降档闭环）。**最新进展**：2026-12-17 发布 `v2.5.6`，完成「仅自带工具」子视图按方案 A 统一至与「按需披露」一致的指标条、工具栏、紧凑前缀保留条（实时命中计数与命中行锁定）与按簇二态分组表（预设自带工具置顶为只读分组、0 个时隐藏、整簇批量切换与「清空额外保留」），并重写精炼版中英双语 `README.md` / `README.en.md`（纳入 `package.json` `files`）；388/388 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v2.5.5`–`v1.0.0` 均已发布。
+- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐与仅自带工具子视图统一均按 L1 单次降档闭环）。**最新进展**：2026-12-17 升版 `v2.6.0`（独立 Review 闭环后待提交推送），策略页「工具列表」与「仅自带工具」视图新增工具名下方单行摘要（已保存覆盖 → 出厂摘要 → 原描述截断）、完整摘要/原描述悬停浮窗与覆盖摘要搜索，`/state` 完整快照补充 `summaries.entries`；同步修正规格中 governance 三态/四态口径、默认英文起草语言与「仅自带工具」视图交互说明，并补齐本版交接记录；390/390 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v2.5.6`–`v1.0.0` 均已发布。
 
 ## 长期规则与禁区
 
@@ -34,7 +34,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（388 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（390 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -45,10 +45,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.6/dsh-tool-governance-2.5.6.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.6
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.6.0
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```
@@ -78,7 +78,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.5.6
 | 核对 v1.0.2 已归档方案与验收清单（会话事件 API 迁移） | `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`、`docs/exec-plans/completed/feature_list-v1.0.2.json` |
 | 核对 v1.0.0 功能验收清单（已归档） | `docs/exec-plans/completed/feature_list.json` |
 | 核对 v1.0.1 已归档里程碑的方案与验收清单 | `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`、`docs/exec-plans/completed/feature_list-v1.0.1.json` |
-| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-16-catalog-stale-gaps.md` |
+| 新会话接棒（最新交接记录） | `docs/handoffs/2026-12-17-tool-list-summaries-v2.6.md` |
 | 更早的交接记录（v1.0.1–v2.5.0 各里程碑，均已由最新交接接棒） | `docs/handoffs/` 目录按日期与主题自解释，按需读取 |
 | 核对 v2.4.0 设置页 UI 审核问题、批次与已确认决策（Q1–Q8，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-fix-plan.md` |
 | 核对 v2.4.0 A–G 修复验收清单（F01–F31，已全部通过，已归档） | `docs/exec-plans/completed/2026-12-08-ui-review-feature_list.json` |

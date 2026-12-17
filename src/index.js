@@ -3132,6 +3132,9 @@ export function apply(ctx, config = {}) {
         staleNames: staleSlimNames.sort(),
         warnings: slimState.warnings,
       },
+      summaries: {
+        entries: summaryState.entries,
+      },
       stalePresets,
       activeAgents: liveActive.length,
       activeMainAgents,

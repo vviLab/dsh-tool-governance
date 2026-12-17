@@ -6356,3 +6356,186 @@ test('slim sub-view shows empty-state CTA when no tools are set to slim, and tok
     'styled data-tg-tip popovers never coexist with the native title tooltip',
   );
 });
+
+test('toolListSummary and toolDescriptionTip prioritize saved overrides, fall back to factory/raw, and stay prototype-safe', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { toolListSummary, toolDescriptionTip } = exported.__test;
+
+  const row = {
+    name: 'feishu_bitable_search',
+    summary: '查询飞书多维表格记录',
+    description: 'Search records inside a Feishu Bitable table with filters and pagination.',
+  };
+  assert.deepEqual(
+    { ...toolListSummary(row, { feishu_bitable_search: '按条件分页查询飞书多维表格' }) },
+    { text: '按条件分页查询飞书多维表格', isOverride: true },
+  );
+  assert.deepEqual(
+    { ...toolListSummary(row, {}) },
+    { text: '查询飞书多维表格记录', isOverride: false },
+  );
+  assert.deepEqual(
+    { ...toolListSummary({ name: 'constructor', summary: '出厂简介', description: 'Raw desc' }, {}) },
+    { text: '出厂简介', isOverride: false },
+    'prototype property names do not read Object.prototype as an override',
+  );
+  const longRaw = 'A'.repeat(120);
+  const fallback = toolListSummary({ name: 'raw_only', description: `  ${longRaw}  ` }, {});
+  assert.equal(fallback.isOverride, false);
+  assert.equal(fallback.text, `${'A'.repeat(90)}…`);
+
+  const overrideTip = toolDescriptionTip(row, { text: '按条件分页查询飞书多维表格', isOverride: true });
+  assert.ok(overrideTip.includes('自定义摘要：按条件分页查询飞书多维表格'));
+  assert.ok(overrideTip.includes('原描述：Search records inside a Feishu Bitable table'));
+  const sameTip = toolDescriptionTip({ name: 'x', description: 'Same text' }, { text: 'Same text', isOverride: false });
+  assert.equal(sameTip, 'Same text', 'identical raw description is not duplicated in tooltip');
+});
+
+test('policy tool list renders single-line descriptions below tool names in governance and preset-only views and searches custom overrides', async () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { toolDescriptionTip } = exported.__test;
+  const rows = [
+    {
+      name: 'read_file',
+      chars: 1200,
+      tokens: 360,
+      summary: '读取本地文件内容',
+      description: 'Read local files by line range.',
+      descriptionChars: 31,
+      descriptionTokens: 10,
+      state: 'resident',
+      slimEligible: true,
+      slimStatus: 'missing',
+      upstream: false,
+      reserved: false,
+      exempt: false,
+      stale: false,
+      configured: false,
+    },
+    {
+      name: 'feishu_bitable_query',
+      chars: 2400,
+      tokens: 720,
+      summary: '查询飞书多维表格记录',
+      description: 'Query Feishu Bitable records with structured filter conditions.',
+      descriptionChars: 63,
+      descriptionTokens: 19,
+      state: 'deferred',
+      slimEligible: true,
+      slimStatus: 'missing',
+      upstream: false,
+      reserved: false,
+      exempt: false,
+      stale: false,
+      configured: true,
+    },
+  ];
+  const baseState = mode => ({
+    profile: { policyPath: '/tmp/tool-governance.json' },
+    config: { exists: true, updatedAt: '2026-12-17T00:00:00Z' },
+    scan: { scanned: true, toolCount: 2, totalChars: 3600, totalTokens: 1080, sessions: 4 },
+    slim: { maxLength: 400, minLength: 80, maxAllowedLength: 1200, recommendMinDesc: 600, entries: {}, staleNames: [], warnings: [] },
+    summaries: { entries: { feishu_bitable_query: '自定义多维表条件检索' } },
+    presets: [{
+      id: 'standard',
+      name: 'Standard',
+      broken: false,
+      configured: true,
+      stalePreset: false,
+      mode,
+      keep: [],
+      keepPrefixes: [],
+      presetOwn: ['read_file'],
+      warnings: [],
+      activeAgents: 0,
+      rows,
+      tools: [
+        { id: 'core', name: '核心', builtin: true, tools: [rows[0]] },
+        { id: 'mcp-feishu', name: 'MCP · 飞书', builtin: false, tools: [rows[1]] },
+      ],
+      catalog: { text: '', chars: 0, tokens: 0 },
+      metrics: { toolCount: 2, totalChars: 3600, residentChars: 1200, totalTokens: 1080, residentTokens: 360, netSaving: 0.67 },
+    }],
+  });
+
+  // Governance view: renders both factory and custom-override sub-lines, and searches custom override.
+  const govTree = await renderPanel(baseState('governance'));
+  const govDescs = collect(govTree, node => node.props?.className === 'dsh-tg-tool-desc');
+  assert.deepEqual(govDescs.map(n => textOf(n)), ['读取本地文件内容', '自定义多维表条件检索']);
+  assert.ok(govDescs[1].props['data-tg-tip'].includes('自定义摘要：自定义多维表条件检索'));
+  assert.ok(govDescs[1].props['data-tg-tip'].includes('原描述：Query Feishu Bitable records'));
+
+  const govFiltered = await renderPanel(baseState('governance'), [
+    tree => {
+      const policyPane = collect(tree, node => node.props?.['data-pane'] === 'policy')[0];
+      const input = collect(policyPane, node => node.type === 'input' && String(node.props?.className ?? '').includes('dsh-tg-search-input'))[0];
+      if (input === undefined) return false;
+      input.props.onChange({ target: { value: '条件检索' } });
+      return true;
+    },
+  ]);
+  const govFilteredPane = collect(govFiltered, node => node.props?.['data-pane'] === 'policy')[0];
+  const govHitNames = collect(govFilteredPane, node => node.props?.className === 'dsh-tg-tool-name').map(n => textOf(n));
+  assert.deepEqual(govHitNames, ['feishu_bitable_query'], 'governance search matches custom summary overrides');
+
+  // Preset-only view: renders sub-lines in both pinned preset-own group and global clusters.
+  const poTree = await renderPanel(baseState('preset-only'));
+  const poDescs = collect(poTree, node => node.props?.className === 'dsh-tg-tool-desc');
+  assert.deepEqual(poDescs.map(n => textOf(n)), ['读取本地文件内容', '自定义多维表条件检索']);
+
+  // Search also matches the factory summary and raw description fallback when a
+  // local override hides both from the visible sub-line.
+  const searchNames = async (mode, query) => {
+    const paneName = mode === 'preset-only' ? 'preset-only' : 'policy';
+    const tree = await renderPanel(baseState(mode), [
+      t0 => {
+        const pane = collect(t0, node => node.props?.['data-pane'] === paneName)[0];
+        const input = collect(pane, node => node.type === 'input' && String(node.props?.className ?? '').includes('dsh-tg-search-input'))[0];
+        if (input === undefined) return false;
+        input.props.onChange({ target: { value: query } });
+        return true;
+      },
+    ]);
+    const pane = collect(tree, node => node.props?.['data-pane'] === paneName)[0];
+    return collect(pane, node => node.props?.className === 'dsh-tg-tool-name').map(n => textOf(n));
+  };
+  assert.deepEqual(await searchNames('governance', 'structured filter'), ['feishu_bitable_query'], 'governance search matches the raw description');
+  assert.deepEqual(await searchNames('governance', '查询飞书'), ['feishu_bitable_query'], 'governance search matches the factory summary');
+  assert.deepEqual(await searchNames('preset-only', 'structured filter'), ['feishu_bitable_query'], 'preset-only search matches the raw description');
+  assert.deepEqual(await searchNames('preset-only', '查询飞书'), ['feishu_bitable_query'], 'preset-only search matches the factory summary');
+
+  // Tooltip truncates the raw description at 240 code points (not UTF-16 units).
+  const longDesc = '😀'.repeat(260);
+  const longTip = toolDescriptionTip({ name: 'x', description: longDesc }, { text: '短摘要', isOverride: false });
+  assert.equal(longTip, `短摘要\n\n原描述：${'😀'.repeat(240)}…`);
+
+  // Search normalizes whitespace in the raw description before matching.
+  const multilineRows = rows.map(row => row.name === 'feishu_bitable_query'
+    ? { ...row, description: 'Query Feishu Bitable records with structured\nfilter conditions.' }
+    : row);
+  const multilineState = baseState('governance');
+  multilineState.presets[0].rows = multilineRows;
+  multilineState.presets[0].tools[1].tools = [multilineRows[1]];
+  const multilineTree = await renderPanel(multilineState, [
+    t0 => {
+      const pane = collect(t0, node => node.props?.['data-pane'] === 'policy')[0];
+      const input = collect(pane, node => node.type === 'input' && String(node.props?.className ?? '').includes('dsh-tg-search-input'))[0];
+      if (input === undefined) return false;
+      input.props.onChange({ target: { value: 'structured filter' } });
+      return true;
+    },
+  ]);
+  const multilinePane = collect(multilineTree, node => node.props?.['data-pane'] === 'policy')[0];
+  assert.deepEqual(
+    collect(multilinePane, node => node.props?.className === 'dsh-tg-tool-name').map(n => textOf(n)),
+    ['feishu_bitable_query'],
+    'search matches raw descriptions across line breaks',
+  );
+
+  // Description sub-lines stay keyboard reachable with a visible focus ring.
+  assert.equal(govDescs[0].props.tabIndex, 0);
+  assert.equal(typeof govDescs[0].props['data-tg-tip'], 'string');
+  assert.ok((await import('node:fs')).readFileSync(new URL('../src/client.js', import.meta.url), 'utf8').includes('.dsh-tg-tool-desc:focus-visible{outline:2px solid'));
+});

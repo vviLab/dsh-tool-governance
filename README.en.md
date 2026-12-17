@@ -43,10 +43,10 @@ Replace `web` with your target profile name if different:
 
 ```bash
 # Recommended: install the release tarball (fast, pinned version)
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.6/dsh-tool-governance-2.5.6.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
 
 # Or install directly from a GitHub tag
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.6
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.6.0
 ```
 
 ### 2. Restart DSH and verify
@@ -77,7 +77,7 @@ Everything is configured in the graphical Settings UI—no manual JSON editing r
 
 ### Unified Settings Panel
 
-- **Consistent Management & AI Drafting**: Searchable, collapsible cluster tables with bulk cluster toggles across views; one-click AI batch drafting for slim descriptions and catalog summaries (English recommended by default, switchable to source language or Chinese).
+- **Consistent Management & AI Drafting**: Searchable, collapsible cluster tables with bulk cluster toggles across views, plus a one-line summary under each tool name (hover for the full summary and original description); one-click AI batch drafting for slim descriptions and catalog summaries (English recommended by default, switchable to source language or Chinese).
 - **Unified Savings Analytics**: Policy and Statistics views share the same estimated token basis (**Net saving** and **With catalog**), list the Top 10 heaviest tools, and show a gentle reminder when resident tools exceed 20.
 - **Zero-Friction Integration**: Follows DSH's language (English / Chinese) and light/dark theme, adapts to narrow panes and keyboard navigation, ships with zero external runtime dependencies, never patches DSH source, and degrades safely if a config file is damaged.
 
@@ -97,7 +97,7 @@ Unlike per-turn dynamic tool filtering that repeatedly busts prompt caches, this
 
 ```bash
 # Upgrade: replace the version with the latest Release tag, re-run add, and restart DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.6/dsh-tool-governance-2.5.6.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
 
 # Uninstall: remove the plugin and restart DSH to restore defaults
 dsh plugin --profile web remove dsh-tool-governance

@@ -43,10 +43,10 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ```bash
 # 推荐：安装固定版本安装包（速度快）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.6/dsh-tool-governance-2.5.6.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
 
 # 或从 GitHub 标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.5.6
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.6.0
 ```
 
 ### 2. 重启 DSH 并确认挂载
@@ -77,7 +77,7 @@ dsh --profile web --dump-config
 
 ### 统一设置面板亮点
 
-- **直观管理与 AI 起草**：策略页统一按分组列表呈现，支持搜索、筛选与整组批量切换；「精简描述」与「按需目录」支持调用模型一键批量起草（默认推荐 English，可切换跟随原文或中文）。
+- **直观管理与 AI 起草**：策略页统一按分组列表呈现，工具名下方直接显示一句话摘要（悬停可看完整摘要与原描述），支持搜索、筛选与整组批量切换；「精简描述」与「按需目录」支持调用模型一键批量起草（默认推荐 English，可切换跟随原文或中文）。
 - **一致的节省统计**：策略页与统计页统一按估算 Token 展示「净节省」与「含目录」节省比例，列出占用 Top 10 工具，并在常驻工具超过 20 个时给出温和提醒。
 - **开箱即用的体验**：自动跟随 DSH 中英文语言与深浅色主题，适配窄屏与键盘操作；零外部运行时依赖，不修改 DSH 源码，配置损坏时自动安全退回。
 
@@ -97,7 +97,7 @@ dsh --profile web --dump-config
 
 ```bash
 # 升级：将版本号替换为 Releases 页最新版，再次执行 add 后重启 DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.5.6/dsh-tool-governance-2.5.6.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
 
 # 卸载：移除插件并重启 DSH 即恢复原状
 dsh plugin --profile web remove dsh-tool-governance
