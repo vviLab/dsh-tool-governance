@@ -1,6 +1,6 @@
-# Handoff · 2026-12-17 · 工具列表单行摘要、文档口径同步（v2.6.0 待发布）
+# Handoff · 2026-12-17 · 工具列表单行摘要、文档口径同步并发布 v2.6.0
 
-> 当前状态：已完成文档同步、独立 Review 闭环与隔离试装，等待提交推送 `v2.6.0`。
+> 当前状态：已完成文档同步、独立 Review 闭环（0 高 / 0 中）、隔离试装与 `v2.6.0` 发布（提交 `80f2ddd`，`v2.6.0` tag 与 `.tgz` 资产已生成）。
 
 ## 1. 本轮实际完成
 
@@ -20,7 +20,7 @@
 - `npm test`：通过，`tests 390 / pass 390 / fail 0`。
 - `npm run check:counts`：通过（`tests=390 dict=641+27=668 mismatches=0`）。
 - 独立只读 Review（零历史只读 Subagent，基线 `3a67aa0`）：第一轮 0 高 / 2 中 / 5 低，已全部核验并处理——搜索补匹配原描述、规格提示位置与文案修正、v2.5 语言规格全量旧口径收口与空白归一搜索、`docs/design.md` 修订记录文件名修正、v2.5 语言规格旧口径（控制面固定英文/枚举顺序/默认 en）修正、排障表补「保护」徽标、补 `/state` `summaries.entries` 断言与搜索回归测试；发布状态改为待发布。
-- 隔离安装实测：本地 `npm pack` 生成 `dsh-tool-governance-2.6.0.tgz`，在 `.tmp/release-verify-v2.6.0/dsh-home` 隔离 `DSH_HOME` 中 `dsh plugin --profile tgverify add` 退出码 0、`--dump-config` 出现 `id: tool-governance`、`remove` 退出码 0 且卸载后计数为 0；临时目录已清理。
+- 隔离安装实测：本地 `npm pack` 生成 `dsh-tool-governance-2.6.0.tgz`，在 `.tmp/release-verify-v2.6.0/dsh-home` 隔离 `DSH_HOME` 中 `dsh plugin --profile tgverify add` 退出码 0、`--dump-config` 出现 `id: tool-governance`、`remove` 退出码 0 且卸载后计数为 0；临时目录已清理。发布后从 GitHub Release URL 再次在隔离 `DSH_HOME` 安装，`add` 退出码 0、`--dump-config` 命中 `id: tool-governance`。
 
 ## 4. 未验证项、已知限制与卡点
 
@@ -35,4 +35,4 @@
 ## 6. 下一步（新会话从这里开始）
 
 1. 先读：`AGENTS.md`、`docs/spec.md` §2.5、本文件。
-2. 第一步动作：按 `CONTRIBUTING.md` 发布流程提交并推送 `main`，确认 Release 工作流产出 `v2.6.0` 与 `.tgz` 资产，完成后将本文件状态改为已发布。
+2. 第一步动作：本轮已收口，无待办；如继续迭代，从 `AGENTS.md` 与本文件读取当前状态。
