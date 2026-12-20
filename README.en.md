@@ -1,6 +1,6 @@
 # dsh-tool-governance
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![release](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml/badge.svg)](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml)
 ![node](https://img.shields.io/badge/node-%3E%3D22.15.0-brightgreen)
 ![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--alpha.3%20%3C0.4.0-blue)
@@ -43,10 +43,10 @@ Replace `web` with your target profile name if different:
 
 ```bash
 # Recommended: install the release tarball (fast, pinned version)
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
 
 # Or install directly from a GitHub tag
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.6.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.0.0
 ```
 
 ### 2. Restart DSH and verify
@@ -97,7 +97,7 @@ Unlike per-turn dynamic tool filtering that repeatedly busts prompt caches, this
 
 ```bash
 # Upgrade: replace the version with the latest Release tag, re-run add, and restart DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
 
 # Uninstall: remove the plugin and restart DSH to restore defaults
 dsh plugin --profile web remove dsh-tool-governance
@@ -123,4 +123,4 @@ For isolated trial installs and full cleanup, see [docs/install-and-rollback.md]
 - [docs/design.md](docs/design.md) · [docs/spec.md](docs/spec.md) — Architecture, internals, and specification
 - [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) — Local development, testing, and release workflow
 
-Bug reports and feature requests are welcome in [Issues](https://github.com/vviLab/dsh-tool-governance/issues). Licensed under the [MIT License](LICENSE).
+Bug reports and feature requests are welcome in [Issues](https://github.com/vviLab/dsh-tool-governance/issues). Licensed under the [MITNC-1.0](LICENSE) source-available license.

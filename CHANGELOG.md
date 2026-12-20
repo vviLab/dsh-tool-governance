@@ -4,6 +4,13 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.0.0] - 2026-12-20
+
+### 变更
+
+- **项目许可协议切换为 MITNC-1.0（源码可用）**：自 `v3.0.0` 起，项目协议由 MIT 切换为 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE) 源码可用协议——对除 Anthropic, PBC 及其关联方、爬虫与训练/评测管线以外的个人、团队和企业继续保持类 MIT 的自由使用、修改与分发权限，同时保留文本与数据挖掘（TDM）权利。本版本不包含功能代码与配置结构变更；此前已发布的 `v1.0.0`–`v2.6.0` 仍按原 MIT 协议分发。
+- **同步元数据与文档标注**：更新 `package.json`（`"license": "SEE LICENSE IN LICENSE"`）、中英文 `README` 徽章与许可说明，以及原型页脚标注。
+
 ## [v2.6.0] - 2026-12-17
 
 ### 优化

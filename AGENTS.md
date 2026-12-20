@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐与仅自带工具子视图统一均按 L1 单次降档闭环）。**最新进展**：2026-12-17 发布 `v2.6.0`，策略页「工具列表」与「仅自带工具」视图新增工具名下方单行摘要（已保存覆盖 → 出厂摘要 → 原描述截断）、完整摘要/原描述悬停浮窗与覆盖摘要搜索，`/state` 完整快照补充 `summaries.entries`；同步修正规格中 governance 三态/四态口径、默认英文起草语言与「仅自带工具」视图交互说明，并补齐本版交接记录；390/390 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v2.5.6`–`v1.0.0` 均已发布。
+- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐、仅自带工具子视图统一与协议切换均按 L1 单次降档闭环）。**最新进展**：2026-12-20 发布 `v3.0.0`，将项目许可协议由 MIT 切换为 `MITNC-1.0`（源码可用，`SPDX-License-Identifier: LicenseRef-MITNC-1.0`），同步更新 `LICENSE`、`package.json`、双语 `README` 与原型页脚，无功能代码与配置结构变更；390/390 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v2.6.0`–`v1.0.0` 均已发布。
 
 ## 长期规则与禁区
 
@@ -45,10 +45,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v2.6.0
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.0.0
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```

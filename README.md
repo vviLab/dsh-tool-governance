@@ -1,6 +1,6 @@
 # dsh-tool-governance
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![release](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml/badge.svg)](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml)
 ![node](https://img.shields.io/badge/node-%3E%3D22.15.0-brightgreen)
 ![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--alpha.3%20%3C0.4.0-blue)
@@ -43,10 +43,10 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ```bash
 # 推荐：安装固定版本安装包（速度快）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
 
 # 或从 GitHub 标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v2.6.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.0.0
 ```
 
 ### 2. 重启 DSH 并确认挂载
@@ -97,7 +97,7 @@ dsh --profile web --dump-config
 
 ```bash
 # 升级：将版本号替换为 Releases 页最新版，再次执行 add 后重启 DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v2.6.0/dsh-tool-governance-2.6.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
 
 # 卸载：移除插件并重启 DSH 即恢复原状
 dsh plugin --profile web remove dsh-tool-governance
@@ -123,4 +123,4 @@ dsh plugin --profile web remove dsh-tool-governance
 - [docs/design.md](docs/design.md) · [docs/spec.md](docs/spec.md) — 架构设计、机制细节与完整规格
 - [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) — 本地开发、测试与发布流程
 
-欢迎在 [Issues](https://github.com/vviLab/dsh-tool-governance/issues) 反馈问题。本项目基于 [MIT License](LICENSE) 开源。
+欢迎在 [Issues](https://github.com/vviLab/dsh-tool-governance/issues) 反馈问题。本项目采用 [MITNC-1.0](LICENSE) 源码可用协议发布。
