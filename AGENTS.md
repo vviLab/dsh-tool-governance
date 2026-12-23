@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐、仅自带工具子视图统一与协议切换均按 L1 单次降档闭环）。**最新进展**：2026-12-20 发布 `v3.0.0`，将项目许可协议由 MIT 切换为 `MITNC-1.0`（源码可用，`SPDX-License-Identifier: LicenseRef-MITNC-1.0`），同步更新 `LICENSE`、`package.json`、双语 `README` 与原型页脚，无功能代码与配置结构变更；390/390 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v2.6.0`–`v1.0.0` 均已发布。
+- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐、仅自带工具子视图统一与协议切换均按 L1 单次降档闭环）。**最新进展**：2026-12-23 发布 `v3.1.0`，为策略配置「工具列表」与「仅自带工具」的工具描述浮窗追加「来源」项（`src/core/tool-sources.js` 按 MCP 直解析 → 进程内 mtime 缓存静态扫描插件包名 → 作用域层级回退三级归属，支持中英双语）；396/396 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v3.0.0`–`v1.0.0` 均已发布。
 
 ## 长期规则与禁区
 
@@ -34,7 +34,7 @@
 ## 常用命令与真实验收
 
 ```bash
-# 单元 + 集成 + 客户端渲染测试（390 条；数量随修复增长，以 `npm test` 实际输出为准）
+# 单元 + 集成 + 客户端渲染测试（396 条；数量随修复增长，以 `npm test` 实际输出为准）
 npm test
 
 # 测量最近一次 DSH 会话的工具定义字符数、首轮占用、质量侧指标（governanceQuality）与精简常驻观测（slimResident）
@@ -45,10 +45,10 @@ dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
 # 从 Release 产物直接安装（纯 dsh 命令，已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
 
 # 从 GitHub 标签或指定 commit 安装（同样已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.0.0
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.1.0
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。
 ```

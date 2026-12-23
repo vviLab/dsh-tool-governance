@@ -43,10 +43,10 @@ Replace `web` with your target profile name if different:
 
 ```bash
 # Recommended: install the release tarball (fast, pinned version)
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
 
 # Or install directly from a GitHub tag
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.0.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.1.0
 ```
 
 ### 2. Restart DSH and verify
@@ -97,7 +97,7 @@ Unlike per-turn dynamic tool filtering that repeatedly busts prompt caches, this
 
 ```bash
 # Upgrade: replace the version with the latest Release tag, re-run add, and restart DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
 
 # Uninstall: remove the plugin and restart DSH to restore defaults
 dsh plugin --profile web remove dsh-tool-governance

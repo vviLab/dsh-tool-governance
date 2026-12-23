@@ -73,6 +73,7 @@ import { extractCompositionModules, loadPresetCapabilities, resolvePresetCapabil
 import { clustersWithFrequency, describeTools, estimateTokens, sessionCount } from './core/scan.js';
 import { LOADED_STATE_DEFINITION, materializeLoadedFold, replayLoads, scanHistory } from './core/sessions.js';
 import { createLoaderTool } from './core/loader-tool.js';
+import { collectPluginToolMap, resolveToolSource } from './core/tool-sources.js';
 
 /** Cordis plugin name. */
 export const name = 'tool-governance';
@@ -274,6 +275,8 @@ export function apply(ctx, config = {}) {
   let draftState = readDraftRoute(draftFile);
   const stateFile = join(policyFile, '..', 'tool-governance-state.json');
   const sessionsRoot = join(home, 'sessions');
+  /** In-process mtime-keyed cache for static plugin -> tool scanning. */
+  const pluginSourceCache = new Map();
 
   /** Degradations observed while probing upstream capabilities. */
   const degraded = [];
@@ -2845,6 +2848,7 @@ export function apply(ctx, config = {}) {
     if (!presetIds.includes('standard')) presetIds.unshift('standard');
 
     const entries = [];
+    const pluginMap = await collectPluginToolMap(ctx, agentPresets, pluginSourceCache);
     for (const presetId of presetIds) {
       const known = presets.find(preset => preset.id === presetId);
       const pp = presetPolicy(policy, presetId);
@@ -2902,6 +2906,7 @@ export function apply(ctx, config = {}) {
       // consistent.
       const upstream = presetUpstreamSet(cached, liveGlobal, active);
       const stale = new Set(active.flatMap(state => [...state.stale]));
+      const presetOwnSet = new Set([...(cached?.scopeNames ?? cached?.own ?? [])].filter(item => !liveGlobal.has(item)));
       const rows = [];
       for (const toolName of candidate) {
         if (toolName === LOADER_TOOL) continue;
@@ -2938,6 +2943,17 @@ export function apply(ctx, config = {}) {
         const rowTokens = typeof row?.tokens === 'number' ? row.tokens : estimateTokens(row?.chars ?? 0);
         const isPresetManaged = cap.managedTools.has(toolName);
         const isExempt = exempt.has(toolName);
+        const isStale = stale.has(toolName) || (!knownNames.has(toolName) && cached?.scopeComplete !== false);
+        const source = resolveToolSource({
+          name: toolName,
+          presetId,
+          isPresetOwn: presetOwnSet.has(toolName),
+          exempt: isExempt,
+          presetManaged: isPresetManaged,
+          upstream: upstream.has(toolName),
+          stale: isStale,
+          pluginMap,
+        });
         const exemptReason = isPresetManaged
           ? (cap.reason || '预设自管，实际常驻')
           : (isExempt ? '注册在 Agent 自有层，不受本插件治理' : null);
@@ -2948,6 +2964,7 @@ export function apply(ctx, config = {}) {
           description: origDesc,
           descriptionChars: descChars,
           descriptionTokens: descTokens,
+          source,
           // The configured state stays visible in `configured`/the draft; the
           // reported `state` is the one the runtime actually applies.
           state: effectiveState,
@@ -2962,7 +2979,7 @@ export function apply(ctx, config = {}) {
           presetManaged: isPresetManaged,
           exemptReason,
           upstream: upstream.has(toolName),
-          stale: stale.has(toolName) || (!knownNames.has(toolName) && cached?.scopeComplete !== false),
+          stale: isStale,
           configured: configured.has(toolName),
           slimEligible: elig.eligible,
           slimIneligibleReason: elig.reason,

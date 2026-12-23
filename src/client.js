@@ -922,6 +922,12 @@ window.__ModuleLoader__.load({
       "目录预览（{p0} 字 · 约 {p1} tok）": "Catalog preview ({p0} chars · ~{p1} tok)",
       "自定义摘要：{p0}": "Custom summary: {p0}",
       "原描述：{p0}": "Original description: {p0}",
+      "来源：{p0}": "Source: {p0}",
+      "全局": "Global",
+      "Agent 自有层": "Agent own layer",
+      "上游自管": "Upstream-managed",
+      "已卸载": "Uninstalled",
+      "MCP: {p0}（{p1}）": "MCP: {p0} ({p1})",
     })
 
     const DICTIONARY_ZH = Object.fromEntries(Object.keys(DICTIONARY_EN).map(key => [key, key]))
@@ -1021,9 +1027,37 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Format the human-readable tool origin line for the description tooltip
+     * (MCP server or statically scanned plugin + scope layer, degrading to
+     * scope layer alone when no package matched).
+     */
+    function toolSourceLabel(row) {
+      const src = row?.source
+      if (src === null || src === undefined || typeof src !== 'object') return ''
+      const layerMap = {
+        global: t("全局"),
+        'preset-own': t("预设自带"),
+        'agent-own': t("Agent 自有层"),
+        'preset-managed': t("预设自管"),
+        upstream: t("上游自管"),
+        stale: t("已卸载"),
+      }
+      const layer = typeof src.layer === 'string' && Object.hasOwn(layerMap, src.layer) ? layerMap[src.layer] : ''
+      const mcpServer = typeof src.mcpServer === 'string' ? src.mcpServer.trim() : ''
+      if (mcpServer.length > 0) {
+        return layer.length > 0 ? t("MCP: {p0}（{p1}）", { p0: mcpServer, p1: layer }) : `MCP: ${mcpServer}`
+      }
+      const plugin = typeof src.plugin === 'string' ? src.plugin.trim() : ''
+      if (plugin.length > 0) {
+        return layer.length > 0 ? t("{p0}（{p1}）", { p0: plugin, p1: layer }) : plugin
+      }
+      return layer
+    }
+
+    /**
      * Floating tooltip body for a policy tool-list description sub-line:
-     * shows the full summary plus a bounded excerpt of the original description
-     * when it adds detail beyond the summary.
+     * shows the full summary, a bounded excerpt of the original description
+     * when it adds detail beyond the summary, and the tool origin when known.
      */
     function toolDescriptionTip(row, summaryInfo) {
       const info = summaryInfo ?? { text: '', isOverride: false }
@@ -1034,10 +1068,18 @@ window.__ModuleLoader__.load({
       const head = info.text.length > 0
         ? (info.isOverride ? t("自定义摘要：{p0}", { p0: info.text }) : info.text)
         : ''
-      if (head.length > 0 && rawPreview.length > 0 && rawPreview !== info.text) {
-        return `${head}\n\n${t("原描述：{p0}", { p0: rawPreview })}`
+      const parts = []
+      if (head.length > 0) parts.push(head)
+      if (rawPreview.length > 0 && rawPreview !== info.text) {
+        parts.push(head.length > 0 ? t("原描述：{p0}", { p0: rawPreview }) : rawPreview)
+      } else if (head.length === 0 && rawPreview.length > 0) {
+        parts.push(rawPreview)
       }
-      return head || rawPreview || undefined
+      const sourceText = toolSourceLabel(row)
+      if (sourceText.length > 0) {
+        parts.push(t("来源：{p0}", { p0: sourceText }))
+      }
+      return parts.length > 0 ? parts.join('\n\n') : undefined
     }
 
     /**
@@ -7122,6 +7164,7 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
         codePointLength,
         truncateCodePoints,
         toolListSummary,
+        toolSourceLabel,
         toolDescriptionTip,
         draftRouteLabel,
         summaryTierPlan,

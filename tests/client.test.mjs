@@ -6539,3 +6539,54 @@ test('policy tool list renders single-line descriptions below tool names in gove
   assert.equal(typeof govDescs[0].props['data-tg-tip'], 'string');
   assert.ok((await import('node:fs')).readFileSync(new URL('../src/client.js', import.meta.url), 'utf8').includes('.dsh-tg-tool-desc:focus-visible{outline:2px solid'));
 });
+
+test('toolSourceLabel and toolDescriptionTip append source origin across plugin, MCP, and scope fallbacks', () => {
+  const entry = loadClient();
+  const exported = entry.factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() }));
+  const { toolSourceLabel, toolDescriptionTip } = exported.__test;
+
+  assert.equal(
+    toolSourceLabel({ source: { kind: 'plugin', layer: 'global', mcpServer: null, plugin: '@deepseek-ai/dsh-tool-ask-user' } }),
+    '@deepseek-ai/dsh-tool-ask-user（全局）',
+  );
+  assert.equal(
+    toolSourceLabel({ source: { kind: 'mcp', layer: 'global', mcpServer: 'feishu', plugin: null } }),
+    'MCP: feishu（全局）',
+  );
+  assert.equal(
+    toolSourceLabel({ source: { kind: 'scope', layer: 'preset-own', mcpServer: null, plugin: null } }),
+    '预设自带',
+  );
+  assert.equal(
+    toolSourceLabel({ source: { kind: 'scope', layer: 'upstream', mcpServer: null, plugin: null } }),
+    '上游自管',
+  );
+  assert.equal(
+    toolSourceLabel({ source: { kind: 'scope', layer: 'stale', mcpServer: null, plugin: null } }),
+    '已卸载',
+  );
+  assert.equal(toolSourceLabel({}), '');
+
+  const fullTip = toolDescriptionTip(
+    {
+      name: 'ask_user_question',
+      description: 'Ask the user a concise question.',
+      source: { kind: 'plugin', layer: 'global', mcpServer: null, plugin: '@deepseek-ai/dsh-tool-ask-user' },
+    },
+    { text: '向用户提问并等待答复', isOverride: true },
+  );
+  assert.equal(
+    fullTip,
+    '自定义摘要：向用户提问并等待答复\n\n原描述：Ask the user a concise question.\n\n来源：@deepseek-ai/dsh-tool-ask-user（全局）',
+  );
+
+  const sameDescWithSource = toolDescriptionTip(
+    {
+      name: 'dynamic_tool',
+      description: 'Same text',
+      source: { kind: 'scope', layer: 'global', mcpServer: null, plugin: null },
+    },
+    { text: 'Same text', isOverride: false },
+  );
+  assert.equal(sameDescWithSource, 'Same text\n\n来源：全局');
+});

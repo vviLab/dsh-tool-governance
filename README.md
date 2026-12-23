@@ -43,10 +43,10 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ```bash
 # 推荐：安装固定版本安装包（速度快）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
 
 # 或从 GitHub 标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.0.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.1.0
 ```
 
 ### 2. 重启 DSH 并确认挂载
@@ -97,7 +97,7 @@ dsh --profile web --dump-config
 
 ```bash
 # 升级：将版本号替换为 Releases 页最新版，再次执行 add 后重启 DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.0.0/dsh-tool-governance-3.0.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
 
 # 卸载：移除插件并重启 DSH 即恢复原状
 dsh plugin --profile web remove dsh-tool-governance
