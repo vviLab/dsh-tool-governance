@@ -30,7 +30,10 @@ test('prefers the official bindSlot entry and registers one empty preference', a
       },
     }),
   });
-  assert.deepEqual(await route.resolve({ provider: 'primary', model: 'general' }), { provider: 'aux', model: 'flash' });
+  const resolved = await route.resolve({ provider: 'primary', model: 'general' });
+  assert.equal(resolved.provider, 'aux');
+  assert.equal(resolved.model, 'flash');
+  assert.equal(typeof resolved.configure, 'function', 'the host configure selector is forwarded');
   assert.equal(bound.ctx.marker, 'plugin-context');
   assert.equal(bound.page, 'builtin');
   assert.equal(bound.task.id, 'tool-governance-draft');
@@ -40,7 +43,9 @@ test('prefers the official bindSlot entry and registers one empty preference', a
   assert.deepEqual(events, [['preference', 'tool-governance-draft', {}]]);
 
   // A second resolution reuses the bound slot and does not re-register.
-  assert.deepEqual(await route.resolve({ provider: 'primary', model: 'general' }), { provider: 'aux', model: 'flash' });
+  const again = await route.resolve({ provider: 'primary', model: 'general' });
+  assert.equal(again.provider, 'aux');
+  assert.equal(again.model, 'flash');
   assert.equal(events.length, 1);
 
   route.dispose();
@@ -172,4 +177,27 @@ test('returns undefined on missing services, malformed routes, conflicts, and fa
   assert.deepEqual(await warningRoute.resolve(undefined), { provider: 'aux', model: 'm' });
   assert.deepEqual(warnings, ['missing preference row']);
   warningRoute.dispose();
+
+  const withConfigure = createDraftAuxRoute({
+    getService: () => ({
+      register: () => () => {},
+      async select() {
+        return {
+          route: { provider: 'aux', model: 'm' },
+          configure: (controls, info) => ({
+            ...controls,
+            reasoningEffort: info.reasoning.efforts[0].id,
+          }),
+        };
+      },
+    }),
+    loadModule: async () => ({}),
+  });
+  const resolved = await withConfigure.resolve({ provider: 'p', model: 'm' });
+  assert.equal(typeof resolved.configure, 'function');
+  assert.deepEqual(
+    resolved.configure({ temperature: 0.2 }, { reasoning: { efforts: [{ id: 'lowest' }] } }),
+    { temperature: 0.2, reasoningEffort: 'lowest' },
+  );
+  withConfigure.dispose();
 });

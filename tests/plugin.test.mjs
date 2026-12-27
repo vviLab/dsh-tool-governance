@@ -6185,3 +6185,126 @@ test('older PTC host without tools.visible() skips post-load visibility rollback
     host.dispose();
   }
 });
+
+test('auxiliary-model configure controls reach summary and slim drafting, while the off retry bypasses it', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', read: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    await host.createAgentAsync('a1');
+    const route = host.routes[0];
+    const aux = makeFakeAuxiliaryModel();
+    const configureCalls = [];
+    aux.service.select = async () => ({
+      route: { provider: 'aux', model: 'aux-flash' },
+      configure(controls, info) {
+        configureCalls.push({ controls, info });
+        const lowest = info?.reasoning?.efforts?.[0]?.id;
+        return lowest === undefined ? controls : { ...controls, reasoningEffort: lowest };
+      },
+    });
+
+    const prepared = [];
+    const plain = [];
+    let emptyPrepared = false;
+    const fakeLlm = {
+      async prepareCall(config, signal, configure) {
+        const { provider, model, ...controls } = config;
+        const chosen = configure(
+          { ...controls },
+          { reasoning: { efforts: [{ id: 'lowest', name: 'Lowest' }] } },
+        );
+        const call = {
+          config: { ...chosen, provider, model },
+          stream(options) {
+            prepared.push({ config, signal, options });
+            const text = emptyPrepared
+              ? ''
+              : JSON.stringify({ workflow: '编排多代理流程。', read: '按路径读取文件内容。' });
+            return (async function* () {
+              if (text.length === 0) yield { type: 'reasoning-delta', text: 'thinking' };
+              else yield { type: 'text-delta', index: 0, text };
+              yield { type: 'finish', reason: { kind: 'stop' } };
+            })();
+          },
+        };
+        return call;
+      },
+      async *stream(options) {
+        plain.push(options);
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ workflow: '回退摘要' }) };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? fakeLlm
+      : name === 'auxiliaryModel'
+        ? aux.service
+        : originalGet(name));
+
+    // Summary drafting: host configure applies the declared lowest effort.
+    const drawn = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }),
+      drawn,
+    );
+    assert.equal(drawn.status, 200);
+    assert.equal(JSON.parse(drawn.body).drafts.workflow, '编排多代理流程');
+    assert.equal(configureCalls.length, 1);
+    assert.equal(prepared.length, 1);
+    assert.equal('signal' in prepared[0].config, false, 'prepareCall must not receive an AbortSignal in its config');
+    assert.equal('system' in prepared[0].config, false, 'prompt fields belong on stream()');
+    assert.equal(prepared[0].options.reasoningEffort, 'lowest');
+    assert.equal(prepared[0].options.temperature, 0.2);
+    assert.equal(prepared[0].options.maxTokens, 1600);
+    assert.equal(prepared[0].options.purpose, 'tool-governance-summaries');
+    assert.equal(configureCalls[0].controls.provider, undefined);
+
+    // Slim drafting uses the same configure path.
+    const slim = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/slim-descriptions/draft', {
+        preset: 'standard',
+        names: ['read'],
+        maxLength: 200,
+      }),
+      slim,
+    );
+    assert.equal(slim.status, 200);
+    assert.equal(JSON.parse(slim.body).drafts.read, '按路径读取文件内容。');
+    assert.equal(configureCalls.length, 2);
+    assert.equal(prepared.length, 2);
+    assert.equal(prepared[1].options.reasoningEffort, 'lowest');
+    assert.equal(prepared[1].options.purpose, 'tool-governance-slim');
+
+    // The empty-reply retry forces reasoningEffort off without configure.
+    emptyPrepared = true;
+    const retried = fakeResponse();
+    await route.handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }),
+      retried,
+    );
+    assert.equal(retried.status, 200);
+    assert.equal(JSON.parse(retried.body).drafts.workflow, '回退摘要');
+    assert.equal(prepared.length, 3, 'first attempt still uses prepareCall');
+    assert.equal(plain.length, 1, 'forced-off retry uses the plain stream');
+    assert.equal(plain[0].reasoningEffort, 'off');
+    assert.equal(configureCalls.length, 3);
+
+    // The non-enumerable control selector never leaks into JSON replies.
+    const listed = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), listed);
+    assert.equal(listed.status, 200);
+    const listedBody = JSON.parse(listed.body);
+    assert.equal(listedBody.draft.source, 'auxiliary');
+    assert.equal(Object.hasOwn(listedBody.draft, 'configure'), false);
+  } finally {
+    host.dispose();
+  }
+});
+

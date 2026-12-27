@@ -34,19 +34,32 @@ function routeOf(result) {
 }
 
 /**
+ * Keep the host's `configure()` control selector alongside the route so draft
+ * requests can apply the declared task reasoning policy (lowest effort) and
+ * any live preference.
+ * @param {unknown} result - resolution result.
+ * @returns {{ provider: string, model: string, configure?: (controls: object, info: object) => object } | undefined} normalized resolution.
+ */
+function resolutionOf(result) {
+  const route = routeOf(result);
+  if (route === undefined) return undefined;
+  return typeof result?.configure === 'function' ? { ...route, configure: result.configure } : route;
+}
+
+/**
  * Build a lazy auxiliary-model route resolver.
  *
  * Prefers the documented `AuxiliaryModel.bindSlot(ctx, task, 'builtin')` entry
  * when the host package can be resolved, and falls back to capability-probing
  * the service's own `register`/`select` methods (same descriptor and settings
- * namespace). Only `route.provider` and `route.model` are consumed; the host's
- * `configure` effort controls stay with the caller's existing request options.
+ * namespace). The resolved route and the host's `configure()` control selector
+ * are forwarded; draft requests apply the latter through `llm.prepareCall()`.
  * @param {object} options - resolver dependencies.
  * @param {object} [options.ctx] - plugin context passed to `bindSlot`.
  * @param {() => object | undefined} options.getService - current `auxiliaryModel` service.
  * @param {() => Promise<object>} [options.loadModule] - host module loader (tests inject).
  * @param {(message: string) => void} [options.logger] - diagnostic sink.
- * @returns {{ resolve(primary: object | (() => object | undefined) | undefined, signal?: AbortSignal): Promise<{ provider: string, model: string } | undefined>, dispose(): void }} resolver.
+ * @returns {{ resolve(primary: object | (() => object | undefined) | undefined, signal?: AbortSignal): Promise<{ provider: string, model: string, configure?: (controls: object, info: object) => object } | undefined>, dispose(): void }} resolver.
  */
 export function createDraftAuxRoute({
   ctx,
@@ -144,7 +157,7 @@ export function createDraftAuxRoute({
    * the service is unavailable, refuses the task, or has no route.
    * @param {object | (() => object | undefined) | undefined} primary - fallback selection.
    * @param {AbortSignal} [signal] - optional cancellation signal.
-   * @returns {Promise<{ provider: string, model: string } | undefined>} resolved route.
+   * @returns {Promise<{ provider: string, model: string, configure?: (controls: object, info: object) => object } | undefined>} resolved route with optional host control selector.
    */
   async function resolve(primary, signal) {
     if (disposed) return undefined;
@@ -170,8 +183,8 @@ export function createDraftAuxRoute({
     if (slot !== undefined) {
       try {
         const result = await slot.resolve(primary, signal);
-        const route = routeOf(result);
-        if (route !== undefined) return route;
+        const resolution = resolutionOf(result);
+        if (resolution !== undefined) return resolution;
       } catch {
         // Fall through to the service-level fallback; the caller then falls
         // back to the profile default.
@@ -192,7 +205,7 @@ export function createDraftAuxRoute({
         primary,
         signal,
       );
-      return routeOf(result);
+      return resolutionOf(result);
     } catch {
       return undefined;
     }

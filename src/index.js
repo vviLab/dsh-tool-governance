@@ -909,6 +909,44 @@ export function apply(ctx, config = {}) {
   }
 
   /**
+   * Apply the host's auxiliary-model control selector (declared task reasoning
+   * policy and live preference) by preparing the call through the public LLM
+   * service. The empty-reply retry passes `reasoningEffort: 'off'` explicitly
+   * and deliberately bypasses configure so the forced-off retry still works.
+   * Older hosts or control validation failures fall back to `llm.stream()`.
+   * @param {object} llm - LLM service.
+   * @param {{ provider: string, model: string, configure?: Function }} selection - drafting route.
+   * @param {{ system: string, messages: Array<object>, temperature: number, maxTokens: number, reasoningEffort?: string, signal: AbortSignal, purpose: string }} options - request inputs.
+   * @returns {Promise<AsyncIterable<object>>} stream of model chunks.
+   */
+  async function openDraftStream(llm, selection, options) {
+    const { system, messages, temperature, maxTokens, reasoningEffort, signal, purpose } = options;
+    const controls = {
+      provider: selection.provider,
+      model: selection.model,
+      temperature,
+      maxTokens,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    };
+    const payload = { system, messages, signal, purpose };
+    if (
+      reasoningEffort === undefined
+      && typeof selection.configure === 'function'
+      && typeof llm.prepareCall === 'function'
+    ) {
+      try {
+        const prepared = await llm.prepareCall(controls, signal, selection.configure);
+        return prepared.stream({ ...prepared.config, ...payload });
+      } catch {
+        // Control validation rejected the host's own policy (for example an
+        // unsupported explicit effort override). Drafting must stay available,
+        // so fall through to the plain stream without configure.
+      }
+    }
+    return llm.stream({ ...controls, ...payload });
+  }
+
+  /**
    * Draft concise top-level descriptions for `slim` resident tools using the
    * configured drafting route. Returns candidate drafts without writing disk.
    * Oversized entries trigger one targeted compression retry; remaining
@@ -926,14 +964,12 @@ export function apply(ctx, config = {}) {
         let reasoningChars = 0;
         let finish = 'unknown';
         try {
-          const stream = llm.stream({
-            provider: selection.provider,
-            model: selection.model,
+          const stream = await openDraftStream(llm, selection, {
             system: systemPrompt,
             messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(userPayload) }] }],
             temperature: 0.2,
             maxTokens: outputBudget,
-            ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+            reasoningEffort,
             signal: controller.signal,
             purpose: 'tool-governance-slim',
           });
@@ -1037,6 +1073,7 @@ export function apply(ctx, config = {}) {
     let selection;
     let source;
     let profileSelection;
+    let configure;
     if (draftState.route !== undefined) {
       selection = draftState.route;
       source = 'saved';
@@ -1061,8 +1098,9 @@ export function apply(ctx, config = {}) {
         }
       }
       if (auxRoute !== undefined) {
-        selection = auxRoute;
+        selection = { provider: auxRoute.provider, model: auxRoute.model };
         source = 'auxiliary';
+        configure = auxRoute.configure;
       } else if (profileSelection !== undefined) {
         selection = profileSelection;
         source = 'profile';
@@ -1080,7 +1118,22 @@ export function apply(ctx, config = {}) {
     const languages = draftLanguageList();
     if (!hasLlm) return { enabled: false, source: source ?? 'none', reason: 'llm service unavailable', lengthTier, tiers, language, languages };
     if (selection === undefined) return { enabled: false, source: source ?? 'none', reason: 'no default model selected in this profile', lengthTier, tiers, language, languages };
-    return { enabled: true, provider: selection.provider, model: selection.model, source, lengthTier, tiers, language, languages };
+    const plan = { enabled: true, provider: selection.provider, model: selection.model, source, lengthTier, tiers, language, languages };
+    // The control selector is internal: JSON replies and object spreads for the
+    // panel must never see a function, while draft requests read `plan.configure`.
+    if (typeof configure === 'function') {
+      Object.defineProperty(plan, 'configure', { value: configure, enumerable: false });
+    }
+    return plan;
+  }
+
+  /** Route object handed to a drafting pass, carrying the host control selector when present. */
+  function draftSelection(plan) {
+    return {
+      provider: plan.provider,
+      model: plan.model,
+      ...(typeof plan.configure === 'function' ? { configure: plan.configure } : {}),
+    };
   }
 
   /**
@@ -1124,7 +1177,7 @@ export function apply(ctx, config = {}) {
   /**
    * Ask the model for one-line summaries. Every reply is a candidate: the
    * caller shows it in an editable field and nothing is written until saved.
-   * @param {{ provider: string, model: string }} selection - route to use.
+   * @param {{ provider: string, model: string, configure?: Function }} selection - route to use.
    * @param {Array<{ name: string, description: string }>} items - tools to describe.
    * @returns {Promise<Record<string,string>>} name to draft.
    */
@@ -1201,14 +1254,12 @@ export function apply(ctx, config = {}) {
       let reasoningChars = 0;
       let finish = 'unknown';
       try {
-        const stream = llm.stream({
-          provider: selection.provider,
-          model: selection.model,
+        const stream = await openDraftStream(llm, selection, {
           system,
           messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] }],
           temperature: 0.2,
           maxTokens: outputBudget,
-          ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+          reasoningEffort,
           signal: controller.signal,
           purpose: 'tool-governance-summaries',
         });
@@ -3753,7 +3804,7 @@ export function apply(ctx, config = {}) {
         if (items.length === 0) return sendError(res, 400, 'no static description is available for the requested tools');
         try {
           const drafts = await draftSlimDescriptions(
-            { provider: plan.provider, model: plan.model },
+            draftSelection(plan),
             items,
             capRes.maxLength,
             draftLanguage,
@@ -3849,7 +3900,7 @@ export function apply(ctx, config = {}) {
         }
         try {
           const { drafts, clusterHints } = await draftSummaries(
-            { provider: plan.provider, model: plan.model },
+            draftSelection(plan),
             items,
             plan.lengthTier,
             {
