@@ -120,6 +120,7 @@ test('summarySavePlan submits only this preset\'s differences against the saved 
   assert.equal(exported.__test.draftRouteLabel('profile'), '跟随 Profile 默认模型');
   assert.equal(exported.__test.draftRouteLabel('config'), '跟随插件配置');
   assert.equal(exported.__test.draftRouteLabel('saved'), '面板保存的模型');
+  assert.equal(exported.__test.draftRouteLabel('auxiliary'), '跟随 DSH 辅助模型');
   assert.equal(exported.__test.draftRouteLabel('none'), '暂无可用的起草模型');
   assert.equal(exported.__test.draftRouteLabel(undefined), '暂无可用的起草模型');
 
@@ -2096,6 +2097,17 @@ test('the summary editor shows the tier switch and a per-row re-draft', async ()
   assert.equal(tierButtons[2].props['aria-pressed'], true);
   // The numbers come from the active tier, not from a hardcoded 24.
   assert.ok(textOf(element).includes('90 字以内 · 12 条/批'));
+
+  // The auxiliary-model source is labelled explicitly in the selector.
+  const auxiliary = await renderStudio({
+    entries: {},
+    draft: { enabled: true, provider: 'deepseek', model: 'deepseek-chat', source: 'auxiliary', lengthTier: 'standard', tiers },
+  }, rows);
+  assert.equal(
+    collect(auxiliary, node => node.type === 'option' && textOf(node) === '跟随 DSH 辅助模型（deepseek / deepseek-chat）').length,
+    1,
+    'the selector shows when the drafting route comes from the DSH auxiliary model',
+  );
 
   const redrafts = buttons.filter(button => textOf(button) === '重起草');
   assert.equal(redrafts.length, 1);

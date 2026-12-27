@@ -269,6 +269,7 @@ window.__ModuleLoader__.load({
       "跟随 Profile 默认模型": "Follow the profile default model",
       "跟随插件配置": "Follow the plugin configuration",
       "面板保存的模型": "Model saved on this panel",
+      "跟随 DSH 辅助模型": "Follow the DSH auxiliary model",
       "暂无可用的起草模型": "No drafting model available",
       "直通": "Passthrough",
       "按需披露": "On-demand disclosure",
@@ -308,6 +309,7 @@ window.__ModuleLoader__.load({
       "选择即生效（精简描述与按需目录共用）": "Applies immediately (shared by slim descriptions and the on-demand catalog)",
       "跟随插件配置（{p0} / {p1}）": "Follow the plugin configuration ({p0} / {p1})",
       "跟随 Profile 默认（{p0} / {p1}）": "Follow the profile default ({p0} / {p1})",
+      "跟随 DSH 辅助模型（{p0} / {p1}）": "Follow the DSH auxiliary model ({p0} / {p1})",
       "保存中…": "Saving…",
       "清除搜索": "Clear search",
       "暂无": "None",
@@ -991,6 +993,7 @@ window.__ModuleLoader__.load({
       if (source === 'profile') return t("跟随 Profile 默认模型")
       if (source === 'config') return t("跟随插件配置")
       if (source === 'saved') return t("面板保存的模型")
+      if (source === 'auxiliary') return t("跟随 DSH 辅助模型")
       return t("暂无可用的起草模型")
     }
 
@@ -2350,7 +2353,9 @@ body[data-ds-dark-theme] .dsh-tg-tool .dsh-tg-seg-btn[aria-pressed="true"],body[
               ? t("跟随插件配置（{p0} / {p1}）", { p0: plan.provider, p1: plan.model })
               : plan.source === 'profile'
                 ? t("跟随 Profile 默认（{p0} / {p1}）", { p0: plan.provider, p1: plan.model })
-                : t("跟随 Profile 默认模型")),
+                : plan.source === 'auxiliary'
+                  ? t("跟随 DSH 辅助模型（{p0} / {p1}）", { p0: plan.provider, p1: plan.model })
+                  : t("跟随 Profile 默认模型")),
           routeGroups.map(group => h('optgroup', { key: group.id, label: group.name },
             group.models.map(model => h('option', {
               key: `${group.id}/${model.id}`,

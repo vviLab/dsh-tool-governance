@@ -35,7 +35,7 @@ First-turn comparison on a real DSH Web (`web` profile) workspace before and aft
 
 ## Quick Start (3 Steps)
 
-Requirements: Node.js `>= 22.15.0` (plus any Node.js requirement of DSH `0.3.x`), DSH `>= 0.2.3-alpha.3 < 0.4.0`.
+Requirements: Node.js `>= 22.15.0` (plus any Node.js requirement of DSH), DSH `>= 0.2.3-alpha.3 < 0.5.0`.
 
 ### 1. Install the plugin
 
@@ -43,10 +43,10 @@ Replace `web` with your target profile name if different:
 
 ```bash
 # Recommended: install the release tarball (fast, pinned version)
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.2.0/dsh-tool-governance-3.1.0.tgz
 
 # Or install directly from a GitHub tag
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.1.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.2.0
 ```
 
 ### 2. Restart DSH and verify
@@ -77,7 +77,7 @@ Everything is configured in the graphical Settings UI—no manual JSON editing r
 
 ### Unified Settings Panel
 
-- **Consistent Management & AI Drafting**: Searchable, collapsible cluster tables with bulk cluster toggles across views, plus a one-line summary under each tool name (hover for the full summary and original description); one-click AI batch drafting for slim descriptions and catalog summaries (English recommended by default, switchable to source language or Chinese).
+- **Consistent Management & AI Drafting**: Searchable, collapsible cluster tables with bulk cluster toggles across views, plus a one-line summary under each tool name (hover for the full summary and original description); one-click AI batch drafting for slim descriptions and catalog summaries (English recommended by default, switchable to source language or Chinese). When you have not picked a model explicitly, DSH 0.4+ follows DSH's auxiliary model setting; older DSH versions fall back to the profile default model.
 - **Unified Savings Analytics**: Policy and Statistics views share the same estimated token basis (**Net saving** and **With catalog**), list the Top 10 heaviest tools, and show a gentle reminder when resident tools exceed 20.
 - **Zero-Friction Integration**: Follows DSH's language (English / Chinese) and light/dark theme, adapts to narrow panes and keyboard navigation, ships with zero external runtime dependencies, never patches DSH source, and degrades safely if a config file is damaged.
 
@@ -97,7 +97,7 @@ Unlike per-turn dynamic tool filtering that repeatedly busts prompt caches, this
 
 ```bash
 # Upgrade: replace the version with the latest Release tag, re-run add, and restart DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.2.0/dsh-tool-governance-3.1.0.tgz
 
 # Uninstall: remove the plugin and restart DSH to restore defaults
 dsh plugin --profile web remove dsh-tool-governance
@@ -111,8 +111,8 @@ For isolated trial installs and full cleanup, see [docs/install-and-rollback.md]
 
 - **Changes apply cleanly to new sessions**: Running sessions never unload already-visible tools in order to protect prompt cache.
 - **Estimated tokens are for relative comparison**: Panel numbers use an approximate rule (~0.3 tok/char English, ~0.6 tok/char Chinese); actual billing follows model-reported usage.
-- **Safe coexistence with managed tools**: Third-party self-managed preset tools (badged *Preset-managed*, e.g. Claude Code) and DSH `0.3.x` native MCP loaders are automatically exempted.
-- **Experimental SQLite session store**: If enabled manually in DSH `0.3.x`, the wizard's history scan currently reads default JSONL logs only; runtime tool governance is unaffected.
+- **Safe coexistence with managed tools**: Third-party self-managed preset tools (badged *Preset-managed*, e.g. Claude Code) and DSH native MCP loaders are automatically exempted.
+- **Experimental SQLite session store**: If enabled manually in DSH, the wizard's history scan currently reads default JSONL logs only; runtime tool governance is unaffected.
 
 ---
 

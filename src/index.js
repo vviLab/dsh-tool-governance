@@ -25,6 +25,7 @@ import {
   writePolicy,
 } from './core/config.js';
 import { buildClusters, clusterHintOf, clusterIdOf } from './core/clusters.js';
+import { createDraftAuxRoute } from './core/aux-model.js';
 import {
   DEFAULT_DRAFT_LANGUAGE,
   draftLanguageList,
@@ -330,6 +331,43 @@ export function apply(ctx, config = {}) {
       // Logging must never break a tool pipeline.
     }
   };
+
+  // DSH 0.4 auxiliary-model slot for drafting routes. Lazy and fully optional:
+  // older hosts have no such service and every failure falls back to the
+  // existing profile-default selection.
+  const draftAux = createDraftAuxRoute({
+    ctx,
+    getService: () => service(ctx, 'auxiliaryModel'),
+    logger,
+  });
+  ctx.effect(() => () => draftAux.dispose());
+
+  // DSH 0.4 ships `sessionData`. Declare the loader fold once so
+  // `readonlyView().getState(key)` can serve it from the host fold cache.
+  // Registration is pure in-memory recomputation (no persisted state version);
+  // older hosts without the service keep the event-replay fallback.
+  try {
+    const sessionData = service(ctx, 'sessionData');
+    if (typeof sessionData?.register === 'function') {
+      const registered = sessionData.register(LOADED_STATE_DEFINITION);
+      const release = typeof registered === 'function'
+        ? registered
+        : (typeof registered?.dispose === 'function' ? () => registered.dispose() : undefined);
+      if (release !== undefined) {
+        ctx.effect(() => () => {
+          try {
+            release();
+          } catch {
+            // The host already released the registration.
+          }
+        });
+      } else if (registered !== null && typeof registered === 'object' && typeof registered.then === 'function') {
+        Promise.resolve(registered).catch(() => {});
+      }
+    }
+  } catch (error) {
+    addDegraded(`sessionData register failed: ${error?.message ?? error}`);
+  }
 
   /** Global (unscoped) tool names, or undefined when the registry is unavailable. */
   function globalNames() {
@@ -986,17 +1024,19 @@ export function apply(ctx, config = {}) {
 
   /**
    * Provider and model a drafting pass would use. The panel's saved route wins,
-   * then the plugin's own config, then the profile's default selection. The
-   * `source` field lets the panel show why a route is in effect.
-   * @returns {{ enabled: boolean, provider?: string, model?: string, source?: string, reason?: string }}
+   * then the plugin's own config, then the host's auxiliary-model slot (DSH
+   * 0.4+), then the profile's default selection. The `source` field lets the
+   * panel show why a route is in effect.
+   * @returns {Promise<{ enabled: boolean, provider?: string, model?: string, source?: string, reason?: string }>} resolved plan.
    */
-  function draftPlan() {
+  async function draftPlan() {
     const configuredProvider = typeof config?.draftProvider === 'string' ? config.draftProvider.trim() : '';
     const configuredModel = typeof config?.draftModel === 'string' ? config.draftModel.trim() : '';
     const llm = service(ctx, 'llm');
     const hasLlm = llm !== undefined && typeof llm.stream === 'function';
     let selection;
     let source;
+    let profileSelection;
     if (draftState.route !== undefined) {
       selection = draftState.route;
       source = 'saved';
@@ -1007,11 +1047,25 @@ export function apply(ctx, config = {}) {
       try {
         const picked = service(ctx, 'agentDefaultModel')?.currentSelection?.();
         if (typeof picked?.provider === 'string' && typeof picked?.model === 'string') {
-          selection = { provider: picked.provider, model: picked.model };
-          source = 'profile';
+          profileSelection = { provider: picked.provider, model: picked.model };
         }
       } catch {
-        selection = undefined;
+        profileSelection = undefined;
+      }
+      let auxRoute;
+      if (hasLlm) {
+        try {
+          auxRoute = await draftAux.resolve(profileSelection);
+        } catch {
+          auxRoute = undefined;
+        }
+      }
+      if (auxRoute !== undefined) {
+        selection = auxRoute;
+        source = 'auxiliary';
+      } else if (profileSelection !== undefined) {
+        selection = profileSelection;
+        source = 'profile';
       }
     }
     // `source` is always present so a JSON reply stays explicit: the panel
@@ -1262,24 +1316,44 @@ export function apply(ctx, config = {}) {
   }
 
   /**
-   * Read `tg_load_tools` unlock history via capability probes, preferring
-   * non-deprecated Session APIs (`readonlyView().evaluateState()` then async
-   * `readEvents()`) and keeping legacy readers (`snapshotEvents()`, `events()`)
-   * as fallbacks for older hosts and custom Session implementations.
+   * Read `tg_load_tools` unlock history via capability probes, preferring the
+   * registered `sessionData` state (`readonlyView().getState()`, DSH 0.4+),
+   * then the legacy `evaluateState()` path, then async `readEvents()`, and
+   * keeping legacy readers (`snapshotEvents()`, `events()`) as fallbacks for
+   * older hosts and custom Session implementations.
    */
   async function readLoadedFromSession(session, presetId) {
     const expand = text => replayExpand(presetId, text);
     if (typeof session?.readonlyView === 'function') {
       try {
         const view = session.readonlyView();
+        const eventCount = typeof view?.eventCount === 'number'
+          ? view.eventCount
+          : (typeof view?.length === 'number'
+              ? view.length
+              : (typeof view?.size === 'number'
+                  ? view.size
+                  : (typeof view?.seq === 'number' ? view.seq : undefined)));
+        if (typeof view?.getState === 'function') {
+          try {
+            const entry = view.getState(LOADED_STATE_DEFINITION.key);
+            if (entry !== null && entry !== undefined && entry.error === undefined) {
+              const fold = entry.value;
+              const materialized = materializeLoadedFold(fold, expand);
+              const hasEvents = eventCount !== undefined
+                ? eventCount > 0
+                : materialized.loaded.size > 0
+                  || fold?.pendingCalls?.size > 0
+                  || (Array.isArray(fold?.unexpandedArgs) && fold.unexpandedArgs.length > 0);
+              if (materialized.readable) return { readable: true, loaded: materialized.loaded, hasEvents, source: 'sessionData' };
+            }
+          } catch {
+            // Fall through to the legacy fold or event readers.
+          }
+        }
         if (typeof view?.evaluateState === 'function') {
           const fold = view.evaluateState(LOADED_STATE_DEFINITION);
           const materialized = materializeLoadedFold(fold, expand);
-          const eventCount = typeof view?.eventCount === 'number'
-            ? view.eventCount
-            : (typeof view?.length === 'number'
-                ? view.length
-                : (typeof view?.size === 'number' ? view.size : undefined));
           const hasEvents = eventCount !== undefined
             ? eventCount > 0
             : materialized.loaded.size > 0
@@ -3371,7 +3445,7 @@ export function apply(ctx, config = {}) {
           warnings: summaryState.warnings,
           corrupt: summaryState.corrupt,
           exists: summaryState.exists === true,
-          draft: { ...draftPlan(), options: await draftCatalog() },
+          draft: { ...(await draftPlan()), options: await draftCatalog() },
         });
       }
       if (tail === '/summaries' && req.method === 'PUT') {
@@ -3473,7 +3547,7 @@ export function apply(ctx, config = {}) {
           lengthTier: tier,
           spec: { id: spec.id, label: spec.label, max: spec.max, batch: spec.batch, maxTokens: spec.maxTokens, descriptionChars: spec.descriptionChars },
           backup,
-          draft: draftPlan(),
+          draft: await draftPlan(),
         });
       }
       if (tail === '/draft-language' && req.method === 'PUT') {
@@ -3497,7 +3571,7 @@ export function apply(ctx, config = {}) {
           ok: true,
           language,
           backup,
-          draft: draftPlan(),
+          draft: await draftPlan(),
         });
       }
       if (tail === '/draft-route' && req.method === 'PUT') {
@@ -3516,7 +3590,7 @@ export function apply(ctx, config = {}) {
           // are independent even though they share a file.
           writeDraftRoute(draftFile, null, draftState.lengthTier, draftState.language);
           draftState = readDraftRoute(draftFile);
-          return sendJson(res, 200, { ok: true, reset: true, backup, draft: draftPlan() });
+          return sendJson(res, 200, { ok: true, reset: true, backup, draft: await draftPlan() });
         }
         const route = normalizeRoute(body);
         if (route === undefined) return sendError(res, 400, 'body must provide non-empty provider and model strings');
@@ -3547,7 +3621,7 @@ export function apply(ctx, config = {}) {
         }
         writeDraftRoute(draftFile, route, draftState.lengthTier, draftState.language);
         draftState = readDraftRoute(draftFile);
-        return sendJson(res, 200, { ok: true, route, backup, draft: draftPlan() });
+        return sendJson(res, 200, { ok: true, route, backup, draft: await draftPlan() });
       }
       if (tail === '/slim-descriptions' && req.method === 'GET') {
         slimState = readSlimDescriptions(slimFile);
@@ -3657,7 +3731,7 @@ export function apply(ctx, config = {}) {
             return sendError(res, 400, `unknown preset ${presetId}`);
           }
         }
-        const plan = draftPlan();
+        const plan = await draftPlan();
         if (plan.enabled !== true) return sendJson(res, 501, { ok: false, reason: plan.reason, draft: plan });
         const draftLanguage = body?.language !== undefined ? body.language : plan.language;
         if (!isDraftLanguage(draftLanguage)) {
@@ -3717,7 +3791,7 @@ export function apply(ctx, config = {}) {
             return sendError(res, 400, `unknown preset ${presetId}`);
           }
         }
-        const plan = draftPlan();
+        const plan = await draftPlan();
         // The per-request cap moves with the tier: a detailed draft is about
         // five times longer, so the compact batching shape would truncate the
         // JSON reply into something unparseable.

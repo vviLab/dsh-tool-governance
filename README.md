@@ -35,7 +35,7 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ## 3 步快速上手
 
-环境要求：Node.js `>= 22.15.0`（使用 DSH `0.3.x` 时需同时满足其 Node.js 要求），DSH `>= 0.2.3-alpha.3 < 0.4.0`。
+环境要求：Node.js `>= 22.15.0`（使用 DSH 时需同时满足其 Node.js 要求），DSH `>= 0.2.3-alpha.3 < 0.5.0`。
 
 ### 1. 安装插件
 
@@ -43,10 +43,10 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ```bash
 # 推荐：安装固定版本安装包（速度快）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.2.0/dsh-tool-governance-3.1.0.tgz
 
 # 或从 GitHub 标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.1.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.2.0
 ```
 
 ### 2. 重启 DSH 并确认挂载
@@ -77,7 +77,7 @@ dsh --profile web --dump-config
 
 ### 统一设置面板亮点
 
-- **直观管理与 AI 起草**：策略页统一按分组列表呈现，工具名下方直接显示一句话摘要（悬停可看完整摘要与原描述），支持搜索、筛选与整组批量切换；「精简描述」与「按需目录」支持调用模型一键批量起草（默认推荐 English，可切换跟随原文或中文）。
+- **直观管理与 AI 起草**：策略页统一按分组列表呈现，工具名下方直接显示一句话摘要（悬停可看完整摘要与原描述），支持搜索、筛选与整组批量切换；「精简描述」与「按需目录」支持调用模型一键批量起草（默认推荐 English，可切换跟随原文或中文）。没有单独指定模型时，DSH 0.4 起会跟随 DSH 的辅助模型设置，旧版 DSH 则跟随 Profile 默认模型。
 - **一致的节省统计**：策略页与统计页统一按估算 Token 展示「净节省」与「含目录」节省比例，列出占用 Top 10 工具，并在常驻工具超过 20 个时给出温和提醒。
 - **开箱即用的体验**：自动跟随 DSH 中英文语言与深浅色主题，适配窄屏与键盘操作；零外部运行时依赖，不修改 DSH 源码，配置损坏时自动安全退回。
 
@@ -97,7 +97,7 @@ dsh --profile web --dump-config
 
 ```bash
 # 升级：将版本号替换为 Releases 页最新版，再次执行 add 后重启 DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.1.0/dsh-tool-governance-3.1.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.2.0/dsh-tool-governance-3.1.0.tgz
 
 # 卸载：移除插件并重启 DSH 即恢复原状
 dsh plugin --profile web remove dsh-tool-governance
@@ -111,8 +111,8 @@ dsh plugin --profile web remove dsh-tool-governance
 
 - **新规则对新对话完整生效**：为保护缓存，正在进行的旧对话不会中途收回已解锁工具。
 - **界面估算 Token 仅供参考**：按英文 0.3 / 中文 0.6 Token/字符估算，用于相对对比；实际计费以模型返回的用量为准。
-- **自动避让内置与第三方自管工具**：Claude Code 等第三方自管工具（标为「预设自管」）与 DSH `0.3.x` 原生 MCP 加载器会自动豁免，避免冲突。
-- **实验性 SQLite 存储**：若手动开启 DSH `0.3.x` 的 SQLite 会话存储，初始化向导的历史频率暂只读取默认 JSONL 日志，不影响日常治理。
+- **自动避让内置与第三方自管工具**：Claude Code 等第三方自管工具（标为「预设自管」）与 DSH 原生 MCP 加载器会自动豁免，避免冲突。
+- **实验性 SQLite 存储**：若手动开启 DSH 的 SQLite 会话存储，初始化向导的历史频率暂只读取默认 JSONL 日志，不影响日常治理。
 
 ---
 

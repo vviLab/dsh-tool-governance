@@ -2,7 +2,7 @@
 
 > **一句话定位**：定义 `dsh-tool-governance` v1.0.0 的目标边界、核心能力规格、接口与配置契约、Web UI 交互规范及完整验收条件（A01–A12）。
 >
-> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架规格（见 `docs/product-specs/v2.5-draft-language-option.md`）并将常驻原因说明改为悬停即时浮窗；2026-12-10 完成目录与 `tg_load_tools` 提示词正交去重、双语退订与调用卡片标题及零折叠空挂抑制；2026-12-15 完成全站估算 tokens 统一口径、fixed 浮层提示与使用率并集口径修复，以及多 Agent 热重载防僵尸卸载与 `tg_load_tools` 解锁后真实可见性校验修复（见 `docs/handoffs/2026-12-15-hmr-zombie-teardown-and-loader-verify.md`）；同日统一策略页与统计页的节省口径为「净节省 / 含目录」双数（见 `docs/handoffs/2026-12-15-unified-saving-metric.md`）；2026-12-16 补齐未保存摘要/簇导语触发的目录待保存标记、摘要草稿跨主标签切换保留与初始化向导顶部待保存提示；首轮独立 Review 后补上向导顶部对摘要未保存的识别，并将摘要脏标记限定在当前草稿模式为治理时参与展示与跨预设聚合（见 `docs/handoffs/2026-12-16-catalog-stale-gaps.md`）；2026-12-17 新增策略页与「仅自带工具」视图的工具列表单行摘要及完整摘要/原描述悬停浮窗、`/state` 返回 `summaries.entries`、搜索覆盖摘要与原描述，并将 `governance` 规格由三态补全为四态（含 `slim`，见 `docs/handoffs/2026-12-17-tool-list-summaries-v2.6.md`）。所有条款均与本仓库当前源码（`src/`）及 390 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
+> **版本与证据口径**：v1.0.0 首版规格（2026-12-05），同日按独立审核报告 v2.0 修正缺陷后复核；2026-12-06 增量修正面板状态列与恢复语义（`pinned` / `loaded` 拆分，见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`），并迁移会话事件读取至 `evaluateState()` / `readEvents()`（见 `docs/exec-plans/completed/2026-12-06-session-event-api-migration.md`）；2026-12-07 新增 v2.0.0 稀疏模型性能治理与质量可观测独立专题规格（见 `docs/product-specs/v2.0-sparse-model-performance.md`）与 v2.1.0 精简常驻工具定义独立专题规格（见 `docs/product-specs/v2.1-slim-resident-tools.md`）；2026-12-08 完成第三方自管预设兼容修复落地（见 `docs/product-specs/agent-preset-compatibility.md`），同日完成 v2.4.0 设置页 UI 审核 31 项修复（见 `docs/handoffs/2026-12-08-ui-review-fixes.md`），后者改变 §2.5 的界面规格但不改变 v1.0.0 验收范围；2026-12-09 新增 v2.5.0 AI 生成语言选项与主导语言双语目录框架规格（见 `docs/product-specs/v2.5-draft-language-option.md`）并将常驻原因说明改为悬停即时浮窗；2026-12-10 完成目录与 `tg_load_tools` 提示词正交去重、双语退订与调用卡片标题及零折叠空挂抑制；2026-12-15 完成全站估算 tokens 统一口径、fixed 浮层提示与使用率并集口径修复，以及多 Agent 热重载防僵尸卸载与 `tg_load_tools` 解锁后真实可见性校验修复（见 `docs/handoffs/2026-12-15-hmr-zombie-teardown-and-loader-verify.md`）；同日统一策略页与统计页的节省口径为「净节省 / 含目录」双数（见 `docs/handoffs/2026-12-15-unified-saving-metric.md`）；2026-12-16 补齐未保存摘要/簇导语触发的目录待保存标记、摘要草稿跨主标签切换保留与初始化向导顶部待保存提示；首轮独立 Review 后补上向导顶部对摘要未保存的识别，并将摘要脏标记限定在当前草稿模式为治理时参与展示与跨预设聚合（见 `docs/handoffs/2026-12-16-catalog-stale-gaps.md`）；2026-12-17 新增策略页与「仅自带工具」视图的工具列表单行摘要及完整摘要/原描述悬停浮窗、`/state` 返回 `summaries.entries`、搜索覆盖摘要与原描述，并将 `governance` 规格由三态补全为四态（含 `slim`，见 `docs/handoffs/2026-12-17-tool-list-summaries-v2.6.md`）。；2026-12-27 发布 v3.2.0，适配 DSH 0.4（支持范围放宽至 `<0.5.0`，会话解锁状态优先经 `ctx.sessionData` 注册与 `getState` 读取，AI 起草接入 `auxiliaryModel` 插槽，见 [docs/handoffs/2026-12-27-dsh04-compat-and-aux-model.md](handoffs/2026-12-27-dsh04-compat-and-aux-model.md)）。所有条款均与本仓库当前源码（`src/`）及 404 条自动化测试（`tests/*.test.mjs`，`npm test` 实测）一一对齐，已去除本地私有环境与过程流水信息。
 
 ## 1. 目标与边界
 
@@ -12,7 +12,7 @@
   - 按 Agent Preset 分别配置 `passthrough`（直通）、`governance`（四态：完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽）与 `preset-only`（仅保留预设自带工具及白名单）[src/core/config.js#L17]。
   - 通过 `agent.ctx.tools.restrict({ deny })` 统一覆盖 native（工具数组）与 PTC（程序绑定及 `tools:sdk` 段）两种模式 [src/core/policy.js#L77-L137]。
   - 提供零构建 Web 设置页（3 步初始化向导、单行紧凑配置栏、四态工具表、精简描述与按需目录编辑、数据统计视图；中英双语、按面板宽度适配窄屏、键盘可达）[src/client.js]。
-  - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L163] [src/core/sessions.js#L167-L321]。
+  - 提供静态分簇目录、`tg_load_tools` 增强型装载器、子代理分级治理与会话恢复/分支重放能力 [src/core/loader-tool.js#L64-L163] [src/core/sessions.js#L231-L321]。
 - **非目标**：
   - 不修改 DSH 上游包源码。
   - 不接管上下文压缩链路（与 `billion-context` 等压缩插件相互独立）。
@@ -36,7 +36,7 @@
 - **内置分簇与导语**：内置 11 个工具簇（`src/core/clusters.js`），内置簇与自动归簇默认导语均为空、按需由用户填写或 AI 起草，且按需目录中仅含 1 个工具的簇不渲染/不注入导语；目录头声明优先按 `names` 精准加载、仅确需同簇多个配套工具时传 `clusters` 的选用策略（单批 20 项上限与整簇豁免配额在 `tg_load_tools` 参数 schema 声明），控制面文案统一输出英文（`src/core/policy.js`、`src/core/loader-tool.js`）。
 - **三级摘要回退**：按「本地覆盖表（`tool-governance-summaries.json`）→ 出厂摘要表（`src/data/summaries.json`，前缀校验）→ 边界感知截断（`summarize()`，≤ 120 码点）」解析 [src/core/policy.js#L240-L293]。
 - **会话内冻结**：`attachAgent` 时快照摘要与簇导语表，运行中修改摘要仅对新会话生效，不重写当前会话目录段 [src/index.js#L1045-L1085]。
-- **模型联合起草**：支持 `compact`（中 14 / 英 28）/ `standard`（中 30 / 英 60）/ `detailed`（中 90 / 英 120）三挡长度控制 [src/core/summaries.js#L33-L77]，按簇分组起草并仅为多工具按需簇可选回填候选簇导语（≤ 80 码点），透传前端未保存簇导语草稿并支持单行重起草附带同簇只读兄弟上下文；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次。精简常驻描述起草留约 85% 安全余量、超限自动定向压缩重试 1 次且不静默硬截断。
+- **模型联合起草**：支持 `compact`（中 14 / 英 28）/ `standard`（中 30 / 英 60）/ `detailed`（中 90 / 英 120）三挡长度控制 [src/core/summaries.js#L33-L77]，按簇分组起草并仅为多工具按需簇可选回填候选簇导语（≤ 80 码点），透传前端未保存簇导语草稿并支持单行重起草附带同簇只读兄弟上下文；推理模型返回空正文时自动以 `reasoningEffort: off` 重试一次。精简常驻描述起草留约 85% 安全余量、超限自动定向压缩重试 1 次且不静默硬截断。起草模型来源按「面板保存 → 插件配置 → DSH 0.4 辅助模型 → Profile 默认模型」解析，辅助模型不可用时自动回退 Profile 默认 [src/index.js#L1032-L1085] [src/core/aux-model.js]。
 
 ### 2.3 `tg_load_tools` 装载器与静态段撤回
 
@@ -46,7 +46,7 @@
 ### 2.4 子代理分级与会话恢复
 
 - **子代理范围**：`governance` 支持 `fork-only`（默认，覆盖主会话与 `isSeeded === true` 的分叉子代理）与 `all`（覆盖全部子代理）[src/core/config.js#L22-L23] [src/core/policy.js#L57-L76]；旧配置 `"skip"` 读盘时自动迁移回落至 `fork-only` 并输出告警 [src/core/config.js#L100-L106]。
-- **恢复与分支重放**：`restoreLoaded()` 在 native 视图下把 `session.requestHeader().tools` 中属于当前 `deferred` 集合的工具名记入 `state.pinned`（钉住，保持暴露但不计入已装载），已装载集合 `state.loaded` 优先经 `session.readonlyView().evaluateState(LOADED_STATE_DEFINITION)` 增量折叠写入，依次回退 `await session.readEvents()` → `snapshotEvents()` → `events()`（统一覆盖 `tool/call` 与 `tool/ptc-dispatch` 双通道，兼容部分成功、过滤失败调用）[src/core/sessions.js#L167-L321] [src/index.js#L826-L876] [src/index.js#L973-L1042]；仅全部事件通道不可读时回退本地状态文件 `tool-governance-state.json`，该文件只记录真实解锁 [src/index.js#L1606-L1612]。
+- **恢复与分支重放**：`restoreLoaded()` 在 native 视图下把 `session.requestHeader().tools` 中属于当前 `deferred` 集合的工具名记入 `state.pinned`（钉住，保持暴露但不计入已装载），已装载集合 `state.loaded` 优先经 `ctx.sessionData.register(LOADED_STATE_DEFINITION)` 注册的状态通过 `session.readonlyView().getState(key)` 读取（DSH 0.4+），旧宿主回退 `session.readonlyView().evaluateState(LOADED_STATE_DEFINITION)`，再依次回退 `await session.readEvents()` → `snapshotEvents()` → `events()`（统一覆盖 `tool/call` 与 `tool/ptc-dispatch` 双通道，兼容部分成功、过滤失败调用）[src/core/sessions.js#L231-L321] [src/index.js#L344-L370] [src/index.js#L1325-L1405] [src/index.js#L1501-L1575]；仅全部事件通道不可读时回退本地状态文件 `tool-governance-state.json`，该文件只记录真实解锁。
 - **钉住与已装载的分工**：`deny` 同时排除 `loaded ∪ pinned`，两者都留在 `deferred` 目录中 [src/core/policy.js#L78-L105]；`disabled` 属决策而非折叠，钉住不会复活它。请求头命中不再冒充解锁，因此把工具从 `resident` 改为 `deferred` 后，旧会话既不会被误记为已装载，也不会在会话中途被折叠。实现记录见 `docs/exec-plans/completed/2026-12-06-panel-loaded-semantics.md`。
 
 ### 2.5 Web UI 设置面板与初始化向导
@@ -79,12 +79,12 @@
 | A06 | 缓存保护与静态段回执 | 会话内只增不减、摘要冻结；受遮蔽 `tool:*` 静态段撤回且不恢复，首次解锁随 `guidance` 投递一次 | F06 |
 | A07 | 分簇目录与联合起草 | 内置簇与自动簇统一支持留空与覆盖表生效（单工具按需簇省略导语）；`POST /summaries/draft` 按簇分组与三挡长度起草，支持前端导语草稿透传与同簇只读兄弟参考，空正文自动降推理重试 | F07 |
 | A08 | 子代理分级治理 | `fork-only` 覆盖分叉子代理并放行独立子代理，`all` 覆盖全部子代理；旧 `"skip"` 自动迁移并告警 | F08 |
-| A09 | 会话恢复与分支重放 | native 读请求头、PTC 双通道重放还原已装载集合；事件不可读时安全回退状态文件 | F09 |
+| A09 | 会话恢复与分支重放 | native 读请求头、PTC 双通道重放还原已装载集合；DSH 0.4+ 优先读 `sessionData` 折叠状态，旧宿主回退事件读取；全部不可读时安全回退状态文件 | F09 |
 | A10 | 配置事务与损坏降级 | 写前生成 `.bak` 并原子重命名；JSON 损坏零干预不覆写；运行期不可读、损坏或 `schemaVersion` 过新时保留已采纳的旧掩码不 fail-open | F10 |
 | A11 | Web 面板与初始化向导 | 3 步向导、单行配置栏、上游自管二元、豁免禁用态、按簇摘要编辑、统计视图与深浅主题 token 均无异常 | F11 |
 | A12 | 权限校验与可复现安装 | `/api/plugins/tool-governance/*` 无凭据返回 `401`、带凭据返回 `200`；`link:` 安装与卸载均干净可复现 | F12 |
 
-**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 396 条全绿），作为后续增量迭代的最小回归门禁。
+**规格结论**：A01–A12 均已具备对应自动化回归测试（`npm test` 404 条全绿），作为后续增量迭代的最小回归门禁。
 
 **范围说明**：第三方自管预设兼容（`claude-code`、`liangshen` 等）不属于 A01–A12 的 v1.0.0 验收范围；其规格与兼容验证状态见 `docs/product-specs/agent-preset-compatibility.md`。
 
@@ -116,6 +116,7 @@
 | `tests/clusters.test.mjs` | 内置簇归类、名称与空默认导语约束 |
 | `tests/summaries.test.mjs` | 码点长度/截断、三挡提示词、摘要与簇导语持久化及损坏降级 |
 | `tests/draft.test.mjs` | 起草模型路线与长度挡位持久化及回落语义 |
+| `tests/aux-model.test.mjs` | DSH 辅助模型插槽：官方 `bindSlot` 优先、service 能力回退、服务替换与释放、冲突/失败降级 |
 | `tests/sessions.test.mjs` | zstd 帧解码、事件解析、native/PTC 双通道装载重放与历史频次扫描 |
 | `tests/plugin.test.mjs` | Host 插件完整生命周期、鉴权 HTTP API、事务掩码重试、首次 `guidance` 投递与大簇豁免 |
 | `tests/client.test.mjs` | 客户端模块注册、向导、单行配置栏、四态/上游/豁免渲染、工具列表摘要行与浮窗、按簇摘要编辑、统计视图与深色 token 守护 |

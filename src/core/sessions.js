@@ -223,10 +223,13 @@ function applyLoadedFoldEvent(state, event) {
 }
 
 /**
- * Singleton `SessionStateDefinition` for `session.readonlyView().evaluateState()`.
+ * Singleton `SessionStateDefinition` for DSH's session fold cache.
  *
- * Kept module-level (independent of `presetId`) because `ReadonlySessionData`
- * caches incremental fold progress by definition object identity.
+ * Registered with `ctx.sessionData` when the host exposes it (0.4+) and read
+ * through `session.readonlyView().getState(key)`. Older hosts still use the
+ * removed `evaluateState()` path as a legacy fallback. Kept module-level
+ * (independent of `presetId`) because the fold cache is keyed by definition
+ * object identity.
  */
 export const LOADED_STATE_DEFINITION = Object.freeze({
   key: 'tool-governance:loaded',

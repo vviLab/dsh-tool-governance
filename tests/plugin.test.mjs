@@ -17,7 +17,7 @@ function definition(name) {
   return { name, description: `desc of ${name}`, parameters: { type: 'object', properties: { q: { type: 'string' } } } };
 }
 
-function makeHost({ preset = 'standard', presets: customPresets, compositions, kind = 'native', realPtcRoot = false, exposeToolsLookup = false, strictOwnLayerCollisions = false, stackedRestricts = false, tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy } = {}) {
+function makeHost({ preset = 'standard', presets: customPresets, compositions, kind = 'native', realPtcRoot = false, exposeToolsLookup = false, strictOwnLayerCollisions = false, stackedRestricts = false, tools = CORE_TOOLS, presetExtra = [], ownLayer = [], hideFromAgent = [], scopeHidden = [], acquireFails = false, narrowScope = false, presetScoped = false, policy, sessionData, auxiliaryModel } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'tg-host-'));
   const dir = join(home, 'profiles', preset);
   const definitions = new Map(tools.map(name => [name, definition(name)]));
@@ -256,6 +256,8 @@ function makeHost({ preset = 'standard', presets: customPresets, compositions, k
 
   const extra = {
     disposers: [],
+    ...(sessionData !== undefined ? { sessionData } : {}),
+    ...(auxiliaryModel !== undefined ? { auxiliaryModel } : {}),
     tools: {
       getAll: scope => {
         if (realPtcRoot && kind === 'ptc') return [ownDefinitions.get(PTC_ENTRY)];
@@ -471,6 +473,263 @@ test('passthrough registers neither loader nor mask and stays byte-identical', a
     host.dispose();
   }
 });
+
+test('sessionData registration returns the loaded fold through getState before evaluateState and readEvents', async () => {
+  const registers = [];
+  let released = 0;
+  const sessionData = {
+    register(definition) {
+      registers.push(definition);
+      return () => {
+        released += 1;
+      };
+    },
+  };
+  const host = makeHost({
+    sessionData,
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    assert.equal(registers.length, 1);
+    assert.equal(registers[0].key, 'tool-governance:loaded');
+    let evaluateStateCalls = 0;
+    let readEventsCalls = 0;
+    let seenKey;
+    const fold = { loaded: new Set(['workflow', 'web_fetch']), unexpandedArgs: [], pendingCalls: new Map() };
+    const view = {
+      eventCount: 4,
+      getState(key) {
+        seenKey = key;
+        return { value: fold, meta: { seq: 4 } };
+      },
+      evaluateState(definition) {
+        evaluateStateCalls += 1;
+        return definition.init();
+      },
+    };
+    const agent = await host.createAgentAsync('a1', {
+      readonlyView: view,
+      readEvents: async () => {
+        readEventsCalls += 1;
+        return [];
+      },
+    });
+    assert.equal(seenKey, 'tool-governance:loaded');
+    assert.equal(evaluateStateCalls, 0);
+    assert.equal(readEventsCalls, 0);
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], []);
+    const again = await loader(host, agent).execute({ names: ['workflow', 'web_fetch'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded.sort(), ['web_fetch', 'workflow']);
+    host.disposePlugin();
+    assert.equal(released, 1);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('sessionData read failures fall back to evaluateState and event readers', async () => {
+  const host = makeHost({
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    let evaluateCalls = 0;
+    const fold = { loaded: new Set(['workflow']), unexpandedArgs: [], pendingCalls: new Map() };
+    await host.createAgentAsync('a1', {
+      readonlyView: {
+        getState: () => ({ error: new Error('state unavailable') }),
+        evaluateState: () => {
+          evaluateCalls += 1;
+          return fold;
+        },
+      },
+    });
+    assert.equal(evaluateCalls, 1);
+    assert.deepEqual([...(host.denyByAgent.get('a1') ?? [])], ['web_fetch']);
+
+    // getState present but malformed: event replay still restores.
+    let readEventsCalls = 0;
+    await host.createAgentAsync('a2', {
+      readonlyView: { getState: () => ({ value: { broken: true } }) },
+      readEvents: async () => {
+        readEventsCalls += 1;
+        return [{
+          type: 'tool/ptc-dispatch',
+          data: {
+            name: 'tg_load_tools',
+            isError: false,
+            content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['web_fetch'] }) }],
+          },
+        }];
+      },
+    });
+    assert.equal(readEventsCalls, 1);
+    assert.deepEqual([...(host.denyByAgent.get('a2') ?? [])], ['workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('a failing sessionData registration degrades silently and leaves event replay working', async () => {
+  const host = makeHost({
+    sessionData: {
+      register() {
+        throw new Error('declaration conflict');
+      },
+    },
+    policy: { schemaVersion: 1, presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } } },
+  });
+  try {
+    apply(host.ctx, {});
+    const agent = await host.createAgentAsync('a1', {
+      readEvents: async () => [{
+        type: 'tool/ptc-dispatch',
+        data: {
+          name: 'tg_load_tools',
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['workflow'] }) }],
+        },
+      }],
+    });
+    const again = await loader(host, agent).execute({ names: ['workflow'] }, { agent });
+    assert.deepEqual(again.alreadyLoaded, ['workflow']);
+  } finally {
+    host.dispose();
+  }
+});
+
+/** Minimal capability-compatible auxiliaryModel service for integration tests. */
+function makeFakeAuxiliaryModel() {
+  const calls = {
+    register: [],
+    preferences: [],
+    select: [],
+    registerDisposers: [],
+    preferenceDisposers: [],
+    checkDeclaration: [],
+  };
+  const service = {
+    fail: false,
+    checkDeclaration(descriptor) {
+      calls.checkDeclaration.push(descriptor);
+    },
+    register(descriptor) {
+      calls.register.push(descriptor);
+      return () => {
+        calls.registerDisposers.push(descriptor.id);
+      };
+    },
+    registerPreference(task, read) {
+      calls.preferences.push({ task, value: read() });
+      return () => {
+        calls.preferenceDisposers.push(task);
+      };
+    },
+    async select(descriptor, warn, primary, signal) {
+      calls.select.push({ descriptor, primary });
+      if (service.fail) throw new Error('auxiliary model unavailable');
+      return { route: { provider: 'aux', model: 'aux-flash' }, configure() {} };
+    },
+  };
+  return { service, calls };
+}
+
+test('draftPlan follows the DSH auxiliary model when no saved or configured route exists', async () => {
+  const host = makeHost();
+  try {
+    apply(host.ctx, {});
+    const aux = makeFakeAuxiliaryModel();
+    const fakeLlm = {
+      isModelInCatalog: async () => true,
+      async *stream() {
+        yield { type: 'text-delta', index: 0, text: '{}' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const profileSelection = { provider: 'deepseek', model: 'deepseek-chat' };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? fakeLlm
+      : name === 'agentDefaultModel'
+        ? { currentSelection: () => profileSelection }
+        : name === 'auxiliaryModel'
+          ? aux.service
+          : originalGet(name));
+    const route = host.routes[0];
+
+    const listed = fakeResponse();
+    await route.handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), listed);
+    assert.equal(listed.status, 200);
+    const body = JSON.parse(listed.body);
+    assert.equal(body.draft.enabled, true);
+    assert.equal(body.draft.source, 'auxiliary');
+    assert.equal(body.draft.provider, 'aux');
+    assert.equal(body.draft.model, 'aux-flash');
+    assert.equal(aux.calls.register.length, 1);
+    assert.equal(aux.calls.register[0].id, 'tool-governance-draft');
+    assert.equal(aux.calls.register[0].settingsNs, 'auxiliary-model-tool-governance-draft');
+    assert.equal(aux.calls.register[0].defaultModel, 'auxiliary');
+    assert.equal(aux.calls.register[0].defaultEffort, 'lowest');
+    assert.deepEqual(aux.calls.preferences, [{ task: 'tool-governance-draft', value: {} }]);
+    assert.deepEqual(aux.calls.select[0].primary, profileSelection);
+
+    // A saved panel route wins over the auxiliary model and skips selection.
+    const saved = fakeResponse();
+    await route.handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { provider: 'openai', model: 'gpt-5' }),
+      saved,
+    );
+    assert.equal(saved.status, 200);
+    assert.equal(JSON.parse(saved.body).draft.source, 'saved');
+    assert.equal(aux.calls.select.length, 1);
+
+    // Reset falls back to the auxiliary model again.
+    const reset = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { reset: true }), reset);
+    assert.equal(JSON.parse(reset.body).draft.source, 'auxiliary');
+    assert.equal(aux.calls.select.length, 2);
+
+    // Auxiliary failure degrades to the profile default.
+    aux.service.fail = true;
+    const fallback = fakeResponse();
+    await route.handler(fakeRequest('PUT', '/api/plugins/tool-governance/draft-route', { reset: true }), fallback);
+    assert.equal(JSON.parse(fallback.body).draft.source, 'profile');
+    assert.equal(JSON.parse(fallback.body).draft.provider, 'deepseek');
+
+    host.disposePlugin();
+    assert.deepEqual(aux.calls.registerDisposers, ['tool-governance-draft']);
+    assert.deepEqual(aux.calls.preferenceDisposers, ['tool-governance-draft']);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('plugin-configured drafting route still wins over the auxiliary model', async () => {
+  const host = makeHost();
+  try {
+    apply(host.ctx, { draftProvider: 'cfg', draftModel: 'cfg-model' });
+    const aux = makeFakeAuxiliaryModel();
+    const fakeLlm = { async *stream() {} };
+    const originalGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm'
+      ? fakeLlm
+      : name === 'auxiliaryModel'
+        ? aux.service
+        : originalGet(name));
+    const listed = fakeResponse();
+    await host.routes[0].handler(fakeRequest('GET', '/api/plugins/tool-governance/summaries'), listed);
+    const body = JSON.parse(listed.body);
+    assert.equal(body.draft.source, 'config');
+    assert.equal(body.draft.provider, 'cfg');
+    assert.equal(body.draft.model, 'cfg-model');
+    assert.equal(aux.calls.select.length, 0);
+    assert.equal(aux.calls.register.length, 0);
+  } finally {
+    host.dispose();
+  }
+});
+
 
 test('a preset left at passthrough keeps no loader while another preset is governed', async () => {
   const host = makeHost({

@@ -1,6 +1,6 @@
 {
   "name": "dsh-tool-governance",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness tool governance: per-preset passthrough / governance / preset-only, opt-in progressive disclosure and environment scan.",
@@ -21,8 +21,16 @@
     "icon.svg"
   ],
   "engines": {
-    "dsh": ">=0.2.3-alpha.3 <0.4.0",
+    "dsh": ">=0.2.3-alpha.3 <0.5.0",
     "node": ">=22.15.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-auxiliary-model": ">=0.4.0-rc.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-auxiliary-model": {
+      "optional": true
+    }
   },
   "dsh": {
     "bundle": {

@@ -5,7 +5,6 @@
   "entries": [
     { "name": "subagent", "prefix": "Delegate a self-contained task to a subagent", "summary": "Spawn an independent child agent with a fresh context" },
     { "name": "subagent_fork", "prefix": "Delegate a task to a subagent that inherits this conversation", "summary": "Fork a child agent inheriting conversation history and cache" },
-    { "name": "workflow", "prefix": "Run a JavaScript workflow script that orchestrates subagents at scale.", "summary": "Run a JS script to orchestrate parallel child agents" },
     { "name": "async_parse_pdf", "prefix": "Submit PDF document parsing as a native background job", "summary": "Submit async PDF parsing job and return job_id" },
     { "name": "read_pdf", "prefix": "Read PDF evidence in bounded chunks with physical pages and stable", "summary": "Read PDF text, tables, and images in page chunks" },
     { "name": "acp_cache", "prefix": "Prompt-cache reconciliation: grand ledger", "summary": "Reconcile prompt-cache ledger and break down cache misses" },
