@@ -671,7 +671,7 @@ test('draftPlan follows the DSH auxiliary model when no saved or configured rout
     assert.equal(aux.calls.register[0].settingsNs, 'auxiliary-model-tool-governance-draft');
     assert.equal(aux.calls.register[0].defaultModel, 'auxiliary');
     assert.equal(aux.calls.register[0].defaultEffort, 'lowest');
-    assert.deepEqual(aux.calls.preferences, [{ task: 'tool-governance-draft', value: {} }]);
+    assert.deepEqual(aux.calls.preferences, []);
     assert.deepEqual(aux.calls.select[0].primary, profileSelection);
 
     // A saved panel route wins over the auxiliary model and skips selection.
@@ -699,7 +699,7 @@ test('draftPlan follows the DSH auxiliary model when no saved or configured rout
 
     host.disposePlugin();
     assert.deepEqual(aux.calls.registerDisposers, ['tool-governance-draft']);
-    assert.deepEqual(aux.calls.preferenceDisposers, ['tool-governance-draft']);
+    assert.deepEqual(aux.calls.preferenceDisposers, []);
   } finally {
     host.dispose();
   }
@@ -6307,4 +6307,3 @@ test('auxiliary-model configure controls reach summary and slim drafting, while 
     host.dispose();
   }
 });
-

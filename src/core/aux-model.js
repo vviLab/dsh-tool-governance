@@ -73,9 +73,6 @@ export function createDraftAuxRoute({
   let slot;
   let fallbackService;
   let fallbackDisposer;
-  /** Services where an empty preference was already attempted. */
-  const preferenceAttempts = new WeakSet();
-  const preferenceDisposers = new Set();
 
   function release(off) {
     if (typeof off !== 'function') return;
@@ -97,25 +94,7 @@ export function createDraftAuxRoute({
     if (disposed) return;
     disposed = true;
     disposeFallback();
-    for (const off of preferenceDisposers) release(off);
-    preferenceDisposers.clear();
     slot = undefined;
-  }
-
-  /**
-   * Suppress "Missing or disabled <settingsNs> row" warnings by registering an
-   * empty preference. A conflict means another live owner (for example the
-   * previous hot-reloaded instance) already supplies it; ignore and keep going.
-   */
-  function ensurePreference(service) {
-    if (disposed || typeof service?.registerPreference !== 'function' || preferenceAttempts.has(service)) return;
-    preferenceAttempts.add(service);
-    try {
-      const off = service.registerPreference(DRAFT_AUX_TASK.id, () => ({}));
-      if (typeof off === 'function') preferenceDisposers.add(off);
-    } catch {
-      // Duplicate preference from a live owner: leave its registration alone.
-    }
   }
 
   async function loadBinder() {
@@ -168,7 +147,6 @@ export function createDraftAuxRoute({
       service = undefined;
     }
     if (disposed || service === undefined) return undefined;
-    ensurePreference(service);
     if (slot === undefined) {
       const official = await loadBinder();
       if (disposed) return undefined;

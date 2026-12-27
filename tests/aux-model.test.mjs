@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDraftAuxRoute, DRAFT_AUX_SETTINGS_NS, DRAFT_AUX_TASK } from '../src/core/aux-model.js';
 
-test('prefers the official bindSlot entry and registers one empty preference', async () => {
+test('prefers the official bindSlot entry and leaves preference rows to aux-slot', async () => {
   const events = [];
   let bound;
   const service = {
@@ -40,19 +40,16 @@ test('prefers the official bindSlot entry and registers one empty preference', a
   assert.equal(bound.task.defaultModel, 'auxiliary');
   assert.equal(bound.task.defaultEffort, 'lowest');
   assert.deepEqual(bound.task.label, { zh: '工具治理文案起草', en: 'Tool governance drafting' });
-  assert.deepEqual(events, [['preference', 'tool-governance-draft', {}]]);
+  assert.deepEqual(events, []);
 
-  // A second resolution reuses the bound slot and does not re-register.
+  // A second resolution reuses the bound slot and does not register preferences.
   const again = await route.resolve({ provider: 'primary', model: 'general' });
   assert.equal(again.provider, 'aux');
   assert.equal(again.model, 'flash');
-  assert.equal(events.length, 1);
+  assert.equal(events.length, 0);
 
   route.dispose();
-  assert.deepEqual(events, [
-    ['preference', 'tool-governance-draft', {}],
-    ['preference-disposed', 'tool-governance-draft'],
-  ]);
+  assert.deepEqual(events, []);
   assert.equal(await route.resolve({ provider: 'primary', model: 'general' }), undefined);
 });
 
@@ -99,26 +96,26 @@ test('falls back to service register/select and follows service replacement', as
   assert.equal(first.registered[0].settingsNs, DRAFT_AUX_SETTINGS_NS);
   assert.equal(first.registered[0].defaultModel, 'auxiliary');
   assert.equal(first.registered[0].defaultEffort, 'lowest');
-  assert.deepEqual(first.preferences, [{ task: 'tool-governance-draft', value: {} }]);
+  assert.deepEqual(first.preferences, []);
   assert.deepEqual(first.selected.primary, primary);
 
   // Repeated resolution reuses the existing registration.
   assert.deepEqual(await route.resolve(primary), { provider: 'first', model: 'fallback-model' });
   assert.equal(first.registered.length, 1);
-  assert.equal(first.preferences.length, 1);
+  assert.equal(first.preferences.length, 0);
 
-  // A replaced service gets its own registration and preference.
+  // A replaced service gets its own registration.
   const second = makeService('second');
   current = second;
   assert.deepEqual(await route.resolve(primary), { provider: 'second', model: 'fallback-model' });
   assert.deepEqual(first.registerDisposers, ['tool-governance-draft']);
   assert.equal(second.registered.length, 1);
-  assert.equal(second.preferences.length, 1);
+  assert.equal(second.preferences.length, 0);
 
   route.dispose();
   assert.deepEqual(second.registerDisposers, ['tool-governance-draft']);
-  assert.deepEqual(first.preferenceDisposers, ['tool-governance-draft']);
-  assert.deepEqual(second.preferenceDisposers, ['tool-governance-draft']);
+  assert.deepEqual(first.preferenceDisposers, []);
+  assert.deepEqual(second.preferenceDisposers, []);
 });
 
 test('returns undefined on missing services, malformed routes, conflicts, and failures', async () => {

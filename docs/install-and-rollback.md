@@ -17,23 +17,23 @@
 每次发布都会在 GitHub Releases 附上 `dsh-tool-governance-<version>.tgz`。`dsh plugin` 底层直接转发给 `pnpm`，支持通过 HTTPS 链接直装，无需安装 `gh` CLI，也无需手动下载压缩包或 clone：
 
 ```bash
-# 1. 直接安装当前最新正式版（v3.2.1；后续新版本可从 Releases 页替换版本号）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.2.1/dsh-tool-governance-3.2.1.tgz
+# 1. 直接安装当前最新正式版（v3.3.0；后续新版本可从 Releases 页替换版本号）
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.0/dsh-tool-governance-3.3.0.tgz
 
-# 2. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance）
+# 2. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance 与 id: auxiliary-model-tool-governance-draft）
 dsh --profile <profile> --dump-config
 ```
 
 ### 2.2 从 GitHub 标签或源码安装
 
 ```bash
-# 按发布标签安装（当前最新 v3.2.1；如需锁定到具体提交，也可将 #v3.2.1 替换为 #<commit-sha>）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.2.1
+# 按发布标签安装（当前最新 v3.3.0；如需锁定到具体提交，也可将 #v3.3.0 替换为 #<commit-sha>）
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.3.0
 ```
 
 本插件没有 `prepare` 构建脚本，git 安装不需要构建产物；若 pnpm 仍提示构建授权，按提示把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds` 后重新执行 `add`。
 
-> 2.1（HTTPS Release `.tgz` 直装）与 2.2（`github:` 标签/commit 安装）均已在隔离 `DSH_HOME`（流程同第 4 节）中实测：`add` 退出码 0、未触发 pnpm 构建授权提示、`--dump-config` 中出现 `id: tool-governance`，`remove` 后命中数回到 0。2.3 为本项目本地开发长期使用的安装方式。
+> 2.1（HTTPS Release `.tgz` 直装）与 2.2（`github:` 标签/commit 安装）均已在隔离 `DSH_HOME`（流程同第 4 节）中实测：`add` 退出码 0、未触发 pnpm 构建授权提示、`--dump-config` 中出现 `id: tool-governance` 与 `id: auxiliary-model-tool-governance-draft`，`remove` 后命中数回到 0。2.3 为本项目本地开发长期使用的安装方式。
 
 ### 2.3 本地 checkout + link（开发与隔离试装）
 
@@ -43,7 +43,7 @@ dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.2.1
 # 1. 以 link 方式安装到目标 profile（自动写入依赖与 dsh.profile.bundles）
 dsh plugin --profile <profile> add link:<repo>
 
-# 2. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance）
+# 2. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance 与 id: auxiliary-model-tool-governance-draft）
 dsh --profile <profile> --dump-config
 ```
 
@@ -54,6 +54,9 @@ dsh --profile <profile> --dump-config
     - id: tool-governance
       name: dsh-tool-governance
       config: {}
+    # DSH 0.4 起为「工具治理文案起草」提供独立模型/推理档位设置页
+    - id: auxiliary-model-tool-governance-draft
+      name: dsh-tool-governance/aux-slot
 ```
 
 安装完成后**重启目标 DSH 实例**（宿主不会热重载已加载的 ESM 插件文件），随后刷新浏览器设置页即可看到「工具治理」入口。
@@ -64,7 +67,8 @@ dsh --profile <profile> --dump-config
 2. **初始化向导与状态接口**：
    - 打开 Web 设置页 →「工具治理」，首次进入将展示可跳过的 3 步初始化向导（环境盘点 → 按 Preset 保守推荐 → 确认生效）。
    - 状态接口 `/api/plugins/tool-governance/state` 无凭据访问应返回 `401`，带凭据返回 `200` 完整 JSON 快照。
-3. **会话实测**：
+3. **独立起草设置页（DSH 0.4+）**：打开 DSH 的插件页（Plugins），应能看到「工具治理文案起草」入口，并可单独选择模型与推理档位；不修改时默认跟随辅助模型并使用最低推理档位。
+4. **会话实测**：
    - 在设置页启用 `governance` 并保存策略后，新建会话可用内置测量脚本查看工具定义字符数、首轮占用与质量侧指标（`governanceQuality`）：
      ```bash
      node scripts/measure-usage.mjs --latest

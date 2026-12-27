@@ -2,3 +2,5 @@
     - id: tool-governance
       name: dsh-tool-governance
       config: {}
+    - id: auxiliary-model-tool-governance-draft
+      name: dsh-tool-governance/aux-slot

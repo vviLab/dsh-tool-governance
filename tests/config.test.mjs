@@ -162,8 +162,16 @@ test('package exports the locale meta and icon the host Plugin Manager reads', (
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
   assert.equal(pkg.exports['./icon'], './icon.svg');
+  assert.equal(pkg.exports['./aux-slot'], './src/aux-slot.js');
   assert.equal(pkg.files.includes('locale/*.json'), true);
   assert.equal(pkg.files.includes('icon.svg'), true);
+  assert.equal(pkg.peerDependenciesMeta['@deepseek-ai/schemastery'].optional, true);
+  const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8');
+  assert.match(
+    patch,
+    /id: auxiliary-model-tool-governance-draft\n\s+name: dsh-tool-governance\/aux-slot/u,
+    'the package patch inserts the drafting task preference row',
+  );
   for (const locale of ['en', 'zh']) {
     const meta = JSON.parse(readFileSync(new URL(`../locale/${locale}.json`, import.meta.url), 'utf8')).meta;
     assert.equal(typeof meta.title, 'string');
