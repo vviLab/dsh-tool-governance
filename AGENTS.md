@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐、仅自带工具子视图统一与协议切换均按 L1 单次降档闭环）。**最新进展**：2026-12-28 发布 `v3.3.0`：新增「工具治理文案起草」独立 DSH 设置页（`auxiliary-model-tool-governance-draft` 行）可单独选择模型与推理档位；隔离 0.4.0-rc.1 实机验证官方 `bindSlot` 路径与真实模型起草请求，确认默认最低档与设置行改成 `high` 后请求分别发送 `thinking: disabled` 与 `output_config.effort: high`；409/409 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v3.2.1`–`v1.0.0` 均已发布。
+- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐、仅自带工具子视图统一与协议切换均按 L1 单次降档闭环）。**最新进展**：2026-12-28 发布 `v3.3.0`：新增「工具治理文案起草」独立 DSH 设置页（`auxiliary-model-tool-governance-draft` 行）可单独选择模型与推理档位；隔离 0.4.0-rc.1 实机验证官方 `bindSlot` 路径与真实模型起草请求，确认默认最低档与设置行改成 `high` 后请求分别发送 `thinking: disabled` 与 `output_config.effort: high`；409/409 自动化测试、`npm run check:counts` 与 `check-agent-text.py` 通过；`v3.3.0`–`v1.0.0` 均已发布。
 
 ## 长期规则与禁区
 
