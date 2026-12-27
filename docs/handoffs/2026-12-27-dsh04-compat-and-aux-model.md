@@ -1,6 +1,6 @@
 # Handoff · 2026-12-27 · DSH 0.4 兼容修复、辅助模型接入并发布 v3.2.0
 
-> 当前状态：本地实现、自动化测试、文档同步与本机 web profile 失效数据清理已完成；版本发布、Release 产物验证与本机 profile 更新见第 3 节后续记录。
+> 当前状态：已完成实现、自动化测试、文档同步、v3.2.0 发布（提交 `c9956cd`，Release `v3.2.0` 与 `.tgz` 资产已生成）、本机 web profile 更新与失效数据清理。运行中的 DSH Web 仍是旧进程，重启后加载 3.2.0 服务端代码。
 
 ## 1. 本轮实际完成
 
@@ -25,17 +25,20 @@
 - `npm test`：通过，`tests 404 / pass 404 / fail 0`（约 3.6 秒）。
 - `npm run check:counts`：通过（`tests=404 dict=649+33=682 mismatches=0`）。
 - DSH 0.4.0-rc.1 的 `evaluatePluginCompatibility` 对新 manifest 判定：`0.2.3-alpha.3`、`0.3.9`、`0.4.0-alpha.1`、`0.4.0-rc.1`、`0.4.0-rc.2`、`0.4.0`、`0.4.1` 均兼容，`0.5.0` 按 `engines.dsh` 拒绝（符合预期）。
-- 隔离 `DSH_HOME`（`.tmp/dsh04-verify-20261227/home`，DSH 0.4.0-rc.1）使用 `dsh plugin --profile tgverify add link:$(pwd)`：退出码 0，`--dump-config` 出现 `id: tool-governance`；`remove` 退出码 0，卸载后 config 中 `tool-governance` 命中数 0。link 安装时 pnpm 提示可选 peer 不会从 link 目标解析（预期，运行时走能力探测回退）。
+- 隔离 `DSH_HOME`（`.tmp/dsh04-verify-20261227/home`，DSH 0.4.0-rc.1）使用 `dsh plugin --profile tgverify add link:$(pwd)`：退出码 0，`--dump-config` 出现 `id: tool-governance`；`remove` 退出码 0，卸载后 config 中 `tool-governance` 命中数 0。link 安装时 pnpm 提示可选 peer 不会从 link 目标解析（预期，运行时走能力探测回退）。临时目录已清理。
 - 本机 profile 清理：见第 1 节实测计数；清理通过线上插件接口完成，未手工编辑文件。
-- 发布与本机更新：待执行（提交、推送、Release、`dsh plugin --profile web add` 与重启后激活核验记录将在完成后补入本文件）。
+- 发布：提交 `c9956cd` 已推送 `main`；GitHub Actions `release` 工作流（run 52133820630）成功，Release [v3.2.0](https://github.com/vviLab/dsh-tool-governance/releases/tag/v3.2.0) 已发布，资产 `dsh-tool-governance-3.2.0.tgz`（206208 字节）可下载。
+- 本机 web profile 更新：先备份 `package.json` / `pnpm-lock.yaml` 为 `.bak-before-v3.2.0-20261227`，执行 `dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.2.0/dsh-tool-governance-3.2.0.tgz` 退出码 0；`dependencies["dsh-tool-governance"]` 已变为该 Release URL，已安装包为 3.2.0、`engines.dsh` 为 `>=0.2.3-alpha.3 <0.5.0`，对 0.4.0-rc.1 / 0.4.0 / 0.4.1 兼容判定均通过；`dsh --profile web --dump-config` 命中 `id: tool-governance` 且无兼容告警。该 profile 未安装可选 peer `@deepseek-ai/dsh-auxiliary-model`，运行时走 service 能力探测回退。
+- 隔离 0.4.0-rc.1 Web 运行时核验：在隔离 `DSH_HOME` 以默认 web 模板创建 `tgverifylive` profile、`link:` 安装本仓库并启动 `dsh --profile tgverifylive --no-open --port 0` 后，通过浏览器同源会话访问：`GET /api/plugins/tool-governance/state` 返回 200、`warnings: []`（会话状态注册未报错），`GET .../summaries` 返回 `draft.enabled: true`、`draft.source: 'auxiliary'`、`provider: 'deepseek-official'`、`model: 'deepseek-flash'`，证明 0.4 辅助模型服务与 `draftPlan()` 异步解析在真实宿主生效。该隔离实例与临时目录已关闭/清理。
+- 运行中的 DSH Web（127.0.0.1:3080）未重启，以免中断当前会话；磁盘上的插件已为 3.2.0，重启 DSH Web 后生效。
 
 ## 4. 未验证项、已知限制与卡点
 
 - DSH 0.4.0 正式版尚未在本机运行，仅通过兼容判定与 0.4.0-rc.1 实机验证。
-- 辅助模型适配的官方 `bindSlot` 路径与 service 能力探测回退路径均有自动化测试覆盖；在真实 0.4 宿主上实际命中哪条路径、以及 `draft.source === 'auxiliary'` 的在线表现，待本机 profile 更新后核对（若宿主未解析可选 peer，将走 service 回退，两种路径结果等价）。
+- 隔离 0.4 实机路径命中的是 service 能力探测回退（profile 未解析可选 peer），已得到 `draft.source: 'auxiliary'`；官方 `AuxiliaryModel.bindSlot` 路径目前仅由单元测试覆盖，未在安装可选 peer 的 0.4 宿主上实机验证。
 - 任务声明 `defaultEffort: 'lowest'`，但插件起草请求仍沿用自身参数与空正文 `off` 重试，不调用宿主的 `configure()`；因此用户在全局辅助模型设置中的推理档位不会透传到插件起草。该限制已记录，后续如需透传需把配置回调接入两条起草请求。
 - 没有独立的 DSH 设置偏好行（避免旧宿主组合解析失败），用户不能为「工具治理文案起草」单独固定模型，只能修改全局辅助模型设置或在插件面板保存固定路由。
-- 依赖 workspace 外写入的部分（本机 profile 更新）需要审批；当前运行中的 DSH Web 若未热重载，需要重启后才能加载 3.2.0 代码。
+- 当前运行中的 DSH Web 尚未重启；需要重启后才能加载 3.2.0 服务端与客户端代码。
 
 ## 5. 待确认问题
 
@@ -44,5 +47,5 @@
 ## 6. 下一步（新会话从这里开始）
 
 1. 先读 `AGENTS.md`、`docs/spec.md` §2.2 / §2.4、本文件。
-2. 核对本文件第 3 节末尾的发布与本机更新记录；若为空或显示失败，检查 GitHub Actions 与 profile 安装输出。
+2. 重启 DSH Web（或在合适窗口）使 3.2.0 生效；重启后可在设置页确认工具治理面板正常，并在保存固定路由之前观察起草来源是否显示「跟随 DSH 辅助模型」。
 3. 如继续迭代，可考虑把宿主 `configure()` 的推理档位接入起草请求，或经 DSH 设置页为任务添加可编辑偏好行。
