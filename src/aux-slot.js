@@ -5,12 +5,15 @@
  * `auxiliary-model-tool-governance-draft`. DSH lists a task on the
  * auxiliary-model settings page once a row owns its settings namespace, so
  * this row gives the drafting task independent model and reasoning-effort
- * controls. The module is also loaded on older hosts: missing services are
- * ignored and the row simply has no effect there.
+ * controls. It also declares the task itself at startup: a saved or
+ * configured drafting route bypasses auxiliary route resolution, and without
+ * this declaration DSH would not list the task (or its settings page) at all.
+ * The module is also loaded on older hosts: missing services are ignored and
+ * the row simply has no effect there.
  * @module tool-governance/aux-slot
  */
 
-import { DRAFT_AUX_TASK } from './core/aux-model.js';
+import { DRAFT_AUX_SETTINGS_NS, DRAFT_AUX_TASK } from './core/aux-model.js';
 
 let z;
 try {
@@ -51,7 +54,8 @@ function readField(field) {
 }
 
 /**
- * Register this row's live preference for the lifetime of its Loader entry.
+ * Declare the drafting task and register its live preference for the lifetime
+ * of this row's Loader entry.
  * @param {object} ctx - Cordis plugin context.
  * @param {object} [config] - row configuration.
  */
@@ -65,8 +69,26 @@ export function apply(ctx, config = {}) {
     };
   };
   ctx.inject?.(['auxiliaryModel'], (child) => {
-    if (typeof child.auxiliaryModel?.registerPreference !== 'function') return;
-    child.effect(() => child.auxiliaryModel.registerPreference(DRAFT_AUX_TASK.id, read));
+    const service = child.auxiliaryModel;
+    if (service === undefined) return;
+    if (typeof service.register === 'function') {
+      child.effect(() => {
+        try {
+          const off = service.register({
+            ...DRAFT_AUX_TASK,
+            label: DRAFT_AUX_TASK.label,
+            settingsNs: DRAFT_AUX_SETTINGS_NS,
+          });
+          return typeof off === 'function' ? off : undefined;
+        } catch {
+          // A conflicting declaration is handled by the drafting route; keep
+          // the row loadable so the host still starts.
+          return undefined;
+        }
+      });
+    }
+    if (typeof service.registerPreference !== 'function') return;
+    child.effect(() => service.registerPreference(DRAFT_AUX_TASK.id, read));
   });
   ctx.inject?.(['settings'], (child) => {
     if (typeof child.settings?.configure !== 'function') return;

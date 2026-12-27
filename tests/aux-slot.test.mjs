@@ -75,6 +75,47 @@ test('accepts plain config values and omits empty preferences', () => {
   assert.deepEqual(registered.read(), { model: 'primary' });
 });
 
+test('declares the drafting task at startup even before any route resolution', () => {
+  let registered;
+  let declaredDisposed = 0;
+  const ctx = fakeCtx({
+    auxiliaryModel: {
+      register(task) {
+        registered = task;
+        return () => {
+          declaredDisposed += 1;
+        };
+      },
+      registerPreference() {
+        return () => {};
+      },
+    },
+  });
+  apply(ctx, {});
+  assert.deepEqual(registered, {
+    id: 'tool-governance-draft',
+    label: { zh: '工具治理文案起草', en: 'Tool governance drafting' },
+    defaultModel: 'auxiliary',
+    defaultEffort: 'lowest',
+    settingsNs: 'auxiliary-model-tool-governance-draft',
+  });
+  assert.equal(typeof ctx.effects[0], 'function');
+  ctx.effects[0]();
+  assert.equal(declaredDisposed, 1);
+  // A stale conflicting declaration must not crash the settings row.
+  const conflicting = fakeCtx({
+    auxiliaryModel: {
+      register() {
+        throw new Error('AUXILIARY_TASK_CONFLICT');
+      },
+      registerPreference() {
+        return () => {};
+      },
+    },
+  });
+  assert.doesNotThrow(() => apply(conflicting, {}));
+});
+
 test('ignores missing or partial host services without failing', () => {
   const ctx = {
     fiber: { id: 'row-fiber' },

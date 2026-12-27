@@ -43,10 +43,10 @@ Replace `web` with your target profile name if different:
 
 ```bash
 # Recommended: install the release tarball (fast, pinned version)
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.0/dsh-tool-governance-3.3.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.1/dsh-tool-governance-3.3.1.tgz
 
 # Or install directly from a GitHub tag
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.3.0
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.3.1
 ```
 
 ### 2. Restart DSH and verify
@@ -77,7 +77,7 @@ Everything is configured in the graphical Settings UI—no manual JSON editing r
 
 ### Unified Settings Panel
 
-- **Consistent Management & AI Drafting**: Searchable, collapsible cluster tables with bulk cluster toggles across views, plus a one-line summary under each tool name (hover for the full summary and original description); one-click AI batch drafting for slim descriptions and catalog summaries (English recommended by default, switchable to source language or Chinese). When you have not picked a model explicitly, DSH 0.4+ follows DSH's auxiliary model setting; older DSH versions fall back to the profile default model. On DSH 0.4+, you can also open **Tool governance drafting** under DSH **Plugins** to choose this task's own model and reasoning level (lowest by default).
+- **Consistent Management & AI Drafting**: Searchable, collapsible cluster tables with bulk cluster toggles across views, plus a one-line summary under each tool name (hover for the full summary and original description); one-click AI batch drafting for slim descriptions and catalog summaries (English recommended by default, switchable to source language or Chinese). When you have not picked a model explicitly, DSH 0.4+ follows DSH's auxiliary model setting; older DSH versions fall back to the profile default model. On DSH 0.4+, you can also open **Tool governance drafting** under DSH **Plugins** to choose this task's own model and reasoning level (lowest by default). If you have saved a fixed drafting route in this plugin's panel, that saved route still takes precedence; reset the panel route to follow the auxiliary model to use the dedicated settings page.
 - **Unified Savings Analytics**: Policy and Statistics views share the same estimated token basis (**Net saving** and **With catalog**), list the Top 10 heaviest tools, and show a gentle reminder when resident tools exceed 20.
 - **Zero-Friction Integration**: Follows DSH's language (English / Chinese) and light/dark theme, adapts to narrow panes and keyboard navigation, ships with zero external runtime dependencies, never patches DSH source, and degrades safely if a config file is damaged.
 
@@ -97,7 +97,7 @@ Unlike per-turn dynamic tool filtering that repeatedly busts prompt caches, this
 
 ```bash
 # Upgrade: replace the version with the latest Release tag, re-run add, and restart DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.0/dsh-tool-governance-3.3.0.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.1/dsh-tool-governance-3.3.1.tgz
 
 # Uninstall: remove the plugin and restart DSH to restore defaults
 dsh plugin --profile web remove dsh-tool-governance
