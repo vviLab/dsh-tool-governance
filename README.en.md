@@ -1,6 +1,6 @@
 # dsh-tool-governance
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 [![release](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml/badge.svg)](https://github.com/vviLab/dsh-tool-governance/actions/workflows/release.yml)
 ![node](https://img.shields.io/badge/node-%3E%3D22.15.0-brightgreen)
 ![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--alpha.3%20%3C0.5.0-blue)
@@ -124,4 +124,4 @@ For isolated trial installs and full cleanup, see [docs/install-and-rollback.md]
 - [docs/design.md](docs/design.md) · [docs/spec.md](docs/spec.md) — Architecture, internals, and specification
 - [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) — Local development, testing, and release workflow
 
-Bug reports and feature requests are welcome in [Issues](https://github.com/vviLab/dsh-tool-governance/issues). Licensed under the [MITNC-1.0](LICENSE) source-available license.
+Bug reports and feature requests are welcome in [Issues](https://github.com/vviLab/dsh-tool-governance/issues). Licensed under the [MITNC-1.1](LICENSE) source-available license.
