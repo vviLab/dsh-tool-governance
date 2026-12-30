@@ -6,7 +6,7 @@
 
 - **做什么**：为 DeepSeek Harness（DSH）提供按 Agent Preset 隔离的工具定义治理插件——支持 `passthrough`（直通）、`governance`（完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽四态 + 静态分簇目录 + `tg_load_tools` 按需解锁 + 原生作用域近层遮蔽）与 `preset-only`（仅保留预设自带工具与白名单），统一覆盖 native 与 PTC 两种工具模式，并提供零构建 Web 设置页。
 - **不做什么**：不修改 DSH 上游包源码；不接管上下文压缩职责；不引入需要独立 `node_modules` 的运行时外部依赖。
-- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐、仅自带工具子视图统一与协议切换均按 L1 单次降档闭环）。**最新进展**：2026-12-30 本地完成 `v3.4.0` 独立审计全量修复落盘与零历史独立 Review 复核闭环（尚未提交推送）：补齐 D1 已提交会话可见性/目录/静态段/装载器冻结与恢复钉住、Host 运行时拆分为 `src/runtime/*` 与 `src/core/fs-store.js`、修复 `agent/created` 竞态与初始化后配置损坏 fail-closed、HTTP 写串行加锁与损坏文件 `409` 保护（含 `clean-stale`）、AI 起草并发限流 `429` 与断连中止、zstd 帧流式扫描与 RFC 8878 截断检测、面板 StrictMode `alive` 复位/部分保存保留策略草稿与非嵌套键盘按钮、脚本/CI 加固、客户端假 React 运行时修复并补齐全量回归测试；447/447 自动化测试、`npm run check:counts` 与 `npm pack --dry-run` 通过；`v3.3.1`–`v1.0.0` 已发布。
+- **当前档位**：L2 标准道（口径统一/ UI 收口、提示/使用率修复、热重载防僵尸/解锁可见性修复、目录待保存缺口补齐、仅自带工具子视图统一与协议切换均按 L1 单次降档闭环）。**最新进展**：2026-12-30 发布 `v3.4.0`（GitHub Release `v3.4.0`，标签指向 `c61a5de`，资产 `dsh-tool-governance-3.4.0.tgz`）：完成独立审计全量修复与零历史独立 Review 闭环（D1 已提交会话冻结、Host 运行时拆分为 `src/runtime/*` 与 `src/core/fs-store.js`、`agent/created` 竞态与运行期损坏 fail-closed、写盘串行锁与损坏文件 `409`、AI 起草限流/断连中止、zstd 帧截断检测、面板 StrictMode/无障碍修复），并在隔离 `DSH_HOME` 上用真实 DSH 0.4.0-rc.2 与浏览器完成实机验收和独立复核；首次发布运行因 CI 非 TTY 的 TAP 汇总下 `check:counts` 解析失败，修复为兼容 spec/TAP 后由第二次运行成功发布；447/447 自动化测试、`npm run check:counts`、`npm pack --dry-run` 与 CI `verify`/`release` 均通过；`v3.3.1`–`v1.0.0` 已发布。
 
 ## 长期规则与禁区
 
@@ -49,10 +49,10 @@ npm run measure -- --latest
 dsh plugin --profile <profile> add link:$(pwd)
 dsh --profile <profile> --dump-config
 
-# 从 Release 产物直接安装（纯 dsh 命令；v3.4.0 本地待发版，该安装路径已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
+# 从 Release 产物直接安装（纯 dsh 命令；该安装路径已在隔离 DSH_HOME 实测：add / remove 退出码 0，无构建授权提示）
 dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.4.0/dsh-tool-governance-3.4.0.tgz
 
-# 从 GitHub 标签或指定 commit 安装（v3.4.0 本地待发版，该安装路径已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
+# 从 GitHub 标签或指定 commit 安装（该安装路径已在隔离 DSH_HOME 实测；本包无 prepare 脚本）
 dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.4.0
 
 # 自动 Release 触发规则与门禁见 `.github/workflows/release.yml`；本地 link: 之外的安装补充说明见 `CONTRIBUTING.md`。

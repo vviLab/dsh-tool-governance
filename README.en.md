@@ -113,6 +113,7 @@ For isolated trial installs and full cleanup, see [docs/install-and-rollback.md]
 - **Estimated tokens are for relative comparison**: Panel numbers use an approximate rule (~0.3 tok/char English, ~0.6 tok/char Chinese); actual billing follows model-reported usage.
 - **Safe coexistence with managed tools**: Third-party self-managed preset tools (badged *Preset-managed*, e.g. Claude Code) and DSH native MCP loaders are automatically exempted.
 - **Dedicated drafting settings need DSH 0.4**: The **Tool governance drafting** entry appears under DSH **Plugins** only on DSH 0.4+; older DSH versions keep the panel route, plugin config, or profile default model.
+- **If the config file is damaged**: When DSH starts with a damaged or unreadable config file, tool governance falls back to its uninitialized state (no tool trimming, no catalog injection). Fix or restore the file and restart to recover. If damage is detected while DSH is running, the last valid policy stays in effect and the damaged file is not silently overwritten.
 - **Experimental SQLite session store**: If enabled manually in DSH, the wizard's history scan currently reads default JSONL logs only; runtime tool governance is unaffected.
 
 ---
