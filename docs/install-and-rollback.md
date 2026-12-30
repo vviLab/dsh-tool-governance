@@ -17,8 +17,8 @@
 每次发布都会在 GitHub Releases 附上 `dsh-tool-governance-<version>.tgz`。`dsh plugin` 底层直接转发给 `pnpm`，支持通过 HTTPS 链接直装，无需安装 `gh` CLI，也无需手动下载压缩包或 clone：
 
 ```bash
-# 1. 直接安装当前最新正式版（v3.3.1；后续新版本可从 Releases 页替换版本号）
-dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.1/dsh-tool-governance-3.3.1.tgz
+# 1. 直接安装当前最新正式版（v3.4.0；后续新版本可从 Releases 页替换版本号）
+dsh plugin --profile <profile> add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.4.0/dsh-tool-governance-3.4.0.tgz
 
 # 2. 确认插件条目已进入组合配置（输出中应包含 id: tool-governance 与 id: auxiliary-model-tool-governance-draft）
 dsh --profile <profile> --dump-config
@@ -27,8 +27,8 @@ dsh --profile <profile> --dump-config
 ### 2.2 从 GitHub 标签或源码安装
 
 ```bash
-# 按发布标签安装（当前最新 v3.3.1；如需锁定到具体提交，也可将 #v3.3.1 替换为 #<commit-sha>）
-dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.3.1
+# 按发布标签安装（当前最新 v3.4.0；如需锁定到具体提交，也可将 #v3.4.0 替换为 #<commit-sha>）
+dsh plugin --profile <profile> add github:vviLab/dsh-tool-governance#v3.4.0
 ```
 
 本插件没有 `prepare` 构建脚本，git 安装不需要构建产物；若 pnpm 仍提示构建授权，按提示把 `dsh-tool-governance` 加入该 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds` 后重新执行 `add`。
@@ -105,17 +105,19 @@ dsh --profile tgclean --dump-config | grep -c tool-governance   # 应为 0
    ```bash
    dsh plugin --profile <profile> remove dsh-tool-governance
    ```
-   （若是手工修改 `cordis.patch.yml`，同步删除其中的 `tool-governance` 条目。）
+   （若是手工修改 `cordis.patch.yml`，同步删除其中的 `tool-governance` 与 `auxiliary-model-tool-governance-draft` 两条目。）
 2. 按需清理配置文件（卸载插件不会自动删除用户配置）：
    - `~/.dsh/profiles/<profile>/tool-governance.json`（及 `.bak` 备份）
    - `~/.dsh/profiles/<profile>/tool-governance-state.json`
    - `~/.dsh/profiles/<profile>/tool-governance-summaries.json`
+   - `~/.dsh/profiles/<profile>/tool-governance-slim.json`
    - `~/.dsh/profiles/<profile>/tool-governance-draft.json`
 3. 重启 DSH 实例，确认设置页入口消失且新会话恢复安装前工具集。
 
 ## 6. 注意事项
 
 - **策略备份**：每次保存策略或清理失效 Preset 前，插件会自动将旧文件备份为同目录 `tool-governance.json.bak`（单份覆盖，原子复制）；如需回退，先停止宿主再还原该文件。
-- **运行中配置损坏**：宿主运行期间若 `tool-governance.json` 被外部改坏、失去读权限或 `schemaVersion` 高于插件支持版本，插件保持**已生效的策略与掩码**不变（不会放开为直通），并在状态页显示告警；修复或还原文件后自动重新采纳。冷启动时遇到同样情况则按零干预（直通）启动且不覆写原文件。
+- **运行中配置损坏与 `409` 防覆写**：宿主运行期间若 `tool-governance.json` 被外部改坏、失去读权限或 `schemaVersion` 高于插件支持版本，插件保持**已生效的策略与掩码**不变（不会放开为直通），并在状态页显示告警；`POST /presets/:id/clean-stale` 遇损坏或更高版本策略文件返回 `409` 拒绝覆写，修复或还原文件后自动重新采纳（冷启动时则按零干预直通启动且不覆写原文件）。摘要、精简描述与起草偏好三个副配置文件在损坏、不可读或版本过高时同样降级为空并由写接口返回 `409`，不会静默覆盖原文件。
+- **进行中会话的冻结边界**：会话首次进入真实模型步或系统提示装配后，当前可见工具、目录与已提交的 `tg_load_tools` 会在本场会话内冻结；中途收紧策略（如将常驻改为按需/禁用或切为直通/仅自带工具）不会撤回进行中旧会话的可见工具，新策略自动对新建或尚未开场的会话生效。
 - **PTC 预设限制**：PTC 预设无法枚举预设自带的程序绑定，因此不支持「仅保留预设自带（`preset-only`）」模式：界面与向导禁止选择该模式；若策略文件被手工写成 `preset-only`，运行期降级为不裁剪并在 `/state` 的 `warnings` 中告警。
 - **上游 API 演进**：DSH 处于 alpha 阶段，升级 DSH 后建议重新确认插件状态页无降级告警。

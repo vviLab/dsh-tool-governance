@@ -179,6 +179,7 @@ async function renderPanel(stateData, steps = [], summariesData = {}, requests =
   const hooks = [];
   const deps = new Map();
   const memos = new Map();
+  const cleanups = new Map();
   const effects = [];
   let mounted = false;
   let cursor = 0;
@@ -204,20 +205,23 @@ async function renderPanel(stateData, steps = [], summariesData = {}, requests =
     useEffect(fn, list) {
       const index = cursor++;
       const previous = deps.get(index);
-      const changed = previous === undefined || list === undefined || list.length === 0
+      const changed = previous === undefined
+        || list === undefined
+        || list.length !== previous.length
         || list.some((item, position) => !Object.is(item, previous[position]));
       if (changed) {
-        deps.set(index, list ?? []);
-        effects.push(fn);
+        deps.set(index, list === undefined ? undefined : [...list]);
+        effects.push({ index, fn });
       }
     },
     useMemo(fn, list) {
       const index = cursor++;
       const previous = memos.get(index);
       if (previous === undefined || list === undefined
+        || list.length !== previous.list.length
         || list.some((item, position) => !Object.is(item, previous.list[position]))) {
         const value = fn();
-        memos.set(index, { list: list ?? [], value });
+        memos.set(index, { list: list === undefined ? [] : [...list], value });
         return value;
       }
       return previous.value;
@@ -257,7 +261,15 @@ async function renderPanel(stateData, steps = [], summariesData = {}, requests =
     element = Component(panelProps);
     mounted = true;
     // Effects queued by this render run after it, like React's commit phase.
-    for (const effect of effects.splice(0)) effect();
+    for (const { index, fn } of effects.splice(0)) {
+      const prevCleanup = cleanups.get(index);
+      if (typeof prevCleanup === 'function') {
+        cleanups.delete(index);
+        prevCleanup();
+      }
+      const cleanup = fn();
+      if (typeof cleanup === 'function') cleanups.set(index, cleanup);
+    }
     // Let the mocked `/state` promise settle before deciding to stop.
     await new Promise(resolve => setTimeout(resolve, 0));
     // A step may return the promise of an async handler so the render loop
@@ -1011,7 +1023,7 @@ test('the scope bar uses compact-b single-row layout and keeps the tooltip hint'
   assert.match(css, /\.dsh-tg-scope-inline\{[^}]*flex-wrap:nowrap/)
   assert.match(css, /\.dsh-tg-scope-inline-right\{[^}]*flex-shrink:0/)
   assert.match(css, /\.dsh-tg-ghost-select\.is-preset\{[^}]*flex:0 1 auto/)
-  assert.match(css, /\.dsh-tg-scope-hint\{[^}]*display:flex/)
+  assert.match(css, /\.dsh-tg-info-pop\{[^}]*visibility:hidden/)
 
   // A stale preset cannot be configured, so it hides the toggle chip and selectors.
   const stale = v3State()
@@ -2017,21 +2029,24 @@ async function renderStudio(summariesData, rows) {
     useEffect(fn, list) {
       const index = cursor++;
       const previous = deps.get(index);
-      const changed = previous === undefined || list === undefined || list.length === 0
+      const changed = previous === undefined
+        || list === undefined
+        || list.length !== previous.length
         || list.some((item, position) => !Object.is(item, previous[position]));
       if (changed) {
-        deps.set(index, list ?? []);
-        effects.push(fn);
+        deps.set(index, list === undefined ? undefined : [...list]);
+        effects.push({ index, fn });
       }
     },
     useMemo(fn, list) {
       const index = cursor++;
       const previous = memos.get(index);
-      const changed = previous === undefined || list === undefined || list.length === 0
-        || list.some((item, position) => !Object.is(item, previous[position]));
+      const changed = previous === undefined || list === undefined
+        || list.length !== previous.list.length
+        || list.some((item, position) => !Object.is(item, previous.list[position]));
       if (!changed) return previous.value;
       const value = fn();
-      memos.set(index, { value, list });
+      memos.set(index, { value, list: list === undefined ? [] : [...list] });
       return value;
     },
     useCallback(fn, list) {
@@ -2060,7 +2075,7 @@ async function renderStudio(summariesData, rows) {
       actionsRef: { current: null },
     });
     mounted = true;
-    for (const effect of effects.splice(0)) effect();
+    for (const { fn } of effects.splice(0)) fn();
     await new Promise(resolve => setTimeout(resolve, 0));
     if (!dirty) break;
     dirty = false;
@@ -3288,9 +3303,10 @@ test('summary editor groups deferred tools by cluster, edits cluster hints for m
       const index = cursor++;
       const previous = deps.get(index);
       const changed = previous === undefined || list === undefined
-        || (list.length > 0 && list.some((item, position) => !Object.is(item, previous[position])));
+        || list.length !== previous.length
+        || list.some((item, position) => !Object.is(item, previous[position]));
       if (changed) {
-        deps.set(index, list ?? []);
+        deps.set(index, list === undefined ? undefined : [...list]);
         effects.push(fn);
       }
     },
@@ -4899,7 +4915,7 @@ test('E4: the more menu trap returns focus to its trigger and remains reachable 
   assert.ok(source.includes("'aria-controls': 'dsh-tg-more-menu'"));
   assert.ok(source.includes("role: 'menu', id: 'dsh-tg-more-menu'"));
   // Escape closes the menu and restores focus instead of orphaning it.
-  const escapeBlock = /event\.key === 'Escape'[\s\S]{0,400}?\}/.exec(source);
+  const escapeBlock = /getElementById\('dsh-tg-more-menu'\)[\s\S]{0,1000}?event\.key === 'Escape'[\s\S]{0,400}?\}/.exec(source);
   assert.ok(escapeBlock !== null);
   assert.ok(escapeBlock[0].includes("getElementById('dsh-tg-more-btn')"), 'Escape returns focus to the trigger');
   // The items are real menu items, and disabled ones are skipped by the walker.
@@ -6601,4 +6617,448 @@ test('toolSourceLabel and toolDescriptionTip append source origin across plugin,
     { text: 'Same text', isOverride: false },
   );
   assert.equal(sameDescWithSource, 'Same text\n\n来源：全局');
+});
+
+test('H-09: Panel and SummaryStudio survive React StrictMode mount -> cleanup -> remount with alive reset', async () => {
+  const stateData = v3State();
+  const entry = loadClient({
+    fetch: async url => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const target = String(url);
+      const body = target.endsWith('/state')
+        ? stateData
+        : target.endsWith('/summaries')
+          ? { entries: { read_pdf: 'StrictMode summary' }, clusters: {}, draft: { enabled: false, reason: 'none' } }
+          : {};
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+    },
+  });
+
+  // Mini React harness that performs a StrictMode mount -> cleanup -> remount cycle on mount effects.
+  function runStrict(ComponentFactory) {
+    const hooks = [];
+    const deps = new Map();
+    const memos = new Map();
+    const cleanups = new Map();
+    const effects = [];
+    let mounted = false;
+    let strictCycled = false;
+    let cursor = 0;
+    let dirty = false;
+
+    const React = {
+      Fragment: 'fragment',
+      createElement(type, props, ...children) {
+        return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } };
+      },
+      useState(initial) {
+        const index = cursor++;
+        if (!mounted) hooks[index] = { value: typeof initial === 'function' ? initial() : initial };
+        const slot = hooks[index];
+        return [slot.value, next => {
+          const value = typeof next === 'function' ? next(slot.value) : next;
+          if (!Object.is(value, slot.value)) { slot.value = value; dirty = true; }
+        }];
+      },
+      useEffect(fn, list) {
+        const index = cursor++;
+        const previous = deps.get(index);
+        const changed = previous === undefined || list === undefined
+          || list.length !== previous.length
+          || list.some((item, position) => !Object.is(item, previous[position]));
+        if (changed) {
+          deps.set(index, list === undefined ? undefined : [...list]);
+          effects.push({ index, fn });
+        }
+      },
+      useMemo(fn, list) {
+        const index = cursor++;
+        const previous = memos.get(index);
+        if (previous === undefined || list === undefined
+          || list.length !== previous.list.length
+          || list.some((item, position) => !Object.is(item, previous.list[position]))) {
+          const value = fn();
+          memos.set(index, { list: list === undefined ? [] : [...list], value });
+          return value;
+        }
+        return previous.value;
+      },
+      useCallback(fn, list) { return React.useMemo(() => fn, list); },
+      useRef(initial) {
+        const index = cursor++;
+        if (!mounted) hooks[index] = { current: initial };
+        return hooks[index];
+      },
+    };
+
+    const exported = entry.factory(() => React);
+    const { render } = ComponentFactory(exported);
+    return (async () => {
+      let el;
+      for (let round = 0; round < 12; round += 1) {
+        cursor = 0;
+        el = render();
+        mounted = true;
+        for (const { index, fn } of effects.splice(0)) {
+          const prev = cleanups.get(index);
+          if (typeof prev === 'function') prev();
+          const cleanup = fn();
+          if (typeof cleanup === 'function') cleanups.set(index, cleanup);
+          // Simulate StrictMode double-effect on initial mount: cleanup() then fn() again!
+          if (!strictCycled) {
+            if (typeof cleanup === 'function') cleanup();
+            const cleanup2 = fn();
+            if (typeof cleanup2 === 'function') cleanups.set(index, cleanup2);
+          }
+        }
+        strictCycled = true;
+        await new Promise(resolve => setTimeout(resolve, 10));
+        if (!dirty) break;
+        dirty = false;
+      }
+      return el;
+    })();
+  }
+
+  const panelTree = await runStrict(exported => {
+    let PanelComp;
+    exported.apply({
+      slots: { inject(_n, cb) { cb(); }, register(_o, comp) { PanelComp = comp; return () => {}; } },
+      get: () => undefined,
+      effect: fn => fn(),
+    });
+    return { render: () => PanelComp({}) };
+  });
+  assert.ok(!textOf(panelTree).includes('正在读取工具治理状态…'), 'Panel must settle past loading under StrictMode double-mount');
+
+  const dirtySignals = [];
+  const studioTree = await runStrict(exported => ({
+    render: () => exported.__test.SummaryStudio({
+      preset: stateData.presets[0],
+      rows: stateData.presets[0].rows,
+      catalog: stateData.presets[0].catalog,
+      onDirtyChange: val => dirtySignals.push(val),
+      onSaved: () => {},
+      actionsRef: { current: null },
+    }),
+  }));
+  assert.ok(textOf(studioTree).includes('StrictMode summary'), 'SummaryStudio must settle past loading under StrictMode double-mount');
+  assert.ok(dirtySignals.length >= 1, 'SummaryStudio reports dirty only once ready');
+});
+
+test('H-08 / H-10 / M-02: floating bar saves policy while on clean summary tab, saves slim drafts directly, avoids nested buttons, and anchors negative slim savings', async () => {
+  // 1. Dirty policy while viewing clean Summary tab targets policy save (not no-op summary save).
+  const reqs1 = [];
+  const state1 = v3State();
+  const tree1 = await renderPanel(state1, [
+    tree => {
+      const seg = collect(tree, node => typeof node.type === 'function' && node.props?.ariaLabel === 'bash 策略')[0];
+      if (!seg) return false;
+      seg.props.onChange('deferred');
+      return true;
+    },
+    tree => {
+      const sumTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('按需目录'))[0];
+      if (!sumTab) return false;
+      sumTab.props.onClick();
+      return true;
+    },
+    async tree => {
+      const bar = collect(tree, node => node.props?.className === 'dsh-tg-float-bar')[0];
+      if (!bar) return false;
+      assert.ok(textOf(bar).includes('策略未保存'), 'bar must reflect policy dirty state even while on clean summary tab');
+      const saveBtn = collect(bar, node => node.type === 'button' && textOf(node) === '保存')[0];
+      assert.ok(saveBtn !== undefined, 'save button must target policy, not summary');
+      await saveBtn.props.onClick();
+      return true;
+    },
+  ], {}, reqs1);
+  assert.ok(reqs1.some(r => r.method === 'PUT' && r.url.endsWith('/presets/standard')), 'floating bar Save must PUT /presets/standard');
+  assert.ok(tree1 !== undefined);
+
+  // 2. Slim-only draft (policy clean) saves via PUT /slim-descriptions from floating bar and slim row has no nested <button> inside role="button".
+  const reqs2 = [];
+  const state2 = v3State();
+  state2.presets[0].rows[0] = {
+    ...state2.presets[0].rows[0],
+    state: 'slim',
+    slimEligible: true,
+    slimStatus: 'ready',
+    description: 'Long description '.repeat(60),
+    descriptionChars: 1020,
+    slimSavedChars: 980,
+  };
+  state2.slim = { maxLength: 400, minLength: 80, maxAllowedLength: 1200, entries: { bash: { description: 'Short saved slim.' } } };
+  await renderPanel(state2, [
+    tree => {
+      const slimTab = collect(tree, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+      if (!slimTab) return false;
+      slimTab.props.onClick();
+      return true;
+    },
+    tree => {
+      const slimPane = collect(tree, node => node.props?.['data-pane'] === 'slim')[0];
+      const row = collect(slimPane, node => node.props?.['data-slim-row'] === 'bash')[0];
+      const roleBtn = collect(row, node => node.props?.role === 'button')[0];
+      assert.ok(roleBtn !== undefined);
+      const nestedButtons = collect(roleBtn, node => node.type === 'button');
+      assert.equal(nestedButtons.length, 0, 'role="button" row toggle must never wrap nested <button> elements');
+      roleBtn.props.onKeyDown({ key: 'Enter', preventDefault() {} });
+      return true;
+    },
+    tree => {
+      const area = collect(tree, node => node.type === 'textarea' && node.props?.['aria-label'] === 'bash 精简描述')[0];
+      if (!area) return false;
+      area.props.onChange({ target: { value: 'Updated slim copy.' } });
+      return true;
+    },
+    async tree => {
+      const bar = collect(tree, node => node.props?.className === 'dsh-tg-float-bar')[0];
+      if (!bar) return false;
+      assert.ok(textOf(bar).includes('精简草稿未保存'));
+      const saveBtn = collect(bar, node => node.type === 'button' && textOf(node) === '保存')[0];
+      await saveBtn.props.onClick();
+      return true;
+    },
+  ], {}, reqs2);
+  assert.ok(reqs2.some(r => r.method === 'PUT' && r.url.endsWith('/slim-descriptions')), 'floating bar Save must persist unsaved slim drafts');
+
+  // 3. Negative slim token savings must not inflate presetStats.totalTokens denominator.
+  const { presetStats } = loadClient().factory(() => ({ createElement() {}, useState() {}, useEffect() {}, useMemo: fn => fn() })).__test;
+  const negStats = presetStats({
+    mode: 'governance',
+    rows: [
+      { name: 't1', chars: 100, tokens: 30, state: 'slim', slimStatus: 'ready', slimSavedChars: 10, slimSavedTokens: -20, stale: false, upstream: false },
+    ],
+    catalog: { chars: 0, tokens: 0 },
+  });
+  assert.equal(negStats.totalTokens, 30, 'totalTokens must remain anchored to raw governed tokens');
+
+  // 4. Diagnostics excludes conflictLoader tools from heavy recommendations.
+  const conflictState = v3State();
+  conflictState.presets[0].rows.push({
+    name: 'other_loader',
+    chars: 2400,
+    tokens: 720,
+    state: 'resident',
+    conflictLoader: true,
+    rate: 0,
+    stale: false,
+    upstream: false,
+    exempt: false,
+    reserved: false,
+  });
+  const statsTree = await renderPanel(conflictState, [
+    tree => {
+      const tab = collect(tree, node => node.props?.['data-top-tab'] === 'stats')[0];
+      if (!tab) return false;
+      tab.props.onClick();
+      return true;
+    },
+    tree => {
+      const sel = collect(tree, node => node.type === 'select' && node.props?.['aria-label'] === '选择统计分析的 Agent 预设')[0];
+      if (!sel) return false;
+      sel.props.onChange({ target: { value: 'standard' } });
+      return true;
+    },
+  ]);
+  assert.equal(
+    collect(statsTree, node => node.type === 'button' && textOf(node) === '切为按需' && textOf(statsTree).includes('other_loader ·')).length,
+    0,
+    'conflictLoader tools must be excluded from heavy diagnostic recommendations',
+  );
+});
+
+test('Panel surfaces HTTP error codes (401/409/500) and network errors cleanly in MessageBar', async () => {
+  for (const scenario of [
+    { label: '401', fn: async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ error: 'unauthorized' }) }), match: /unauthorized/ },
+    { label: '409', fn: async () => ({ ok: false, status: 409, text: async () => JSON.stringify({ error: 'corrupt store' }) }), match: /corrupt store/ },
+    { label: '500', fn: async () => ({ ok: false, status: 500, text: async () => 'Internal Server Error' }), match: /HTTP 500/ },
+    { label: 'network', fn: async () => { throw new Error('ECONNREFUSED'); }, match: /ECONNREFUSED/ },
+  ]) {
+    const entry = loadClient({ fetch: scenario.fn });
+    const hooks = [];
+    const deps = new Map();
+    const memos = new Map();
+    const effects = [];
+    let mounted = false;
+    let cursor = 0;
+    let dirty = false;
+    const React = {
+      Fragment: 'fragment',
+      createElement(type, props, ...children) { return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } }; },
+      useState(init) {
+        const i = cursor++;
+        if (!mounted) hooks[i] = { value: typeof init === 'function' ? init() : init };
+        const slot = hooks[i];
+        return [slot.value, next => { const v = typeof next === 'function' ? next(slot.value) : next; if (!Object.is(v, slot.value)) { slot.value = v; dirty = true; } }];
+      },
+      useEffect(fn, list) {
+        const i = cursor++;
+        const prev = deps.get(i);
+        if (prev === undefined || list === undefined || list.length !== prev.length || list.some((x, k) => !Object.is(x, prev[k]))) {
+          deps.set(i, list === undefined ? undefined : [...list]);
+          effects.push(fn);
+        }
+      },
+      useMemo(fn, list) {
+        const i = cursor++;
+        const prev = memos.get(i);
+        if (prev === undefined || list === undefined || list.length !== prev.list.length || list.some((x, k) => !Object.is(x, prev.list[k]))) {
+          const val = fn();
+          memos.set(i, { list: list === undefined ? [] : [...list], value: val });
+          return val;
+        }
+        return prev.value;
+      },
+      useCallback(fn, list) { return React.useMemo(() => fn, list); },
+      useRef(init) { const i = cursor++; if (!mounted) hooks[i] = { current: init }; return hooks[i]; },
+    };
+    let Comp;
+    const exp = entry.factory(() => React);
+    exp.apply({
+      slots: { inject(_n, cb) { cb(); }, register(_o, c) { Comp = c; return () => {}; } },
+      get: () => undefined,
+      effect: fn => fn(),
+    });
+    let el;
+    for (let r = 0; r < 6; r += 1) {
+      cursor = 0;
+      el = Comp({});
+      mounted = true;
+      for (const fn of effects.splice(0)) fn();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!dirty) break;
+      dirty = false;
+    }
+    const alert = collect(el, node => node.props?.role === 'alert')[0];
+    assert.ok(alert !== undefined, `scenario ${scenario.label} must render error alert`);
+    assert.match(textOf(alert), scenario.match, `scenario ${scenario.label} error message`);
+  }
+});
+
+test('Review #4: Panel.save() preserves unsaved policy draft when PUT /slim-descriptions succeeds and PUT /presets/:id fails', async () => {
+  const initialState = v3State();
+  initialState.presets[0].rows[0] = {
+    ...initialState.presets[0].rows[0],
+    state: 'slim',
+    slimEligible: true,
+    slimStatus: 'ready',
+    description: 'Long description '.repeat(60),
+    descriptionChars: 1020,
+    slimSavedChars: 980,
+  };
+  initialState.slim = { maxLength: 400, minLength: 80, maxAllowedLength: 1200, entries: { bash: { description: 'Short saved slim.' } } };
+
+  const seen = [];
+  const stateRef = { current: structuredClone(initialState) };
+  const entry = loadClient({
+    fetch: async (url, init = {}) => {
+      const method = init.method ?? 'GET';
+      seen.push({ method, url });
+      if (method === 'PUT' && url.endsWith('/slim-descriptions')) {
+        stateRef.current.slim.entries.bash = { description: 'Updated slim copy.' };
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      if (method === 'PUT' && url.includes('/presets/standard')) {
+        return { ok: false, status: 500, text: async () => JSON.stringify({ error: 'policy disk error' }) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify(stateRef.current) };
+    },
+  });
+
+  const hooks = [];
+  const deps = new Map();
+  const memos = new Map();
+  const effects = [];
+  let mounted = false;
+  let cursor = 0;
+  let dirty = false;
+  const React = {
+    Fragment: 'fragment',
+    createElement(type, props, ...children) { return { type, props: { ...(props ?? {}), children: children.flat(Infinity) } }; },
+    useState(init) {
+      const i = cursor++;
+      if (!mounted) hooks[i] = { value: typeof init === 'function' ? init() : init };
+      const slot = hooks[i];
+      return [slot.value, next => { const v = typeof next === 'function' ? next(slot.value) : next; if (!Object.is(v, slot.value)) { slot.value = v; dirty = true; } }];
+    },
+    useEffect(fn, list) {
+      const i = cursor++;
+      const prev = deps.get(i);
+      if (prev === undefined || list === undefined || list.length !== prev.length || list.some((x, k) => !Object.is(x, prev[k]))) {
+        deps.set(i, list === undefined ? undefined : [...list]);
+        effects.push(fn);
+      }
+    },
+    useMemo(fn, list) {
+      const i = cursor++;
+      const prev = memos.get(i);
+      if (prev === undefined || list === undefined || list.length !== prev.list.length || list.some((x, k) => !Object.is(x, prev.list[k]))) {
+        const val = fn();
+        memos.set(i, { list: list === undefined ? [] : [...list], value: val });
+        return val;
+      }
+      return prev.value;
+    },
+    useCallback(fn, list) { return React.useMemo(() => fn, list); },
+    useRef(init) { const i = cursor++; if (!mounted) hooks[i] = { current: init }; return hooks[i]; },
+  };
+
+  let Comp;
+  entry.factory(() => React).apply({
+    slots: { inject(_n, cb) { cb(); }, register(_o, c) { Comp = c; return () => {}; } },
+    get: () => undefined,
+    effect: fn => fn(),
+  });
+
+  const flush = async () => {
+    let el;
+    for (let r = 0; r < 8; r += 1) {
+      cursor = 0;
+      el = Comp({});
+      mounted = true;
+      for (const fn of effects.splice(0)) fn();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!dirty) break;
+      dirty = false;
+    }
+    return el;
+  };
+
+  let el = await flush();
+  // 1. Mutate policy draft (switch subagent scope to all).
+  const subSel = collect(el, node => node.type === 'select' && node.props?.['data-subagent-scope'] !== undefined)[0];
+  assert.ok(subSel !== undefined);
+  subSel.props.onChange({ target: { value: 'all' } });
+  el = await flush();
+
+  // 2. Also edit a slim draft on the slim tab.
+  const slimTab = collect(el, node => node.type === 'button' && node.props?.role === 'tab' && textOf(node).startsWith('精简描述'))[0];
+  slimTab.props.onClick();
+  el = await flush();
+  const row = collect(el, node => node.props?.['data-slim-row'] === 'bash')[0];
+  collect(row, node => node.props?.role === 'button')[0].props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  el = await flush();
+  const area = collect(el, node => node.type === 'textarea' && node.props?.['aria-label'] === 'bash 精简描述')[0];
+  area.props.onChange({ target: { value: 'Updated slim copy.' } });
+  el = await flush();
+
+  // 3. Click Save on floating bar: PUT /slim-descriptions succeeds, PUT /presets/standard fails.
+  const bar = collect(el, node => node.props?.className === 'dsh-tg-float-bar')[0];
+  const saveBtn = collect(bar, node => node.type === 'button' && textOf(node) === '保存')[0];
+  await saveBtn.props.onClick();
+  el = await flush();
+
+  assert.ok(seen.some(r => r.method === 'PUT' && r.url.endsWith('/slim-descriptions')));
+  assert.ok(seen.some(r => r.method === 'PUT' && r.url.includes('/presets/standard')));
+  const msgNode = collect(el, node => typeof node.type === 'function' && node.type.name === 'MessageBar')[0];
+  assert.ok(msgNode !== undefined, 'MessageBar must render after partial save failure');
+  assert.equal(msgNode.props.message.tone, 'error');
+  assert.match(msgNode.props.message.text, /策略保存失败/);
+  // Unsaved policy draft must still be preserved so the user can retry saving.
+  const subAfter = collect(el, node => node.type === 'select' && node.props?.['data-subagent-scope'] !== undefined)[0];
+  assert.equal(subAfter.props.value, 'all', 'unsaved policy draft must survive when slim save succeeds but policy save fails');
+  const barAfter = collect(el, node => node.props?.className === 'dsh-tg-float-bar')[0];
+  assert.ok(barAfter !== undefined && textOf(barAfter).includes('策略未保存'), 'floating bar must remain dirty for unsaved policy');
 });

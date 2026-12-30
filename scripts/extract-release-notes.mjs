@@ -5,11 +5,12 @@
  * @module scripts/extract-release-notes
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Extract the markdown body for `## [v<version>]` or `## [<version>]`.
+ * Extract the markdown body for `## [v<version>]` or `## [<version>]`,
+ * ignoring `## ` lines inside fenced code blocks.
  * @param {string} markdown - full CHANGELOG.md contents.
  * @param {string} version - semver string with or without leading `v`.
  * @returns {string} trimmed section body, or empty string if not found.
@@ -19,14 +20,43 @@ export function extractChangelogSection(markdown, version) {
   const clean = version.trim().replace(/^v/, '');
   if (clean.length === 0) return '';
   const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const headingRe = new RegExp(`^##\\s+\\[?v?${escaped}\\]?(?:\\s|$).*$`, 'm');
-  const match = headingRe.exec(markdown);
-  if (match === null) return '';
-  const start = match.index + match[0].length;
-  const rest = markdown.slice(start);
-  const nextHeading = /^##\s+/m.exec(rest);
-  const body = nextHeading === null ? rest : rest.slice(0, nextHeading.index);
-  return body.trim();
+  const headingRe = new RegExp(`^##\\s+\\[?v?${escaped}\\]?(?:\\s|$).*$`);
+  const lines = markdown.split(/\r?\n/);
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let collecting = false;
+  const collected = [];
+
+  for (const line of lines) {
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(line.trimStart());
+    if (fenceMatch !== null) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      if (collecting) collected.push(line);
+      continue;
+    }
+
+    if (!inFence) {
+      if (!collecting) {
+        if (headingRe.test(line)) {
+          collecting = true;
+        }
+        continue;
+      }
+      if (/^##\s+/.test(line)) break;
+    }
+    if (collecting) collected.push(line);
+  }
+  return collected.join('\n').trim();
 }
 
 /**
@@ -103,39 +133,87 @@ export function buildReleaseNotes({
     if (subjects === undefined) {
       const range = latest ? `${latest}..HEAD` : 'HEAD';
       try {
-        const out = execFileSync('git', ['log', range, '--pretty=format:%s'], {
+        const out = execFileSync('git', ['log', '--pretty=format:%s', range, '--'], {
           cwd,
           encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
+          stdio: ['ignore', 'pipe', 'pipe'],
         });
         subjects = out.split('\n').filter(Boolean);
-      } catch {
+      } catch (error) {
+        process.stderr.write(`[extract-release-notes] git log fallback failed for ${range}: ${error?.message ?? error}\n`);
         subjects = [];
       }
     }
     body = formatCommitFallback(subjects);
   }
 
-  if (latest && repo && !body.includes('Full Changelog')) {
+  if (latest && repo && !/^\*\*Full Changelog\*\*:/m.test(body)) {
     const link = `**Full Changelog**: https://github.com/${repo}/compare/${latest}...v${cleanVersion}`;
     body = body.length > 0 ? `${body}\n\n${link}` : link;
   }
   return body;
 }
 
-function parseArgs(argv) {
+/**
+ * Parse CLI arguments for `extract-release-notes.mjs`.
+ * Supports both `--flag value` and `--flag=value`, rejecting missing values
+ * and unknown arguments.
+ * @param {string[]} argv
+ * @returns {{ version?: string, latest?: string, repo?: string, changelogPath?: string }}
+ */
+export function parseArgs(argv) {
   const opts = {};
+  const takeValue = (flag, index) => {
+    const value = argv[index + 1];
+    if (value === undefined || value.startsWith('-')) throw new Error(`missing value for ${flag}`);
+    return value;
+  };
+  const takeEquals = (arg, prefix) => {
+    const value = arg.slice(prefix.length);
+    if (value.length === 0 || value.startsWith('-')) throw new Error(`missing value for ${prefix.slice(0, -1)}`);
+    return value;
+  };
+  const flags = {
+    '--version': 'version',
+    '--latest': 'latest',
+    '--repo': 'repo',
+    '--changelog': 'changelogPath',
+  };
   for (let i = 0; i < argv.length; i += 1) {
-    const flag = argv[i];
-    if (flag === '--version') opts.version = argv[++i];
-    else if (flag === '--latest') opts.latest = argv[++i];
-    else if (flag === '--repo') opts.repo = argv[++i];
-    else if (flag === '--changelog') opts.changelogPath = argv[++i];
+    const arg = argv[i];
+    if (arg === '--') {
+      if (i + 1 < argv.length) throw new Error(`unknown argument ${argv[i + 1]}`);
+      break;
+    }
+    if (Object.hasOwn(flags, arg)) {
+      opts[flags[arg]] = takeValue(arg, i);
+      i += 1;
+      continue;
+    }
+    let matched = false;
+    for (const [flag, key] of Object.entries(flags)) {
+      const prefix = `${flag}=`;
+      if (arg.startsWith(prefix)) {
+        opts[key] = takeEquals(arg, prefix);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) throw new Error(`unknown argument ${arg}`);
   }
   return opts;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+function isCliEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return fileURLToPath(import.meta.url) === process.argv[1];
+  }
+}
+
+if (isCliEntry()) {
   const opts = parseArgs(process.argv.slice(2));
   const notes = buildReleaseNotes(opts);
   process.stdout.write(`${notes}\n`);

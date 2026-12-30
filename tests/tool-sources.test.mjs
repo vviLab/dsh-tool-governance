@@ -163,3 +163,57 @@ test('resolveToolSource combines MCP, scanned plugin, and scope layer fallbacks 
     { kind: 'scope', layer: 'stale', mcpServer: null, plugin: null },
   );
 });
+
+test('scanModuleForTools handles multi-line barrels, child mtime invalidation, optional-chain register, and disabled composition rows', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tg-tool-sources-ext-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const barrel = join(dir, 'index.mjs');
+  const child = join(dir, 'child.mjs');
+  writeFileSync(child, 'export const reg = ctx => ctx.tools?.register(defineTool({ name: "child_v1" }));\n');
+  writeFileSync(barrel, 'export {\n  reg,\n} from\n  "./child.mjs";\n');
+
+  const cache = new Map();
+  const first = scanModuleForTools(barrel, undefined, cache);
+  assert.deepEqual([...first], ['child_v1']);
+  // Returning owned Set: mutating caller result must not corrupt cache.
+  first.add('injected');
+  assert.deepEqual([...scanModuleForTools(barrel, undefined, cache)], ['child_v1']);
+
+  // Updating child file with a newer mtime invalidates the barrel cache entry.
+  const { utimesSync } = await import('node:fs');
+  writeFileSync(child, 'export const reg = ctx => ctx.tools?.register(defineTool({ name: "child_v2" }));\n');
+  const future = new Date(Date.now() + 5000);
+  utimesSync(child, future, future);
+  assert.deepEqual([...scanModuleForTools(barrel, undefined, cache)], ['child_v2']);
+
+  // collectPluginToolMap skips disabled comp.rows and resolveToolSource prioritizes presetOwners when presetManaged/exempt.
+  const activeMod = join(dir, 'active.mjs');
+  const disabledMod = join(dir, 'disabled.mjs');
+  writeFileSync(activeMod, 'ctx.tools.register({ name: "managed_bash" });');
+  writeFileSync(disabledMod, 'ctx.tools.register({ name: "disabled_row_tool" });');
+  const map = await collectPluginToolMap(undefined, {
+    async compositionInventory() {
+      return [{
+        id: 'claude-code',
+        rows: [
+          { moduleName: activeMod, disabled: false },
+          { moduleName: disabledMod, disabled: true },
+        ],
+      }];
+    },
+  }, cache);
+  assert.equal(map.presetOwners.get('claude-code')?.get('managed_bash'), activeMod);
+  assert.equal(map.presetOwners.get('claude-code')?.has('disabled_row_tool'), false);
+
+  const src = resolveToolSource({
+    name: 'managed_bash',
+    presetId: 'claude-code',
+    presetManaged: true,
+    pluginMap: {
+      globalOwners: new Map([['managed_bash', '@deepseek-ai/dsh-tool-bash']]),
+      presetOwners: new Map([['claude-code', new Map([['managed_bash', 'dsh-claude-preset']])]]),
+    },
+  });
+  assert.deepEqual(src, { kind: 'plugin', layer: 'preset-managed', mcpServer: null, plugin: 'dsh-claude-preset' });
+});

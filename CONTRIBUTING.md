@@ -7,7 +7,7 @@
 本插件零构建、零外部运行时依赖，基于 Node.js 原生测试运行器：
 
 ```bash
-# 全部单元、集成与客户端渲染测试（当前 410 条，数量随修复增长，以实际输出为准）
+# 全部单元、集成与客户端渲染测试（当前 446 条，数量随修复增长，以实际输出为准）
 npm test
 
 # 校验文档里的测试条数与字典规模是否与实测一致（升版前必跑）
@@ -22,14 +22,21 @@ npm run measure -- --latest
 ```text
 .
 ├── AGENTS.md                    # 协作入口、项目边界与工程禁区
-├── cordis.patch.yml             # DSH bundle 挂载补丁
-├── scripts/measure-usage.mjs    # 真实会话工具占用测量脚本
+├── cordis.patch.yml             # DSH bundle 挂载补丁（含独立起草设置行）
+├── icon.svg                     # 插件图标（供 DSH 插件管理与设置页展示）
+├── locale/                      # 插件元信息中英双语包（en.json / zh.json）
+├── scripts/
+│   ├── measure-usage.mjs        # 真实会话工具占用测量脚本（随包发布）
+│   ├── check-doc-counts.mjs     # 文档测试条数与客户端字典规模一致性检查（仅仓库内）
+│   └── extract-release-notes.mjs # Release Notes 截取与回退脚本（仅仓库内）
 ├── src/
-│   ├── index.js                 # Host 端 Cordis 插件与 HTTP API
+│   ├── index.js                 # Host 端 Cordis 插件入口与生命周期编排
+│   ├── aux-slot.js              # DSH 0.4 起草任务独立设置行（./aux-slot）
 │   ├── client.js                # Web 设置页客户端（零构建 React 模块）
-│   ├── core/                    # 策略计算、分簇、摘要、精简、预设能力、装载器、会话重放与扫描
+│   ├── runtime/                 # Host 运行时内部模块（agent-governor / http-api / snapshot / drafting / file-tx / host-tools）
+│   ├── core/                    # 纯函数核心层（fs-store / config / policy / clusters / summaries / slim / draft / aux-model / preset-capabilities / loader-tool / sessions / scan / tool-sources）
 │   └── data/                    # 内置出厂工具摘要表（summaries.json）与预设能力表（preset-capabilities.json）
-├── tests/                       # 单元、集成与客户端渲染测试
+├── tests/                       # 单元、集成与客户端渲染测试（19 个测试文件）
 └── docs/                        # 设计文档、规格、原型与交付记录
 ```
 
@@ -89,5 +96,5 @@ npm run measure -- --latest
 补充说明：
 
 - 工作流不执行 `npm ci`：本项目零依赖且无 lockfile。
-- 工作流声明 `permissions: contents: write`，并用 `concurrency: release-main` 避免并发发布。
-- 打包内容以 `package.json` 的 `files` / `exports` 为准，Release 资产即 `npm pack` 产物。
+- 工作流拆分为只读验证作业 `verify`（`pull_request` 与 `push` 均执行 `npm test`、`npm run check:counts`、文档版本号一致性与 `npm pack --dry-run`，权限 `contents: read`）与发布作业 `release`（仅 `push` 到 `main` 时以 `contents: write` 执行，完整 SemVer 含 prerelease 比较），并用 `concurrency` 避免并发发布。
+- 打包内容以 `package.json` 的 `files` / `exports` 为准（仅附带 `scripts/measure-usage.mjs`，不含内部检查与发布脚本），Release 资产即 `npm pack` 产物。

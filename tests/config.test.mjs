@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,8 +15,10 @@ import {
   writePolicy,
 } from '../src/core/config.js';
 
-function tempDir() {
-  return mkdtempSync(join(tmpdir(), 'tg-config-'));
+function tempDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'tg-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }
 
 test('normalizePolicy keeps a sparse, valid document', () => {
@@ -51,22 +53,22 @@ test('a newer schema version degrades to zero intervention without rewrite', () 
   assert.match(warnings[0], /newer than supported/);
 });
 
-test('readPolicy treats a missing file as the empty policy', () => {
-  const result = readPolicy(join(tempDir(), 'missing.json'));
+test('readPolicy treats a missing file as the empty policy', t => {
+  const result = readPolicy(join(tempDir(t), 'missing.json'));
   assert.equal(result.exists, false);
   assert.equal(result.corrupt, false);
   assert.deepEqual(result.policy, emptyPolicy());
 });
 
-test('readPolicy keeps corrupt bytes intact and reports the problem', () => {
-  const path = join(tempDir(), 'tool-governance.json');
+test('readPolicy keeps corrupt bytes intact and reports the problem', t => {
+  const path = join(tempDir(t), 'tool-governance.json');
   writeFileSync(path, '{ not json');
   const result = readPolicy(path);
   assert.equal(result.corrupt, true);
   assert.equal(readFileSync(path, 'utf8'), '{ not json');
 });
 
-test('a __proto__ preset or tool key stays data and never pollutes prototypes', () => {
+test('a __proto__ preset or tool key stays data and never pollutes prototypes', t => {
   const raw = JSON.parse('{"schemaVersion":1,"presets":{"__proto__":{"mode":"governance","tools":{"__proto__":"deferred","constructor":"disabled"}}}}');
   const { policy } = normalizePolicy(raw);
   assert.equal(Object.getPrototypeOf(policy.presets), Object.prototype);
@@ -77,14 +79,14 @@ test('a __proto__ preset or tool key stays data and never pollutes prototypes', 
   assert.equal(Object.hasOwn(policy.presets.__proto__.tools, 'constructor'), true);
   assert.equal(Object.prototype.mode, undefined);
   assert.equal({}.deferred, undefined);
-  const path = join(tempDir(), 'proto.json');
+  const path = join(tempDir(t), 'proto.json');
   writePolicy(path, policy);
   const parsed = JSON.parse(readFileSync(path, 'utf8'));
   assert.equal(parsed.presets.__proto__.tools.__proto__, 'deferred');
 });
 
-test('writePolicy writes atomically with schema and timestamp', () => {
-  const path = join(tempDir(), 'nested', 'tool-governance.json');
+test('writePolicy writes atomically with schema and timestamp', t => {
+  const path = join(tempDir(t), 'nested', 'tool-governance.json');
   writePolicy(path, { presets: { standard: { mode: 'governance', tools: { bash: 'deferred' }, keep: [], keepPrefixes: [] } } });
   const parsed = JSON.parse(readFileSync(path, 'utf8'));
   assert.equal(parsed.schemaVersion, SCHEMA_VERSION);
@@ -196,4 +198,20 @@ test('four-state TOOL_STATES accepts slim sparsely while preserving schemaVersio
   });
   assert.deepEqual(warnings, []);
   assert.deepEqual(policy.presets.standard.tools, { read_file: 'slim', job_list: 'deferred', legacy: 'disabled' });
+});
+
+test('validatePresetBody and normalizePolicy reject empty tool names and protect prototype lookup', () => {
+  const problems = validatePresetBody({ mode: 'governance', tools: { '': 'deferred', '   ': 'disabled' } });
+  assert.ok(problems.length >= 2);
+  const { policy, warnings } = normalizePolicy({
+    schemaVersion: 1,
+    presets: { standard: { mode: 'governance', tools: { '': 'deferred', bash: 'deferred' } } },
+  });
+  assert.deepEqual(policy.presets.standard.tools, { bash: 'deferred' });
+  assert.ok(warnings.some(w => w.includes('empty tool name')));
+
+  assert.equal(presetPolicy(emptyPolicy(), 'toString').mode, 'passthrough');
+  const updated = withPreset(null, '__proto__', { mode: 'governance', tools: { bash: 'deferred' } });
+  assert.equal(Object.hasOwn(updated.presets, '__proto__'), true);
+  assert.equal(Object.prototype.mode, undefined);
 });

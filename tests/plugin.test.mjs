@@ -2142,8 +2142,8 @@ test('a save whose deny set is unchanged does not rebuild the mask', async () =>
   });
   try {
     apply(host.ctx, {});
-    const agent = await host.createAgentAsync('a1');
-    host.emitStepStart(agent);
+    // Uncommitted agent: policy edits take effect before the first model step.
+    const uncommitted = await host.createAgentAsync('a1');
     assert.deepEqual(host.restrictCalls.at(-1).deny, ['workflow']);
     const baseline = host.restrictCalls.length;
 
@@ -2163,7 +2163,19 @@ test('a save whose deny set is unchanged does not rebuild the mask', async () =>
     assert.equal(changed.status, 200);
     assert.equal(host.restrictCalls.length, baseline + 1);
     assert.deepEqual(host.restrictCalls.at(-1).deny, ['web_fetch', 'workflow']);
-    assert.deepEqual([...host.denyByAgent.get(agent.id)].sort(), ['web_fetch', 'workflow']);
+    assert.deepEqual([...host.denyByAgent.get(uncommitted.id)].sort(), ['web_fetch', 'workflow']);
+
+    // Once committed via step/start, tightening another resident tool must not
+    // remove it mid-session (D1 prompt-cache protection).
+    host.emitStepStart(uncommitted);
+    const tightenAfterCommit = fakeResponse();
+    await host.routes[0].handler(
+      fakeRequest('PUT', '/api/plugins/tool-governance/presets/standard', { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred', read: 'deferred' } }),
+      tightenAfterCommit,
+    );
+    assert.equal(tightenAfterCommit.status, 200);
+    assert.equal(host.denyByAgent.get(uncommitted.id).has('read'), false);
+    assert.equal(host.visibleNames(uncommitted).includes('read'), true);
   } finally {
     host.dispose();
   }
@@ -2734,7 +2746,8 @@ test('POST /initialize writes the whole policy once, backs up the previous file,
   try {
     apply(host.ctx, {});
     const agent = await host.createAgentAsync('a1');
-    host.emitStepStart(agent);
+    const committed = await host.createAgentAsync('a1-committed');
+    host.emitStepStart(committed);
     const file = join(host.dir, 'tool-governance.json');
     const before = readFileSync(file, 'utf8');
     const response = fakeResponse();
@@ -2753,8 +2766,12 @@ test('POST /initialize writes the whole policy once, backs up the previous file,
     assert.deepEqual(saved.presets.standard.tools, { workflow: 'deferred' });
     assert.deepEqual(saved.presets.minimal.keep, ['bash']);
     assert.equal(readFileSync(`${file}.bak`, 'utf8'), before);
-    // The running Agent picks the loader up without a restart.
+    // An uncommitted running Agent picks the loader up without a restart,
+    // while an already-committed passthrough session stays frozen (D1).
     assert.equal(host.loaderFor(agent) !== undefined, true);
+    assert.equal(host.loaderFor(committed), undefined);
+    assert.equal(host.catalog(committed), '');
+    assert.equal(host.visibleNames(committed).includes('workflow'), true);
 
     const unknown = fakeResponse();
     await host.routes[0].handler(fakeRequest('POST', '/api/plugins/tool-governance/initialize', {
@@ -2794,8 +2811,8 @@ test('a failed restrict keeps the previous mask and retries on tools/change', as
   });
   try {
     apply(host.ctx, {});
+    // Uncommitted agent: new deferred tool updates the mask and tests retry behavior.
     const agent = await host.createAgentAsync('a1');
-    host.emitStepStart(agent);
     assert.deepEqual([...host.denyByAgent.get('a1')], ['workflow']);
 
     host.failNextRestrict();
@@ -5272,13 +5289,16 @@ test('governance without eligible deferred tools omits tg_load_tools until defer
     };
 
     // 1. Disabled-only governance has an empty catalog and must not expose tg_load_tools.
-    const agent = await host.createAgentAsync('no-deferred');
-    host.emitStepStart(agent);
-    assert.equal(host.catalog(agent), '');
-    assert.equal(host.loaderFor(agent), undefined);
-    assert.equal(host.visibleNames(agent).includes('tg_load_tools'), false);
+    const committedNoDeferred = await host.createAgentAsync('no-deferred-committed');
+    host.emitStepStart(committedNoDeferred);
+    assert.equal(host.catalog(committedNoDeferred), '');
+    assert.equal(host.loaderFor(committedNoDeferred), undefined);
+    assert.equal(host.visibleNames(committedNoDeferred).includes('tg_load_tools'), false);
 
-    // 2. Adding a deferred tool registers tg_load_tools on the live Agent.
+    // 2. Adding a deferred tool registers tg_load_tools on an uncommitted live Agent,
+    // while leaving the already-committed session (where workflow was visible) untouched (D1).
+    const agent = await host.createAgentAsync('no-deferred');
+    assert.equal(host.loaderFor(agent), undefined);
     const addDeferred = await call('PUT', '/presets/standard', {
       mode: 'governance',
       tools: { bash: 'disabled', workflow: 'deferred' },
@@ -5286,6 +5306,9 @@ test('governance without eligible deferred tools omits tg_load_tools until defer
     assert.equal(addDeferred.status, 200);
     assert.notEqual(host.loaderFor(agent), undefined);
     assert.match(host.catalog(agent), /workflow/);
+    assert.equal(host.loaderFor(committedNoDeferred), undefined);
+    assert.equal(host.catalog(committedNoDeferred), '');
+    assert.equal(host.visibleNames(committedNoDeferred).includes('workflow'), true);
 
     // 3. Once a step starts with tg_load_tools active, un-deferring workflow in the same preset
     // keeps tg_load_tools registered to avoid mid-session tool-removal baseline resets.
@@ -5297,10 +5320,18 @@ test('governance without eligible deferred tools omits tg_load_tools until defer
     assert.equal(undeferSamePreset.status, 200);
     assert.notEqual(host.loaderFor(agent), undefined);
 
-    // 4. Turning governance off on the same preset unregisters the committed loader.
+    // 4. Turning governance off on the same preset preserves a committed
+    // loader mid-session (avoiding tool-removal / redeclared baseline resets),
+    // safely rejecting calls while new passthrough sessions omit the loader.
     const toPassthrough = await call('PUT', '/presets/standard', { mode: 'passthrough' });
     assert.equal(toPassthrough.status, 200);
-    assert.equal(host.loaderFor(agent), undefined);
+    const keptLoader = host.loaderFor(agent);
+    assert.notEqual(keptLoader, undefined);
+    const rejected = await keptLoader.execute({ names: ['workflow'] }, { agent });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.rejected[0]?.reason, 'disabled');
+    const freshPassthrough = await host.createAgentAsync('fresh-passthrough');
+    assert.equal(host.loaderFor(freshPassthrough), undefined);
 
     // Re-enable deferred workflow, commit via step, then switch to zero-deferred minimal preset -> drops loader.
     await call('PUT', '/presets/standard', { mode: 'governance', tools: { workflow: 'deferred' } });
@@ -5381,23 +5412,26 @@ test('catalogLanguage synchronizes before first turn, freezes after commitment, 
     assert.match(loaderA0.description, /On-Demand Tool Catalog/);
 
     // Trigger GET /state so catalogFor() runs on agentB before its first turn, then change policy to Chinese-dominant deferred tools.
+    const catalogA0 = host.catalog(agentA);
     assert.equal((await call('GET', '/state')).status, 200);
     const putChinese = await call('PUT', '/presets/standard', {
       mode: 'governance',
-      tools: { en_upstream: 'deferred', cn_one: 'deferred', cn_two: 'deferred' },
+      tools: { en_upstream: 'deferred', web_fetch: 'deferred', cn_one: 'deferred', cn_two: 'deferred' },
     });
     assert.equal(putChinese.status, 200);
 
-    // Both uncommitted agentB and committed agentA keep unified English control plane without loader churn.
+    // Uncommitted agentB adopts the newly deferred Chinese-dominant tools under the unified English framework.
     assert.match(host.catalog(agentB), /^## On-Demand Tool Catalog\n/);
+    assert.match(host.catalog(agentB), /cn_one/);
     assert.match(host.loaderFor(agentB).description, /On-Demand Tool Catalog/);
     const sectionB = host.sections.filter(s => s.text({ agent: agentB }) !== '')[0];
     assert.equal(sectionB.interpolate, false);
     assert.match(sectionB.retirement, /do not call tg_load_tools/);
 
-    // Committed agentA keeps its English catalog framework and exact same loader registration (no mid-session re-registration).
+    // Committed agentA freezes its catalog against newly deferred visible tools and keeps exact same loader registration (D1).
     assert.equal(host.loaderFor(agentA), loaderA0, 'committed session must not unregister/re-register tg_load_tools on policy edit');
-    assert.match(host.catalog(agentA), /^## On-Demand Tool Catalog\n/);
+    assert.equal(host.catalog(agentA), catalogA0, 'committed session catalog must not mutate when resident tools are deferred mid-session');
+    assert.doesNotMatch(host.catalog(agentA), /cn_one/);
   } finally {
     host.dispose();
   }
@@ -6303,6 +6337,476 @@ test('auxiliary-model configure controls reach summary and slim drafting, while 
     const listedBody = JSON.parse(listed.body);
     assert.equal(listedBody.draft.source, 'auxiliary');
     assert.equal(Object.hasOwn(listedBody.draft, 'configure'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('H-01: agent/created listener returns a Promise that resolves after governance masks are applied', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    const captured = [];
+    const origOn = host.ctx.on;
+    host.ctx.on = (event, fn) => {
+      if (event === 'agent/created') captured.push(fn);
+      return origOn(event, fn);
+    };
+    apply(host.ctx, {});
+    assert.equal(captured.length, 1);
+
+    const agent = {
+      id: 'awaitable-1',
+      session: { id: 'session-awaitable-1', header: { depth: 0 } },
+      ctx: host.ctx,
+    };
+    const ret = captured[0]({ agent });
+    assert.equal(typeof ret?.then, 'function', 'agent/created must return a Promise so the host can await attachAgent');
+    await ret;
+  } finally {
+    host.dispose();
+  }
+});
+
+test('H-02: post-initialize disk corruption fails closed to last-good policy instead of passthrough', async () => {
+  // Start uninitialized (no policy file on disk).
+  const host = makeHost({});
+  try {
+    apply(host.ctx, {});
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+
+    const init = await call('POST', '/initialize', {
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } },
+    });
+    assert.equal(init.status, 200);
+
+    // Corrupt the policy file on disk after initialize succeeded.
+    writeFileSync(join(host.dir, 'tool-governance.json'), '{corrupted-json');
+
+    // A new agent must still receive the last-good in-memory governance policy (fail closed), NOT passthrough!
+    const agent = await host.createAgentAsync('after-corrupt');
+    assert.equal(host.visibleNames(agent).includes('workflow'), false, 'last-good policy must keep workflow deferred');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('H-04 (D1): committed session freezes visible tools against mid-session tightening while new sessions apply it', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+
+    const committed = await host.createAgentAsync('committed-1');
+    const uncommitted = await host.createAgentAsync('uncommitted-1');
+    assert.equal(host.visibleNames(committed).includes('web_fetch'), true);
+    assert.equal(host.visibleNames(uncommitted).includes('web_fetch'), true);
+
+    // Commit first session via step/start; leave second uncommitted.
+    host.emitStepStart(committed);
+
+    // Tighten policy: defer web_fetch and disable edit.
+    const saved = await call('PUT', '/presets/standard', {
+      mode: 'governance',
+      tools: { workflow: 'deferred', web_fetch: 'deferred', edit: 'disabled' },
+    });
+    assert.equal(saved.status, 200);
+
+    // Committed session keeps its pinned visible tools (no mid-session tool-removal).
+    assert.equal(host.visibleNames(committed).includes('web_fetch'), true);
+    assert.equal(host.visibleNames(committed).includes('edit'), true);
+    // Uncommitted session and new sessions apply tightened policy immediately.
+    assert.equal(host.visibleNames(uncommitted).includes('web_fetch'), false);
+    assert.equal(host.visibleNames(uncommitted).includes('edit'), false);
+    const fresh = await host.createAgentAsync('fresh-after-tighten');
+    assert.equal(host.visibleNames(fresh).includes('web_fetch'), false);
+    assert.equal(host.visibleNames(fresh).includes('edit'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('Review #1 (D1): mid-session tightening keeps committed catalog/guidance intact, skips passthrough loader injection, and keeps Turn 2 unlocked tools stable', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { workflow: 'deferred' } },
+        minimal: { mode: 'passthrough', tools: {} },
+      },
+    },
+  });
+  host.definitions.get('workflow').guidance = { section: 'tool:workflow', text: 'WORKFLOW_GUIDE' };
+  host.definitions.get('web_fetch').guidance = { section: 'tool:web_fetch', text: 'WEBFETCH_GUIDE' };
+  host.definitions.get('edit').guidance = { section: 'tool:edit', text: 'EDIT_GUIDE' };
+  try {
+    apply(host.ctx, {});
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+
+    const gov = await host.createAgentAsync('gov-committed');
+    const catalogBefore = host.catalog(gov);
+    assert.match(catalogBefore, /workflow/);
+    assert.doesNotMatch(catalogBefore, /web_fetch/);
+    const turn1 = await host.assemble({
+      sections: [
+        { name: 'tool:workflow', text: 'WORKFLOW_GUIDE' },
+        { name: 'tool:web_fetch', text: 'WEBFETCH_GUIDE' },
+        { name: 'tool:edit', text: 'EDIT_GUIDE' },
+      ],
+    }, { agent: gov });
+    assert.equal(turn1.sections.find(s => s.name === 'tool:workflow').text, '');
+    assert.equal(turn1.sections.find(s => s.name === 'tool:web_fetch').text, 'WEBFETCH_GUIDE');
+    assert.equal(turn1.sections.find(s => s.name === 'tool:edit').text, 'EDIT_GUIDE');
+
+    // Unlock workflow on Turn 1, then run Turn 2 step/start & tighten visible tools mid-session.
+    const unlocked = await loader(host, gov).execute({ names: ['workflow'] }, { agent: gov });
+    assert.equal(unlocked.ok, true);
+    host.emitStepStart(gov);
+    const tightened = await call('PUT', '/presets/standard', {
+      mode: 'governance',
+      tools: { workflow: 'deferred', web_fetch: 'deferred', edit: 'disabled' },
+    });
+    assert.equal(tightened.status, 200);
+
+    // 1. Committed catalog must stay byte-for-byte identical (no newly-deferred pinned web_fetch, and Turn 2 unlocked workflow still present).
+    assert.equal(host.catalog(gov), catalogBefore);
+    // 2. Visible tools (web_fetch, edit) keep their tool:* guidance unblanked, while unlocked workflow stays blanked on leading-only route.
+    const turn2 = await host.assemble({
+      sections: [
+        { name: 'tool:workflow', text: 'WORKFLOW_GUIDE' },
+        { name: 'tool:web_fetch', text: 'WEBFETCH_GUIDE' },
+        { name: 'tool:edit', text: 'EDIT_GUIDE' },
+      ],
+    }, { agent: gov });
+    assert.equal(turn2.sections.find(s => s.name === 'tool:workflow').text, '');
+    assert.equal(turn2.sections.find(s => s.name === 'tool:web_fetch').text, 'WEBFETCH_GUIDE');
+    assert.equal(turn2.sections.find(s => s.name === 'tool:edit').text, 'EDIT_GUIDE');
+
+    // 3. Switching a committed passthrough session to governance with deferred tools must NOT inject loader, catalog, or blank guidance.
+    host.setPreset('minimal');
+    const pt = await host.createAgentAsync('pt-committed');
+    await host.assemble({ sections: [{ name: 'tool:workflow', text: 'WORKFLOW_GUIDE' }] }, { agent: pt });
+    const ptSwitched = await call('PUT', '/presets/minimal', {
+      mode: 'governance',
+      tools: { workflow: 'deferred', edit: 'disabled' },
+    });
+    assert.equal(ptSwitched.status, 200);
+    assert.equal(host.loaderFor(pt), undefined, 'committed passthrough session must not register tg_load_tools for zero loadable tools');
+    assert.equal(host.catalog(pt), '', 'committed passthrough session must not inject a bogus catalog');
+    assert.equal(host.visibleNames(pt).includes('workflow'), true);
+    assert.equal(host.visibleNames(pt).includes('edit'), true);
+    const ptTurn2 = await host.assemble({ sections: [{ name: 'tool:workflow', text: 'WORKFLOW_GUIDE' }] }, { agent: pt });
+    assert.equal(ptTurn2.sections.find(s => s.name === 'tool:workflow').text, 'WORKFLOW_GUIDE');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('Review #2 (D1 resume): restoreLoaded pins all header-declared tools against disabled/preset-only while keeping event-replayed unlocks in loaded and catalog', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: {
+          mode: 'governance',
+          tools: { bash: 'disabled', workflow: 'deferred', web_fetch: 'deferred', subagent: 'deferred' },
+        },
+        minimal: { mode: 'preset-only', keep: [] },
+      },
+    },
+  });
+  host.definitions.get('bash').guidance = { section: 'tool:bash', text: 'BASH_GUIDE' };
+  host.definitions.get('workflow').guidance = { section: 'tool:workflow', text: 'WORKFLOW_GUIDE' };
+  host.definitions.get('web_fetch').guidance = { section: 'tool:web_fetch', text: 'WEBFETCH_GUIDE' };
+  try {
+    apply(host.ctx, {});
+    const resumedGov = await host.createAgentAsync('resumed-gov', {
+      requestHeader: { tools: [{ name: 'bash' }, { name: 'workflow' }, { name: 'web_fetch' }, { name: 'tg_load_tools' }] },
+      events: [
+        { type: 'tool/call', data: { callId: 'c1', name: 'tg_load_tools', arguments: '{"names":["web_fetch"]}' } },
+        { type: 'tool/result', data: { message: { source: { callId: 'c1' }, isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['web_fetch'] }) }] } } },
+      ],
+    });
+    // bash (now disabled) and workflow (header-only) stay visible via pinned; web_fetch stays visible via loaded; only subagent is denied.
+    assert.deepEqual([...host.denyByAgent.get('resumed-gov')], ['subagent']);
+    // Catalog excludes header-pinned workflow but retains unlocked web_fetch and masked subagent.
+    assert.doesNotMatch(host.catalog(resumedGov), /\bworkflow\b/);
+    assert.match(host.catalog(resumedGov), /\bweb_fetch\b/);
+    assert.match(host.catalog(resumedGov), /\bsubagent\b/);
+    // Guidance stays visible for pinned bash/workflow and hidden for unlocked web_fetch on leading-only route.
+    const assembled = await host.assemble({
+      sections: [
+        { name: 'tool:bash', text: 'BASH_GUIDE' },
+        { name: 'tool:workflow', text: 'WORKFLOW_GUIDE' },
+        { name: 'tool:web_fetch', text: 'WEBFETCH_GUIDE' },
+      ],
+    }, { agent: resumedGov });
+    assert.equal(assembled.sections.find(s => s.name === 'tool:bash').text, 'BASH_GUIDE');
+    assert.equal(assembled.sections.find(s => s.name === 'tool:workflow').text, 'WORKFLOW_GUIDE');
+    assert.equal(assembled.sections.find(s => s.name === 'tool:web_fetch').text, '');
+
+    // Resuming under preset-only must also keep header-declared global tools visible (no tool-removal).
+    host.setPreset('minimal');
+    const resumedPresetOnly = await host.createAgentAsync('resumed-po', {
+      requestHeader: { tools: [{ name: 'bash' }, { name: 'workflow' }] },
+      events: [],
+    });
+    assert.equal(host.visibleNames(resumedPresetOnly).includes('bash'), true);
+    assert.equal(host.visibleNames(resumedPresetOnly).includes('workflow'), true);
+    assert.equal(host.visibleNames(resumedPresetOnly).includes('web_fetch'), false);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('Review #3: POST /presets/:id/clean-stale returns 409 on corrupt or future-schema policy file without overwriting disk', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { ghost_tool: 'deferred', workflow: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+    const policyPath = join(host.dir, 'tool-governance.json');
+
+    // Syntactically corrupt policy on disk after initial adoption -> 409, untouched bytes.
+    writeFileSync(policyPath, '{corrupted-policy');
+    const corruptRes = await call('POST', '/presets/standard/clean-stale');
+    assert.equal(corruptRes.status, 409);
+    assert.equal(readFileSync(policyPath, 'utf8'), '{corrupted-policy');
+
+    // Future schemaVersion policy on disk -> 409, untouched bytes.
+    const futureJson = JSON.stringify({ schemaVersion: 99, presets: {} });
+    writeFileSync(policyPath, futureJson);
+    const futureRes = await call('POST', '/presets/standard/clean-stale');
+    assert.equal(futureRes.status, 409);
+    assert.equal(readFileSync(policyPath, 'utf8'), futureJson);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('M-01 / M-02 / M-06: concurrent HTTP writes serialize without lost updates, corrupt stores return 409, oversized bodies return 413, and errors redact paths', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'passthrough', tools: {} },
+        minimal: { mode: 'passthrough', tools: {} },
+      },
+    },
+  });
+  try {
+    apply(host.ctx, {});
+    const call = async (method, path, body) => {
+      const res = fakeResponse();
+      await host.routes[0].handler(fakeRequest(method, `/api/plugins/tool-governance${path}`, body), res);
+      return res;
+    };
+
+    // Concurrent writes to two different presets must both survive in tool-governance.json.
+    const [r1, r2] = await Promise.all([
+      call('PUT', '/presets/standard', { mode: 'governance', tools: { workflow: 'deferred' } }),
+      call('PUT', '/presets/minimal', { mode: 'governance', tools: { web_fetch: 'deferred' } }),
+    ]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    const saved = JSON.parse(readFileSync(join(host.dir, 'tool-governance.json'), 'utf8'));
+    assert.equal(saved.presets.standard.tools.workflow, 'deferred');
+    assert.equal(saved.presets.minimal.tools.web_fetch, 'deferred');
+
+    // Corrupt summaries / draft stores return 409 instead of overwriting.
+    writeFileSync(join(host.dir, 'tool-governance-summaries.json'), '{bad');
+    const sumRes = await call('PUT', '/summaries', { entries: { workflow: '测试摘要' } });
+    assert.equal(sumRes.status, 409);
+    assert.equal(readFileSync(join(host.dir, 'tool-governance-summaries.json'), 'utf8'), '{bad');
+
+    writeFileSync(join(host.dir, 'tool-governance-draft.json'), '{bad');
+    const tierRes = await call('PUT', '/draft-tier', { lengthTier: 'compact' });
+    assert.equal(tierRes.status, 409);
+    assert.equal(readFileSync(join(host.dir, 'tool-governance-draft.json'), 'utf8'), '{bad');
+
+    // Oversized body (> 1 MiB) returns 413.
+    const bigRes = fakeResponse();
+    const bigReq = {
+      method: 'PUT',
+      url: '/api/plugins/tool-governance/presets/standard',
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.alloc(1024 * 1024 + 64, 0x61);
+      },
+    };
+    await host.routes[0].handler(bigReq, bigRes);
+    assert.equal(bigRes.status, 413);
+
+    // GET /summaries redacts local profile directory path in `file` and warnings.
+    const getSum = await call('GET', '/summaries');
+    assert.equal(getSum.status, 200);
+    assert.equal(getSum.body.includes(host.home), false, 'response must redact local temp/home directory path');
+  } finally {
+    host.dispose();
+  }
+});
+
+test('M-03: AI drafting caps concurrency at 3 (429) and aborts in-flight stream on client disconnect', async () => {
+  const host = makeHost({
+    policy: {
+      schemaVersion: 1,
+      presets: { standard: { mode: 'governance', tools: { workflow: 'deferred', web_fetch: 'deferred' } } },
+    },
+  });
+  try {
+    apply(host.ctx, { draftProvider: 'deepseek', draftModel: 'deepseek-chat' });
+    const releases = [];
+    const seenSignals = [];
+    const fakeLlm = {
+      stream(options) {
+        seenSignals.push(options.signal);
+        return (async function* () {
+          await new Promise((resolve, reject) => {
+            if (options.signal?.aborted) {
+              reject(new Error('aborted'));
+              return;
+            }
+            const onAbort = () => reject(new Error('aborted'));
+            options.signal?.addEventListener('abort', onAbort, { once: true });
+            releases.push(() => {
+              options.signal?.removeEventListener('abort', onAbort);
+              resolve();
+            });
+          });
+          yield { type: 'text-delta', index: 0, text: JSON.stringify({ workflow: '流程编排' }) };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        })();
+      },
+    };
+    const origGet = host.ctx.get;
+    host.ctx.get = name => (name === 'llm' ? fakeLlm : origGet(name));
+
+    const makeClosableRes = () => {
+      const listeners = new Map();
+      return {
+        status: undefined,
+        headers: undefined,
+        body: '',
+        writableEnded: false,
+        on(ev, fn) {
+          if (!listeners.has(ev)) listeners.set(ev, new Set());
+          listeners.get(ev).add(fn);
+        },
+        off(ev, fn) {
+          listeners.get(ev)?.delete(fn);
+        },
+        emit(ev) {
+          for (const fn of [...(listeners.get(ev) ?? [])]) fn();
+        },
+        writeHead(status, headers) {
+          this.status = status;
+          this.headers = headers;
+        },
+        end(body) {
+          this.body = body;
+          this.writableEnded = true;
+        },
+      };
+    };
+
+    const startDraft = res => host.routes[0].handler(
+      fakeRequest('POST', '/api/plugins/tool-governance/summaries/draft', { preset: 'standard', names: ['workflow'] }),
+      res,
+    );
+
+    const res1 = makeClosableRes();
+    const res2 = makeClosableRes();
+    const res3 = makeClosableRes();
+    const p1 = startDraft(res1);
+    const p2 = startDraft(res2);
+    const p3 = startDraft(res3);
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    // 4th concurrent draft hits the concurrency cap with HTTP 429.
+    const res4 = makeClosableRes();
+    await startDraft(res4);
+    assert.equal(res4.status, 429);
+
+    // Premature disconnect on res1 aborts its stream signal.
+    res1.emit('close');
+    assert.equal(seenSignals[0]?.aborted, true, 'premature client disconnect must abort in-flight LLM stream');
+
+    while (releases.length > 0) releases.shift()();
+    await Promise.allSettled([p1, p2, p3]);
+    assert.equal(res2.status, 200);
+    assert.equal(res3.status, 200);
+  } finally {
+    host.dispose();
+  }
+});
+
+test('M-04 / M-05: shared guidance.section stays hidden until all contributors load, and empty sessionId is ignored', async () => {
+  const host = makeHost({
+    tools: [...CORE_TOOLS, 'share_a', 'share_b'],
+    policy: {
+      schemaVersion: 1,
+      presets: {
+        standard: { mode: 'governance', tools: { share_a: 'deferred', share_b: 'deferred' } },
+        minimal: { mode: 'passthrough', tools: {} },
+      },
+    },
+  });
+  try {
+    host.definitions.set('share_a', { name: 'share_a', description: 'a', guidance: { section: 'shared:guide', text: 'Shared guidance' } });
+    host.definitions.set('share_b', { name: 'share_b', description: 'b', guidance: { section: 'shared:guide', text: 'Shared guidance' } });
+    apply(host.ctx, {});
+
+    const agent = await host.createAgentAsync('shared-guide-1');
+    const assembled0 = await host.assemble(
+      { sections: [{ name: 'persona', text: 'hi', order: 1 }, { name: 'shared:guide', text: 'Shared guidance', order: 50 }] },
+      { agent },
+    );
+    assert.equal(assembled0.sections.find(s => s.name === 'shared:guide')?.text, '', 'shared section blanked when both contributors deferred');
+
+    // Empty sessionId in agent-preset/selected must be ignored (must not switch agent to minimal).
+    host.emit('agent-preset/selected', '', 'minimal');
+    host.emit('agent-preset/selected', null, 'minimal');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(host.visibleNames(agent).includes('share_a'), false);
+
+    // Loading share_a (the first contributor, which previously got overwritten in Map<string, string>)
+    // must deliver shared:guide inline once; loading share_b afterwards must not duplicate it.
+    const toolLoader = loader(host, agent);
+    const firstLoad = await toolLoader.execute({ names: ['share_a'] }, { agent });
+    assert.equal(firstLoad.ok, true);
+    assert.deepEqual(firstLoad.guidance, [{ section: 'shared:guide', text: 'Shared guidance' }]);
+
+    const secondLoad = await toolLoader.execute({ names: ['share_b'] }, { agent });
+    assert.equal(secondLoad.ok, true);
+    assert.equal(secondLoad.guidance, undefined, 'shared guidance must be delivered at most once');
   } finally {
     host.dispose();
   }

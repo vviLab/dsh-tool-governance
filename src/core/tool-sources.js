@@ -11,7 +11,10 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOADER_TOOL, RESERVED_TOOL } from './config.js';
+import { mcpServerOf } from './clusters.js';
 import { extractCompositionModules } from './preset-capabilities.js';
+
+export { mcpServerOf };
 
 /** Max file size (bytes) read during static plugin scanning. */
 const MAX_SCAN_BYTES = 1024 * 1024;
@@ -20,9 +23,7 @@ const THIN_ENTRY_MAX_BYTES = 8192;
 /** Max relative re-export files followed per thin entry module. */
 const MAX_BARREL_HOPS = 12;
 
-const TOOL_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/;
-const MCP_TOOL_RE = /^mcp__([^_]+(?:_[^_]+)*)__/;
-const MCP_LOADER_RE = /^mcp:([^:]+):tools$/;
+const TOOL_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_.:-]{0,127}$/;
 
 /** Packages that never register model-facing tools (UI bundles, self, etc.). */
 function shouldSkipSpecifier(specifier) {
@@ -34,21 +35,6 @@ function shouldSkipSpecifier(specifier) {
   }
   if (/dsh-client-ui-/u.test(trimmed)) return true;
   return false;
-}
-
-/**
- * Extract the MCP server name from a tool name when it follows DSH's
- * `mcp__<server>__*` or `mcp:<server>:tools` convention.
- * @param {string} name - tool name.
- * @returns {string | null} MCP server id, or null.
- */
-export function mcpServerOf(name) {
-  if (typeof name !== 'string') return null;
-  const toolMatch = MCP_TOOL_RE.exec(name);
-  if (toolMatch !== null) return toolMatch[1];
-  const loaderMatch = MCP_LOADER_RE.exec(name);
-  if (loaderMatch !== null) return loaderMatch[1];
-  return null;
 }
 
 /**
@@ -79,11 +65,11 @@ function resolveIdentifierLiteral(source, ident) {
 export function extractRegisteredToolNames(source) {
   const found = new Set();
   if (typeof source !== 'string' || source.length === 0) return found;
-  if (!source.includes('defineTool') && !source.includes('tools.register')) return found;
+  if (!source.includes('defineTool') && !source.includes('tools.register') && !source.includes('tools?.register')) return found;
 
   const patterns = [
-    /\bdefineTool\s*\(\s*\{[^]{0,180}?\bname\s*:\s*(?:(['"`])([a-zA-Z][a-zA-Z0-9_.:-]{0,127})\1|([A-Za-z_$][A-Za-z0-9_$]*))/gu,
-    /\btools\.register\s*\(\s*\{[^]{0,180}?\bname\s*:\s*(?:(['"`])([a-zA-Z][a-zA-Z0-9_.:-]{0,127})\1|([A-Za-z_$][A-Za-z0-9_$]*))/gu,
+    /\bdefineTool\s*\(\s*\{[^]{0,180}?\bname\s*:\s*(?:(['"`])([a-zA-Z_][a-zA-Z0-9_.:-]{0,127})\1|([A-Za-z_$][A-Za-z0-9_$]*))/gu,
+    /\btools\??\.register\s*\(\s*\{[^]{0,180}?\bname\s*:\s*(?:(['"`])([a-zA-Z_][a-zA-Z0-9_.:-]{0,127})\1|([A-Za-z_$][A-Za-z0-9_$]*))/gu,
   ];
   for (const re of patterns) {
     let match;
@@ -134,10 +120,10 @@ function readBoundedFile(filePath) {
   }
 }
 
-/** Collect up to `MAX_BARREL_HOPS` relative JS re-exports from a thin barrel entry. */
+/** Collect up to `MAX_BARREL_HOPS` relative JS re-exports (single or multi-line) from a thin barrel entry. */
 function relativeSpecifiers(source) {
   const out = [];
-  const re = /\b(?:import|export)\b[^;'\n]{0,160}\bfrom\s*(['"])(\.\.?\/[^'"]+)\1/gu;
+  const re = /\b(?:import|export)\b[^;'"]{0,240}\bfrom\s*(['"])(\.\.?\/[^'"]+)\1/gu;
   let match;
   while ((match = re.exec(source)) !== null && out.length < MAX_BARREL_HOPS) {
     out.push(match[2]);
@@ -145,17 +131,68 @@ function relativeSpecifiers(source) {
   return out;
 }
 
+/** Probe candidate JS file paths for one relative specifier. */
+function readRelativeModule(target) {
+  const candidates = [
+    target,
+    `${target}.js`,
+    `${target}.mjs`,
+    `${target}.cjs`,
+    resolve(target, 'index.js'),
+    resolve(target, 'index.mjs'),
+  ];
+  for (const candidate of candidates) {
+    const file = readBoundedFile(candidate);
+    if (file !== null) return { path: candidate, ...file };
+  }
+  return null;
+}
+
+/** Verify cached barrel child files still have identical mtimes. */
+function childrenUnchanged(children) {
+  if (!(children instanceof Map) || children.size === 0) return true;
+  for (const [childPath, mtimeMs] of children.entries()) {
+    try {
+      const info = statSync(childPath);
+      if (!info.isFile() || info.mtimeMs !== mtimeMs) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Per-cache specifier -> resolved path map kept out of caller's file cache entries. */
+const RESOLVE_CACHE = new WeakMap();
+
 /**
  * Scan one resolved module specifier for statically registered tool names,
- * caching results by resolved file path and mtime.
+ * caching results by resolved file path and entry/child mtimes.
  * @param {string} specifier - module specifier or path.
  * @param {string | URL | undefined} baseUrl - resolution base.
- * @param {Map<string, { mtimeMs: number, tools: Set<string> }>} [cache] - in-process scan cache.
- * @returns {Set<string>} discovered tool names.
+ * @param {Map<string, { mtimeMs: number, children?: Map<string, number>, tools: Set<string> }>} [cache] - in-process scan cache.
+ * @returns {Set<string>} discovered tool names (fresh owned copy).
  */
 export function scanModuleForTools(specifier, baseUrl, cache) {
   if (shouldSkipSpecifier(specifier)) return new Set();
-  const filePath = resolveEntryFile(specifier, baseUrl);
+  let resolveMap;
+  if (cache !== undefined) {
+    resolveMap = RESOLVE_CACHE.get(cache);
+    if (resolveMap === undefined) {
+      resolveMap = new Map();
+      RESOLVE_CACHE.set(cache, resolveMap);
+    }
+  }
+  const resolveKey = resolveMap !== undefined
+    ? `${specifier}::${baseUrl instanceof URL ? baseUrl.href : String(baseUrl ?? '')}`
+    : undefined;
+  let filePath = resolveKey !== undefined ? resolveMap.get(resolveKey) : undefined;
+  if (filePath === undefined) {
+    filePath = resolveEntryFile(specifier, baseUrl);
+    if (resolveKey !== undefined && filePath !== null) {
+      resolveMap.set(resolveKey, filePath);
+    }
+  }
   if (filePath === null) return new Set();
 
   let stat;
@@ -163,30 +200,33 @@ export function scanModuleForTools(specifier, baseUrl, cache) {
     stat = statSync(filePath);
     if (!stat.isFile() || stat.size > MAX_SCAN_BYTES) return new Set();
   } catch {
+    if (resolveKey !== undefined) resolveMap.delete(resolveKey);
     return new Set();
   }
 
   const cached = cache?.get(filePath);
-  if (cached !== undefined && cached.mtimeMs === stat.mtimeMs) {
-    return cached.tools;
+  if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && childrenUnchanged(cached.children)) {
+    return new Set(cached.tools);
   }
 
   const file = readBoundedFile(filePath);
   if (file === null) return new Set();
   const tools = extractRegisteredToolNames(file.content);
+  const children = new Map();
 
   if (tools.size === 0 && file.content.length <= THIN_ENTRY_MAX_BYTES) {
     const dir = dirname(filePath);
     for (const rel of relativeSpecifiers(file.content)) {
       const target = resolve(dir, rel);
-      const child = readBoundedFile(target) ?? readBoundedFile(`${target}.js`) ?? readBoundedFile(`${target}.mjs`);
+      const child = readRelativeModule(target);
       if (child === null) continue;
+      children.set(child.path, child.mtimeMs);
       for (const tool of extractRegisteredToolNames(child.content)) tools.add(tool);
     }
   }
 
-  cache?.set(filePath, { mtimeMs: file.mtimeMs, tools });
-  return tools;
+  cache?.set(filePath, { mtimeMs: file.mtimeMs, children, tools });
+  return new Set(tools);
 }
 
 /** Normalize a plugin specifier for display (e.g. strip `file://` if needed). */
@@ -253,8 +293,12 @@ export async function collectPluginToolMap(ctx, agentPresets, cache) {
             presetOwners.set(presetId, owners);
           }
           const rows = Array.isArray(comp?.rows) ? comp.rows : [];
-          const modules = rows.length > 0
-            ? rows.map(row => row?.moduleName).filter(mod => typeof mod === 'string' && mod.trim().length > 0)
+          const rowModules = rows
+            .filter(row => row?.disabled !== true)
+            .map(row => row?.moduleName)
+            .filter(mod => typeof mod === 'string' && mod.trim().length > 0);
+          const modules = rowModules.length > 0
+            ? rowModules
             : [...extractCompositionModules([comp], presetId)];
           for (const specifier of modules) {
             if (shouldSkipSpecifier(specifier)) continue;
@@ -317,7 +361,8 @@ export function resolveToolSource({
 
   const presetMap = presetId !== undefined ? pluginMap?.presetOwners?.get(presetId) : undefined;
   const globalMap = pluginMap?.globalOwners;
-  const plugin = isPresetOwn
+  const preferPreset = isPresetOwn || presetManaged || exempt;
+  const plugin = preferPreset
     ? (presetMap?.get(name) ?? globalMap?.get(name) ?? null)
     : (globalMap?.get(name) ?? presetMap?.get(name) ?? null);
 

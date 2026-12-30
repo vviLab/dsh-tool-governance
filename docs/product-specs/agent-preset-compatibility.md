@@ -197,10 +197,10 @@
 | 预设组合只暴露模块名 | `dsh-agent-preset-registry/src/index.ts#L186-L201` |
 | Claude Code 重注册循环 | `dsh-claude-preset/index.js#L179-L195` |
 | Claude Code 工具构建器清单 | `dsh-claude-preset/tool-descriptions.js#L250-L262` |
-| 治理能力表与动态 `ownLayer` 检测 | `src/data/preset-capabilities.json`、`src/core/preset-capabilities.js`、`src/index.js#L1323-L1403` |
-| 治理 `slim` 调度式后置与安全跳过 | `src/index.js#L1759-L1855`、`src/index.js#L2015`、`src/index.js#L2080` |
-| 治理冷态门禁与同类加载器保护 | `src/index.js#L2748-L2795`、`src/core/policy.js#L9-L11`、`src/core/policy.js#L94` |
-| 面板自管徽章、内联提示与直通推荐 | `src/client.js#L423-L433`、`src/client.js#L1774-L1777`、`src/client.js#L1811-L1827` |
+| 治理能力表与动态 `ownLayer` 检测 | `src/data/preset-capabilities.json`、`src/core/preset-capabilities.js`、`src/runtime/agent-governor.js`（`warm.scopeMeta` 纯值元数据与 `detectDynamicOwnLayer()`） |
+| 治理 `slim` 调度式后置与安全跳过 | `src/runtime/agent-governor.js`（`scheduleSlimShadows()`、`applySlimShadowsOnce()`、`onPresetSelected()`） |
+| 治理冷态门禁与同类加载器保护 | `src/runtime/http-api.js`（`validatePresetSlimGate()`）、`src/core/policy.js`（`CONFLICT_LOADERS`、`governanceSets()`） |
+| 面板自管徽章、内联提示与直通推荐 | `src/client.js` |
 | 实测会话 | `session-daf3a236-3e0b-42ef-85b1-7d290e72ac32`、`session-ad6e1925-70b3-47e1-9e96-3bd79377ddee` |
 
 ### B. 术语
@@ -213,3 +213,4 @@
 
 - 初版（2026-12-08）：建立第三方自管预设兼容的设计基线，尚无已落地实现，按 W8 豁免历史纠偏留痕。
 - `设计稿中 P0–P2 均未落地、slim 在 attachAgent 同步注册且 ownLayer 无法识别同名覆写 → 已落地 src/data/preset-capabilities.json、src/core/preset-capabilities.js、scheduleSlimShadows 后置、scopeDefs 与描述/执行引用动态同名检测、CONFLICT_LOADERS 防死锁保护、catalogReachable 回读与面板提示，309/309 自动化测试与独立只读 Review 闭环通过 → 依据：src/index.js#L1323-L1403、src/index.js#L1759-L1855、src/core/policy.js#L94、src/client.js#L1774-L1827 及 tests/preset-capabilities.test.mjs`
+- `v3.4.0 架构拆解与跨租约引用加固（2026-12-30） → Host 运行时迁入 src/runtime/agent-governor.js 与 src/runtime/http-api.js；warm.scopeDefs 改为纯值 warm.scopeMeta 避免跨已销毁 lease 持有活 ToolDefinition 或比对 execute 引用；preset-capabilities.js 补齐 rows[].moduleName、禁用行过滤、循环引用防护与 scoped 包边界匹配 → 依据：src/runtime/agent-governor.js、src/runtime/http-api.js、src/core/preset-capabilities.js 及 docs/handoffs/2026-12-30-v3.4.0-audit-remediation.md`

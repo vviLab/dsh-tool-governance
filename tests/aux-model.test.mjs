@@ -198,3 +198,89 @@ test('returns undefined on missing services, malformed routes, conflicts, and fa
   );
   withConfigure.dispose();
 });
+
+test('deduplicates concurrent bindSlot initialization, disposes slots, honors AbortSignal, and coexists with pre-registered aux-slot', async () => {
+  let loadCount = 0;
+  let bindCount = 0;
+  let disposedCount = 0;
+  const route = createDraftAuxRoute({
+    ctx: { marker: 'concurrent' },
+    getService: () => ({}),
+    loadModule: async () => {
+      loadCount += 1;
+      await new Promise(resolve => setTimeout(resolve, 15));
+      return {
+        AuxiliaryModel: {
+          bindSlot() {
+            bindCount += 1;
+            return {
+              async resolve() {
+                return { route: { provider: 'aux', model: 'fast' } };
+              },
+              dispose() {
+                disposedCount += 1;
+              },
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const [a, b, c] = await Promise.all([
+    route.resolve({ provider: 'p', model: 'm' }),
+    route.resolve({ provider: 'p', model: 'm' }),
+    route.resolve({ provider: 'p', model: 'm' }),
+  ]);
+  assert.equal(loadCount, 1);
+  assert.equal(bindCount, 1);
+  assert.equal(a.model, 'fast');
+  assert.equal(b.model, 'fast');
+  assert.equal(c.model, 'fast');
+
+  // Aborted signal short-circuits cleanly.
+  const ac = new AbortController();
+  ac.abort();
+  assert.equal(await route.resolve({ provider: 'p', model: 'm' }, ac.signal), undefined);
+
+  route.dispose();
+  assert.equal(disposedCount, 1);
+
+  // When official bindSlot cleanly returns empty (no route), do NOT double-register fallback.
+  let fallbackSelectCalls = 0;
+  const emptyOfficial = createDraftAuxRoute({
+    ctx: { marker: 'empty-official' },
+    getService: () => ({
+      register: () => () => {},
+      async select() {
+        fallbackSelectCalls += 1;
+        return { route: { provider: 'fallback', model: 'should-not-run' } };
+      },
+    }),
+    loadModule: async () => ({
+      AuxiliaryModel: {
+        bindSlot() {
+          return { async resolve() { return undefined; } };
+        },
+      },
+    }),
+  });
+  assert.equal(await emptyOfficial.resolve({ provider: 'p', model: 'm' }), undefined);
+  assert.equal(fallbackSelectCalls, 0);
+  emptyOfficial.dispose();
+
+  // When aux-slot.js already declared the task and register() throws Duplicate, fallback still proceeds to select().
+  const preRegistered = createDraftAuxRoute({
+    getService: () => ({
+      register() {
+        throw new Error('Duplicate task id: tool-governance-draft');
+      },
+      async select() {
+        return { route: { provider: 'aux', model: 'coexist-model' } };
+      },
+    }),
+    loadModule: async () => ({}),
+  });
+  assert.deepEqual(await preRegistered.resolve({ provider: 'p', model: 'm' }), { provider: 'aux', model: 'coexist-model' });
+  preRegistered.dispose();
+});

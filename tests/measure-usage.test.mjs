@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
-import { extractSessionPreset, findOriginalDescriptions, measure, parseArgs, toolDefinitionChars } from '../scripts/measure-usage.mjs';
+import { extractSessionPreset, findOriginalDescriptions, measure, parseArgs, readSessionEvents, toolDefinitionChars } from '../scripts/measure-usage.mjs';
 import { createLoaderTool } from '../src/core/loader-tool.js';
 import { catalogText } from '../src/core/policy.js';
 import { clustersWithFrequency, definitionChars } from '../src/core/scan.js';
@@ -624,4 +624,84 @@ test('parseArgs supports --preset and --baseline flags and rejects missing value
   assert.equal(parsed.baseline, '/tmp/base.zstd');
   assert.throws(() => parseArgs(['--preset', '--json']), /missing value for --preset/);
   assert.throws(() => parseArgs(['--baseline=']), /missing value for --baseline/);
+  assert.throws(() => parseArgs(['--session', '/tmp/a.zstd', '--latest']), /cannot combine --session and --latest/);
+  assert.throws(() => parseArgs(['--', 'extra']), /unknown argument extra/);
+});
+
+test('measure verifies slimResident for PTC SDKs, avoids fabricating counts on unknown carrier, and readSessionEvents rejects corrupt/truncated logs', async t => {
+  const policy = {
+    schemaVersion: 1,
+    presets: {
+      standard: { mode: 'governance', tools: { bash: 'slim', read_file: 'slim' } },
+    },
+  };
+  const slim = {
+    maxLength: 400,
+    entries: {
+      bash: { description: 'Run shell command.', sourceHash: hashSourceDescription('Original verbose bash description') },
+      read_file: { description: 'Read file lines.', sourceHash: hashSourceDescription('Original verbose read_file description') },
+    },
+  };
+  const originalDescriptions = {
+    bash: 'A'.repeat(180),
+    read_file: 'B'.repeat(180),
+  };
+
+  // Unknown carrier: must NOT fabricate activeCount or savedDescChars.
+  const unknownRes = measure([], '/tmp/unknown.zstd', { policy, slim, preset: 'standard', originalDescriptions });
+  assert.equal(unknownRes.carrier, 'unknown');
+  assert.equal(unknownRes.slimResident.configuredCount, 2);
+  assert.equal(unknownRes.slimResident.activeCount, 0);
+  assert.equal(unknownRes.slimResident.savedDescChars, 0);
+
+  // PTC carrier: bash has slim description in SDK, read_file still has verbose original -> 1 active, 1 stale.
+  const ptcEvents = [
+    { type: 'request/header', data: { header: { tools: [{ name: 'run_code' }] } } },
+    {
+      type: 'system/message',
+      data: {
+        message: {
+          content: [
+            '```ts',
+            'declare const tools: {',
+            '  /** Run shell command. */',
+            '  bash(args: { command: string }): Promise<string>;',
+            '  /** Original verbose read_file description */',
+            '  read_file(args: { path: string }): Promise<string>;',
+            '};',
+            '```',
+          ].join('\n'),
+        },
+      },
+    },
+  ];
+  const ptcRes = measure(ptcEvents, '/tmp/ptc.zstd', { policy, slim, preset: 'standard', originalDescriptions });
+  assert.equal(ptcRes.carrier, 'ptc');
+  assert.equal(ptcRes.slimResident.configuredCount, 2);
+  assert.equal(ptcRes.slimResident.activeCount, 1);
+  assert.equal(ptcRes.slimResident.staleCount, 1);
+  assert.equal(ptcRes.slimResident.savedDescChars, 180 - 'Run shell command.'.length);
+
+  // Native carrier where a configured slim tool is missing from request/header counts as stale.
+  const nativeMissing = measure(
+    [{ type: 'request/header', data: { tools: [{ name: 'bash', description: 'Run shell command.', parameters: {} }] } }],
+    '/tmp/native.zstd',
+    { policy, slim, preset: 'standard', originalDescriptions },
+  );
+  assert.equal(nativeMissing.slimResident.activeCount, 1);
+  assert.equal(nativeMissing.slimResident.staleCount, 1);
+
+  // readSessionEvents rejects corrupt, truncated, and non-file paths.
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-tg-read-sess-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const corruptFile = join(dir, 'corrupt.zstd');
+  await writeFile(corruptFile, Buffer.from('not-zstd'));
+  await assert.rejects(() => readSessionEvents(corruptFile), /failed to decode/);
+
+  const validFrame = zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'session', id: 's1' })}\n`));
+  const truncatedFile = join(dir, 'trunc.zstd');
+  await writeFile(truncatedFile, Buffer.concat([validFrame, validFrame.subarray(0, Math.min(8, validFrame.length - 1))]));
+  await assert.rejects(() => readSessionEvents(truncatedFile), /failed to decode/);
+
+  await assert.rejects(() => readSessionEvents(dir), /not a regular file/);
 });

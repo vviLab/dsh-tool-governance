@@ -4,6 +4,7 @@
  * @module tool-governance/core/policy
  */
 import { RESERVED_TOOL, LOADER_TOOL } from './config.js';
+import { mcpServerOf } from './clusters.js';
 
 /** Known third-party global loader tools that must not be folded/disabled to prevent self-lockout. */
 export const CONFLICT_LOADERS = Object.freeze(['tool_activate', 'load_tools']);
@@ -23,6 +24,9 @@ export function isConflictLoader(name) {
 
 /** Loader batch ceiling from the catalog contract (docs/spec.md A05 / F05). */
 export const MAX_LOAD_BATCH = 20;
+
+/** Maximum number of distinct cluster IDs evaluated in one `tg_load_tools` call. */
+export const MAX_CLUSTER_BATCH = 20;
 
 /** Maximum number of tool names returned in `available` on a rejected load. */
 export const MAX_AVAILABLE_HINT = 30;
@@ -106,7 +110,10 @@ export function governanceSets({ tools, existing, upstreamHidden, presetViewReli
     if (name === RESERVED_TOOL || name === LOADER_TOOL || isConflictLoader(name)) continue;
     const upstreamHiddenBySource = presetViewReliable && upstreamHidden.has(name);
     if (state === 'disabled') {
-      deny.add(name);
+      // Never hide a tool mid-session once already exposed (`pinned`) or
+      // unlocked (`loaded`): removing visible tools mid-session triggers
+      // `tool-removal` baseline resets on `addition-only` routes.
+      if (!loaded.has(name) && pinned?.has(name) !== true) deny.add(name);
       disabled.push(name);
       continue;
     }
@@ -144,10 +151,11 @@ export function presetOnlySets({ globalNames, presetOwn, keep, keepPrefixes, exe
   const kept = [];
   const deny = new Set();
   const untouchable = new Set(exempt ?? []);
+  const cleanPrefixes = (keepPrefixes ?? []).filter(prefix => typeof prefix === 'string' && prefix.length > 0);
   for (const name of globalNames) {
     if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
     if (untouchable.has(name)) continue;
-    if (presetOwn.has(name) || keep.includes(name) || keepPrefixes.some(prefix => name.startsWith(prefix))) {
+    if (presetOwn.has(name) || keep.includes(name) || cleanPrefixes.some(prefix => name.startsWith(prefix))) {
       kept.push(name);
       continue;
     }
@@ -270,7 +278,8 @@ export function summarize(description, max = 120) {
 
   const first = firstSentenceEnd(flat);
   if (first > 0 && costOf(flat.slice(0, first)) <= max) {
-    return trimToBalanced(flat.slice(0, first)).trim();
+    const balancedFirst = trimToBalanced(flat.slice(0, first)).trim();
+    if (balancedFirst.length > 0) return balancedFirst;
   }
 
   // A description without a sentence terminator is still one sentence: return
@@ -295,7 +304,9 @@ export function summarize(description, max = 120) {
  * @returns {string} curated summary, or the deterministic fallback.
  */
 export function summaryFor(name, description, entries, local) {
-  const override = local?.[name];
+  const override = local !== null && typeof local === 'object' && Object.hasOwn(local, name)
+    ? local[name]
+    : undefined;
   if (typeof override === 'string' && override.length > 0) return override;
   const text = typeof description === 'string' ? description.replace(/\s+/gu, ' ').trim() : '';
   for (const entry of Array.isArray(entries) ? entries : []) {
@@ -317,48 +328,6 @@ export function summaryFor(name, description, entries, local) {
  * @param {boolean} [input.ptc] - true when rendered for a PTC root (`run_code` program bindings).
  * @returns {string} prompt section text, or '' when no tool is deferred.
  */
-/**
- * Detect whether one text sample is predominantly Chinese (CJK >= 20% of non-whitespace chars).
- * @param {string} text - description text.
- * @returns {boolean} true when Chinese-dominant.
- */
-function isChineseText(text) {
-  if (typeof text !== 'string') return false;
-  let nonSpace = 0;
-  let cjk = 0;
-  for (const ch of text) {
-    if (/\s/.test(ch)) continue;
-    nonSpace += 1;
-    const cp = ch.codePointAt(0);
-    if (cp >= 0x3400 && cp <= 0x9fff) cjk += 1;
-  }
-  return nonSpace > 0 && cjk / nonSpace >= 0.2;
-}
-
-/**
- * Resolve the effective catalog/loader template language (`'en' | 'zh'`).
- * - `'en'` → `'en'`
- * - `'zh'` → `'zh'`
- * - `'source'` → inspect deferred tool descriptions; `'en'` when >= 50% are
- *   non-Chinese (or when no sample is available), otherwise `'zh'`.
- * @param {string | undefined} language - configured draft language (`'source' | 'en' | 'zh'`).
- * @param {readonly string[]} [descriptions] - original descriptions of deferred tools.
- * @returns {'en' | 'zh'} effective template language.
- */
-export function resolveCatalogLanguage(language, descriptions = []) {
-  if (language === 'en') return 'en';
-  if (language === 'zh') return 'zh';
-  let samples = 0;
-  let enCount = 0;
-  for (const desc of Array.isArray(descriptions) ? descriptions : []) {
-    if (typeof desc !== 'string' || desc.trim().length === 0) continue;
-    samples += 1;
-    if (!isChineseText(desc)) enCount += 1;
-  }
-  if (samples === 0) return 'en';
-  return enCount * 2 >= samples ? 'en' : 'zh';
-}
-
 export function catalogText({ clusters, summaries, clusterHints = {}, ptc = false }) {
   const rows = [];
   for (const cluster of clusters) {
@@ -518,66 +487,84 @@ export function capAvailable(names, clusterList, limit = MAX_AVAILABLE_HINT) {
  * @param {Set<string>} [input.unavailable] - previously unlocked names that are no longer exposed to this Agent.
  * @returns {{ ok: boolean, loaded: string[], alreadyLoaded: string[], rejected: Array<{ name: string, reason: string, message?: string, suggestions?: string[] }>, available: string[], availableClusters?: string[], availableTruncated?: boolean, targets: string[] }}
  */
-export function expandLoadRequest({ names, clusters, clusterList, existing, loadable = new Set(), disabled, loaded, unavailable = new Set() }) {
+export function expandLoadRequest({ names, clusters, clusterList, existing, loadable = new Set(), disabled, loaded, pinned, unavailable = new Set() }) {
   const rejected = [];
   const requested = [];
+  const requestedSet = new Set();
   const pushName = raw => {
     if (typeof raw !== 'string') return;
     const name = raw.trim();
-    if (name.length === 0 || requested.includes(name)) return;
+    if (name.length === 0 || requestedSet.has(name)) return;
+    requestedSet.add(name);
     requested.push(name);
   };
   const explicitNames = [];
+  const explicitNameSet = new Set();
   if (Array.isArray(names)) {
     for (const raw of names) {
       if (typeof raw !== 'string') continue;
       const name = raw.trim();
-      if (name.length === 0 || explicitNames.includes(name)) continue;
+      if (name.length === 0 || explicitNameSet.has(name)) continue;
+      explicitNameSet.add(name);
       explicitNames.push(name);
     }
   }
   // A name longer than any real identifier is refused before it reaches the
-  // suggestion scan, whose edit-distance cost grows with the query length.
+  // batch ceiling or suggestion scan, so an oversized entry never poisons a
+  // valid batch of up to `MAX_LOAD_BATCH` names.
+  const validExplicitNames = [];
   for (const name of explicitNames) {
-    if (name.length > MAX_NAME_LENGTH) rejected.push({ name, reason: 'invalid', message: `工具名超过 ${MAX_NAME_LENGTH} 个字符` });
-  }
-  const oversizedNames = new Set(rejected.map(entry => entry.name));
-  if (Array.isArray(clusters)) {
-    for (const raw of clusters) {
-      if (typeof raw !== 'string') continue;
-      if (raw.trim().length > MAX_NAME_LENGTH) rejected.push({ name: raw.trim(), reason: 'invalid', message: `工具簇标识超过 ${MAX_NAME_LENGTH} 个字符` });
+    if (name.length > MAX_NAME_LENGTH) {
+      rejected.push({ name, reason: 'invalid', message: `Tool name exceeds ${MAX_NAME_LENGTH} characters.` });
+    } else {
+      validExplicitNames.push(name);
     }
   }
-  // Only names the model can still unlock belong in `available`: listing
-  // resident tools invites pointless loads and dilutes the correction hint.
-  const available = [...loadable]
-    .filter(name => name !== RESERVED_TOOL && name !== LOADER_TOOL && !disabled.has(name) && !loaded.has(name) && !unavailable.has(name))
-    .sort();
-  const availableClusters = (clusterList ?? [])
-    .filter(cluster => cluster.tools.some(name => available.includes(name)))
-    .map(cluster => cluster.id);
-  const suggestionPool = [...available, ...availableClusters];
-
-  if (explicitNames.length > MAX_LOAD_BATCH) {
-    rejected.push({
-      name: 'names',
-      reason: 'batch_limit',
-      message: `At most ${MAX_LOAD_BATCH} tool names per batch (received ${explicitNames.length}); split into multiple calls or pass clusters.`,
-    });
-  } else {
-    for (const name of explicitNames) {
-      // An over-long name was already refused above; keep it out of the
-      // suggestion pool scan below.
-      if (oversizedNames.has(name)) continue;
-      pushName(name);
-    }
-  }
+  const uniqueClusterIds = [];
+  const clusterIdSet = new Set();
   if (Array.isArray(clusters)) {
     for (const raw of clusters) {
       if (typeof raw !== 'string') continue;
       const id = raw.trim();
-      if (id.length === 0 || id.length > MAX_NAME_LENGTH) continue;
-      const cluster = (clusterList ?? []).find(item => item.id === id);
+      if (id.length === 0 || clusterIdSet.has(id)) continue;
+      clusterIdSet.add(id);
+      if (id.length > MAX_NAME_LENGTH) {
+        rejected.push({ name: id, reason: 'invalid', message: `Cluster ID exceeds ${MAX_NAME_LENGTH} characters.` });
+      } else {
+        uniqueClusterIds.push(id);
+      }
+    }
+  }
+  // Only names the model can still unlock belong in `available`: listing
+  // resident or pinned tools invites pointless loads and dilutes hints.
+  const available = [...loadable]
+    .filter(name => name !== RESERVED_TOOL && name !== LOADER_TOOL && !disabled.has(name) && !loaded.has(name) && pinned?.has(name) !== true && !unavailable.has(name))
+    .sort();
+  const availableSet = new Set(available);
+  const availableClusters = (clusterList ?? [])
+    .filter(cluster => cluster.tools.some(name => availableSet.has(name)))
+    .map(cluster => cluster.id);
+  const suggestionPool = [...available, ...availableClusters];
+
+  if (validExplicitNames.length > MAX_LOAD_BATCH) {
+    rejected.push({
+      name: 'names',
+      reason: 'batch_limit',
+      message: `At most ${MAX_LOAD_BATCH} tool names per batch (received ${validExplicitNames.length}); split into multiple calls or pass clusters.`,
+    });
+  } else {
+    for (const name of validExplicitNames) pushName(name);
+  }
+  if (uniqueClusterIds.length > MAX_CLUSTER_BATCH) {
+    rejected.push({
+      name: 'clusters',
+      reason: 'batch_limit',
+      message: `At most ${MAX_CLUSTER_BATCH} cluster IDs per call (received ${uniqueClusterIds.length}); split into multiple calls.`,
+    });
+  } else {
+    const clusterById = new Map((clusterList ?? []).map(item => [item.id, item]));
+    for (const id of uniqueClusterIds) {
+      const cluster = clusterById.get(id);
       if (cluster === undefined) {
         const suggestions = suggestNames(id, suggestionPool);
         rejected.push(suggestions.length > 0 ? { name: id, reason: 'unknown', suggestions } : { name: id, reason: 'unknown' });
@@ -602,7 +589,7 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
     }
     // A disabled tool is masked for this Agent, so it is absent from the live
     // view; the configuration, not the view, is what knows it exists.
-    if (disabled.has(name)) {
+    if (disabled.has(name) && pinned?.has(name) !== true && !loaded.has(name)) {
       rejected.push({ name, reason: 'disabled' });
       continue;
     }
@@ -619,14 +606,15 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
       rejected.push(suggestions.length > 0 ? { name: name, reason: 'unknown', suggestions } : { name: name, reason: 'unknown' });
       continue;
     }
-    if (loaded.has(name) || !loadable.has(name)) {
+    if (loaded.has(name) || pinned?.has(name) === true || !loadable.has(name)) {
       alreadyLoaded.push(name);
       continue;
     }
     targets.push(name);
   }
   const ok = rejected.length === 0;
-  const remainingAvailable = ok ? [] : available.filter(name => !targets.includes(name));
+  const targetSet = new Set(targets);
+  const remainingAvailable = ok ? [] : available.filter(name => !targetSet.has(name));
   const capped = ok ? { available: [] } : capAvailable(remainingAvailable, clusterList);
   const out = {
     ok,
@@ -639,21 +627,6 @@ export function expandLoadRequest({ names, clusters, clusterList, existing, load
   if (capped.availableClusters !== undefined) out.availableClusters = capped.availableClusters;
   if (capped.availableTruncated === true) out.availableTruncated = true;
   return out;
-}
-
-/**
- * Best-effort MCP server name parsed from `mcp__<server>__<raw>`.
- * Parsing this back is outside the host's contract (normalization/truncation is
- * lossy), so a miss is harmless: the candidate simply matches no section.
- * @param {string} name - tool name.
- * @returns {string | undefined} server segment.
- */
-function mcpServerOf(name) {
-  if (typeof name !== 'string' || !name.startsWith('mcp__')) return undefined;
-  const rest = name.slice('mcp__'.length);
-  const separator = rest.indexOf('__');
-  if (separator <= 0) return undefined;
-  return rest.slice(0, separator);
 }
 
 /** Prompt sections that exist independently of tool registration. */
@@ -681,7 +654,7 @@ const STATIC_SECTION_GROUPS = Object.freeze({
  *   server is masked, the server-level instruction section `mcp:<server>` is
  *   withdrawn too so stale server instructions do not advertise hidden tools.
  * @param {Set<string>} masked - names masked for this Agent.
- * @param {Iterable<[string, string]>} [declared] - `[section, toolName]` pairs read from tool definitions' `guidance.section`, covering shared sections the name-based derivation cannot know.
+ * @param {Iterable<[string, string | Iterable<string>]>} [declared] - `[section, toolNameOrSet]` pairs read from tool definitions' `guidance.section`, covering shared sections the name-based derivation cannot know.
  * @param {Iterable<string>} [existing] - live tool names visible to the Agent before masking, used to distinguish on-demand MCP loaders and all-masked eager servers.
  * @returns {Set<string>} section names to withdraw.
  */
@@ -691,7 +664,16 @@ export function hiddenStaticSections(masked, declared, existing) {
     if (names.some(name => masked.has(name))) out.add(section);
   }
   for (const [section, source] of declared ?? []) {
-    if (masked.has(source)) out.add(section);
+    if (typeof source === 'string') {
+      if (masked.has(source)) out.add(section);
+    } else if (source !== null && source !== undefined && typeof source[Symbol.iterator] === 'function') {
+      for (const toolName of source) {
+        if (masked.has(toolName)) {
+          out.add(section);
+          break;
+        }
+      }
+    }
   }
   const activeMcpLoaders = new Set();
   const maskedMcpLoaders = new Set();
@@ -700,7 +682,7 @@ export function hiddenStaticSections(masked, declared, existing) {
     mcpServerTools = new Map();
     for (const name of existing) {
       const server = mcpServerOf(name);
-      if (server === undefined) continue;
+      if (server === null) continue;
       if (isConflictLoader(name)) {
         if (masked.has(name)) maskedMcpLoaders.add(server);
         else activeMcpLoaders.add(server);
@@ -718,7 +700,7 @@ export function hiddenStaticSections(masked, declared, existing) {
   for (const name of masked) {
     if (name === RESERVED_TOOL) continue;
     const server = mcpServerOf(name);
-    if (server !== undefined) {
+    if (server !== null) {
       maskedMcpServers.add(server);
       if (!activeMcpLoaders.has(server)) out.add(`mcp:${server}:tools`);
     }
@@ -752,7 +734,7 @@ export function sectionsForTools(toolNames) {
   for (const name of set) {
     if (name === RESERVED_TOOL || name === LOADER_TOOL || isConflictLoader(name)) continue;
     const server = mcpServerOf(name);
-    if (server !== undefined) {
+    if (server !== null) {
       out.add(`mcp:${server}`);
       out.add(`mcp:${server}:tools`);
     }

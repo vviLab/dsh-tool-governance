@@ -7,9 +7,7 @@
  * file means "follow the profile's default model" again.
  * @module tool-governance/core/draft
  */
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { profileFilePath, readJsonConfigFile, removeConfigFile, writeAtomicText } from './fs-store.js';
 import { DEFAULT_LENGTH_TIER, isLengthTier, resolveLengthTier } from './summaries.js';
 
 /** Supported drafting-route schema version. */
@@ -42,7 +40,7 @@ export function draftLanguageList() {
 }
 
 /** Provider and model ids come from adapters; allow their usual punctuation. */
-const ROUTE_PART = /^[A-Za-z0-9][\w.:/@-]*$/u;
+const ROUTE_PART = /^[A-Za-z0-9_@][\w.:/@-]*$/u;
 
 const MAX_PROVIDER_LENGTH = 120;
 const MAX_MODEL_LENGTH = 200;
@@ -55,9 +53,7 @@ const MAX_MODEL_LENGTH = 200;
  * @returns {string} absolute path.
  */
 export function draftPath(profileDir, profileName, home) {
-  if (typeof profileDir === 'string' && profileDir.length > 0) return join(profileDir, 'tool-governance-draft.json');
-  const name = typeof profileName === 'string' && profileName.length > 0 ? profileName : 'web';
-  return join(home, 'profiles', name, 'tool-governance-draft.json');
+  return profileFilePath(profileDir, profileName, home, 'tool-governance-draft.json');
 }
 
 /**
@@ -85,26 +81,21 @@ export function normalizeRoute(value) {
  * @returns {{ route?: { provider: string, model: string }, lengthTier: string, warnings: string[], corrupt: boolean, exists: boolean }}
  */
 export function readDraftRoute(path) {
-  let text;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch (error) {
-    if (error?.code === 'ENOENT') return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [], corrupt: false, exists: false };
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [`cannot read draft route file ${path}: ${error?.message ?? error}`], corrupt: true, exists: true };
+  const loaded = readJsonConfigFile(path, 'draft route file');
+  if (!loaded.exists) {
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [], corrupt: false, exists: false, readable: true };
   }
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch (error) {
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [`draft route file ${path} is not valid JSON: ${error?.message ?? error}`], corrupt: true, exists: true };
+  if (!loaded.readable || loaded.corrupt) {
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: loaded.warnings, corrupt: true, exists: true, readable: loaded.readable };
   }
+  const raw = loaded.raw;
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [`draft route file ${path} is not a JSON object`], corrupt: true, exists: true };
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings: [`draft route file ${path} is not a JSON object`], corrupt: true, exists: true, readable: true };
   }
   const warnings = [];
-  if (raw.schemaVersion !== undefined && raw.schemaVersion !== DRAFT_SCHEMA_VERSION) {
-    warnings.push(`draft route schema ${raw.schemaVersion} is not supported (${DRAFT_SCHEMA_VERSION})`);
-    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings, corrupt: true, exists: true };
+  if (raw.schemaVersion !== DRAFT_SCHEMA_VERSION) {
+    warnings.push(`draft route schema ${JSON.stringify(raw.schemaVersion)} is not supported (${DRAFT_SCHEMA_VERSION})`);
+    return { route: undefined, lengthTier: DEFAULT_LENGTH_TIER, language: DEFAULT_DRAFT_LANGUAGE, warnings, corrupt: true, exists: true, readable: true };
   }
   const route = normalizeRoute(raw?.route);
   if (route === undefined && raw?.route !== undefined && raw?.route !== null) {
@@ -114,7 +105,7 @@ export function readDraftRoute(path) {
   if (tier.warning !== undefined) warnings.push(tier.warning);
   const lang = resolveDraftLanguage(raw?.language);
   if (lang.warning !== undefined) warnings.push(lang.warning);
-  return { route, lengthTier: tier.tier, language: lang.language, warnings, corrupt: false, exists: true };
+  return { route, lengthTier: tier.tier, language: lang.language, warnings, corrupt: false, exists: true, readable: true };
 }
 
 /**
@@ -128,19 +119,19 @@ export function readDraftRoute(path) {
  * @param {string} path - route file path.
  * @param {{ provider: string, model: string } | null | undefined} route - route to save.
  * @param {string} [lengthTier] - tier to persist; unknown values fall back to the default.
- * @returns {{ written: boolean, route?: { provider: string, model: string }, lengthTier: string }} outcome.
+ * @param {string} [language] - drafting language mode.
+ * @returns {{ written: boolean, route?: { provider: string, model: string }, lengthTier: string, language: string }} outcome.
  */
 export function writeDraftRoute(path, route, lengthTier, language) {
+  const hasRouteArg = route !== undefined && route !== null;
   const clean = normalizeRoute(route);
+  if (hasRouteArg && clean === undefined) {
+    throw new Error('draft route must specify valid provider and model strings');
+  }
   const tier = isLengthTier(lengthTier) ? lengthTier : DEFAULT_LENGTH_TIER;
   const lang = isDraftLanguage(language) ? language : DEFAULT_DRAFT_LANGUAGE;
   if (clean === undefined && tier === DEFAULT_LENGTH_TIER && lang === DEFAULT_DRAFT_LANGUAGE) {
-    try {
-      rmSync(path, { force: true });
-    } catch (error) {
-      // `force` only suppresses ENOENT; surface real filesystem failures.
-      throw error;
-    }
+    removeConfigFile(path);
     return { written: false, lengthTier: tier, language: lang };
   }
   const document = {
@@ -150,34 +141,6 @@ export function writeDraftRoute(path, route, lengthTier, language) {
     lengthTier: tier,
     language: lang,
   };
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
-  try {
-    const fd = openSync(tmp, 'wx', 0o600);
-    try {
-      writeSync(fd, `${JSON.stringify(document, null, 2)}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, path);
-    try {
-      const dirFd = openSync(dirname(path), 'r');
-      try {
-        fsyncSync(dirFd);
-      } finally {
-        closeSync(dirFd);
-      }
-    } catch {
-      // Directory fsync is best-effort.
-    }
-  } catch (error) {
-    try {
-      unlinkSync(tmp);
-    } catch {
-      // Already renamed or never created.
-    }
-    throw error;
-  }
+  writeAtomicText(path, `${JSON.stringify(document, null, 2)}\n`);
   return { written: true, route: clean, lengthTier: tier, language: lang };
 }

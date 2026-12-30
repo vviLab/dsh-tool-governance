@@ -1,29 +1,34 @@
 name: release
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-main
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: 测试并发布 Release
+  verify:
+    name: 验证门禁（测试、计数与打包）
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: 检出仓库
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: 准备 Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
 
@@ -31,14 +36,79 @@ jobs:
       - name: 测试门禁（npm test）
         run: npm test
 
+      - name: 文档计数门禁（check:counts）
+        run: npm run check:counts
+
+      - name: 校验文档与 CHANGELOG 版本号一致
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+            const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const checks = [
+              ["CHANGELOG.md", new RegExp(`^##\\s+\\[?v?${escaped}\\]?(?:\\s|$)`, "m")],
+              ["README.md", new RegExp(`v?${escaped}`)],
+              ["README.en.md", new RegExp(`v?${escaped}`)],
+              ["AGENTS.md", new RegExp(`v?${escaped}`)],
+              ["docs/install-and-rollback.md", new RegExp(`v?${escaped}`)],
+            ];
+            let failed = 0;
+            for (const [file, pattern] of checks) {
+              const text = readFileSync(file, "utf8");
+              if (!pattern.test(text)) {
+                console.error(`Version ${version} missing in ${file}`);
+                failed += 1;
+              }
+            }
+            if (failed > 0) process.exit(1);
+            console.log(`Version ${version} verified across ${checks.length} docs.`);
+          '
+
+      - name: 预检打包清单（npm pack --dry-run）
+        run: npm pack --dry-run
+
+  release:
+    name: 发布 GitHub Release
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 准备 Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
       - name: 判断版本号是否需要发布
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           version="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; console.log(JSON.parse(readFileSync("package.json", "utf8")).version)')"
-          latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/dev/null || true)"
+          is_prerelease="$(node -e 'const v = process.argv[1].replace(/^v/, "").split("+")[0]; console.log(v.includes("-") ? "true" : "false")' "$version")"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
+
+          latest_err="$(mktemp)"
+          if latest_raw="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>"$latest_err")"; then
+            latest="$latest_raw"
+          elif grep -q '404' "$latest_err"; then
+            latest=""
+          else
+            cat "$latest_err" >&2
+            rm -f "$latest_err"
+            echo "::error::查询最新 Release 失败，已中止发布"
+            exit 1
+          fi
+          rm -f "$latest_err"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
 
           if [ -z "$latest" ]; then
@@ -49,12 +119,46 @@ jobs:
 
           compare="$(node -e '
             const [latest, version] = process.argv.slice(1);
-            const parse = (v) => v.replace(/^v/, "").split("-")[0].split(".").map((n) => Number(n) || 0);
+            const parse = (raw) => {
+              const noBuild = raw.trim().replace(/^v/, "").split("+")[0];
+              const dash = noBuild.indexOf("-");
+              const core = (dash === -1 ? noBuild : noBuild.slice(0, dash)).split(".").map((n) => Number(n));
+              const pre = dash === -1 ? [] : noBuild.slice(dash + 1).split(".");
+              if (core.length !== 3 || core.some((n) => !Number.isInteger(n) || n < 0)) {
+                throw new Error(`Invalid SemVer: ${raw}`);
+              }
+              return { core, pre };
+            };
             const a = parse(latest);
             const b = parse(version);
             for (let i = 0; i < 3; i += 1) {
-              if ((b[i] || 0) > (a[i] || 0)) { console.log("newer"); process.exit(0); }
-              if ((b[i] || 0) < (a[i] || 0)) { console.log("older"); process.exit(0); }
+              if (b.core[i] !== a.core[i]) {
+                console.log(b.core[i] > a.core[i] ? "newer" : "older");
+                process.exit(0);
+              }
+            }
+            if (a.pre.length === 0 && b.pre.length === 0) { console.log("same"); process.exit(0); }
+            if (a.pre.length === 0 && b.pre.length > 0) { console.log("older"); process.exit(0); }
+            if (a.pre.length > 0 && b.pre.length === 0) { console.log("newer"); process.exit(0); }
+            const len = Math.max(a.pre.length, b.pre.length);
+            for (let i = 0; i < len; i += 1) {
+              if (i >= a.pre.length) { console.log("newer"); process.exit(0); }
+              if (i >= b.pre.length) { console.log("older"); process.exit(0); }
+              const ai = a.pre[i];
+              const bi = b.pre[i];
+              if (ai === bi) continue;
+              const aNum = /^\d+$/.test(ai);
+              const bNum = /^\d+$/.test(bi);
+              if (aNum && bNum) {
+                console.log(Number(bi) > Number(ai) ? "newer" : "older");
+                process.exit(0);
+              }
+              if (aNum !== bNum) {
+                console.log(bNum ? "older" : "newer");
+                process.exit(0);
+              }
+              console.log(bi > ai ? "newer" : "older");
+              process.exit(0);
             }
             console.log("same");
           ' "$latest" "$version")"
@@ -78,29 +182,40 @@ jobs:
         id: pack
         if: steps.version.outputs.publish == 'true'
         run: |
-          npm pack
-          tarball="$(ls -1t ./*.tgz | head -n 1)"
+          tarball="$(npm pack --json | node --input-type=module -e 'import { readFileSync } from "node:fs"; const items = JSON.parse(readFileSync(0, "utf8")); if (!Array.isArray(items) || !items[0]?.filename) process.exit(1); console.log(items[0].filename)')"
           echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
           echo "已生成 $tarball，内容如下："
           tar -tzf "$tarball" | sort
 
       - name: 生成 Release Notes（优先截取 CHANGELOG.md，缺失时回退 commit 汇总）
         if: steps.version.outputs.publish == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          LATEST_TAG: ${{ steps.version.outputs.latest }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          node scripts/extract-release-notes.mjs \
-            --version "${{ steps.version.outputs.version }}" \
-            --latest "${{ steps.version.outputs.latest }}" \
-            --repo "${{ github.repository }}" \
-            > release-notes.md
+          args=(--version "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY")
+          if [ -n "$LATEST_TAG" ]; then
+            args+=(--latest "$LATEST_TAG")
+          fi
+          node scripts/extract-release-notes.mjs "${args[@]}" > release-notes.md
           cat release-notes.md
 
       - name: 创建 GitHub Release
         if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
+          TARBALL_PATH: ${{ steps.pack.outputs.tarball }}
         run: |
-          gh release create "v${{ steps.version.outputs.version }}" \
-            "${{ steps.pack.outputs.tarball }}" \
+          extra_flags=()
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            extra_flags+=(--prerelease)
+          fi
+          gh release create "v${RELEASE_VERSION}" \
+            "${TARBALL_PATH}" \
             --target "${GITHUB_SHA}" \
-            --title "v${{ steps.version.outputs.version }}" \
-            --notes-file release-notes.md
+            --title "v${RELEASE_VERSION}" \
+            --notes-file release-notes.md \
+            "${extra_flags[@]}"

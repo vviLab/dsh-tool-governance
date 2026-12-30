@@ -6,9 +6,7 @@
  * schema version is never rewritten; the plugin degrades to zero intervention.
  * @module tool-governance/core/config
  */
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { profileFilePath, readJsonConfigFile, writeAtomicText } from './fs-store.js';
 
 /** Supported policy schema version. */
 export const SCHEMA_VERSION = 1;
@@ -61,11 +59,7 @@ export function setOwn(target, key, value) {
  * @returns {string} absolute policy path.
  */
 export function policyPath(profileDir, profileName, home) {
-  if (typeof profileDir === 'string' && profileDir.length > 0) {
-    return join(profileDir, 'tool-governance.json');
-  }
-  const name = typeof profileName === 'string' && profileName.length > 0 ? profileName : 'web';
-  return join(home, 'profiles', name, 'tool-governance.json');
+  return profileFilePath(profileDir, profileName, home, 'tool-governance.json');
 }
 
 /** One string array cleaned of empty strings, duplicates, and reserved names. */
@@ -114,6 +108,10 @@ function normalizePreset(raw, presetId, warnings) {
       // `__proto__` must become data, not a prototype assignment.
       const tools = {};
       for (const [name, state] of Object.entries(source.tools)) {
+        if (name.trim().length === 0) {
+          warnings.push(`preset "${presetId}": ignored empty tool name`);
+          continue;
+        }
         if (name === RESERVED_TOOL || name === LOADER_TOOL) continue;
         if (!TOOL_STATES.includes(state)) {
           warnings.push(`preset "${presetId}": tool "${name}" has unknown state ${JSON.stringify(state)}, treated as resident`);
@@ -152,6 +150,10 @@ export function validatePresetBody(body) {
       problems.push('tools must be an object');
     } else {
       for (const [name, state] of Object.entries(body.tools)) {
+        if (name.trim().length === 0) {
+          problems.push('tool name must not be empty');
+          continue;
+        }
         if (!TOOL_STATES.includes(state)) problems.push(`tool "${name}" has unknown state ${JSON.stringify(state)}`);
       }
     }
@@ -215,36 +217,20 @@ export function normalizePolicy(raw) {
  * @returns {{ policy: object, warnings: string[], corrupt: boolean, exists: boolean, readable: boolean }}
  */
 export function readPolicy(path) {
-  let text;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      return { policy: emptyPolicy(), warnings: [], corrupt: false, exists: false, readable: true };
-    }
-    // The file exists but cannot be read. It must not be mistaken for an
-    // uninitialized profile: initialization would overwrite it without a backup.
+  const loaded = readJsonConfigFile(path, 'policy file');
+  if (!loaded.exists) {
+    return { policy: emptyPolicy(), warnings: [], corrupt: false, exists: false, readable: true };
+  }
+  if (!loaded.readable || loaded.corrupt) {
     return {
       policy: emptyPolicy(),
-      warnings: [`cannot read policy file ${path}: ${error?.message ?? error}`],
+      warnings: loaded.warnings,
       corrupt: true,
       exists: true,
-      readable: false,
+      readable: loaded.readable,
     };
   }
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch (error) {
-    return {
-      policy: emptyPolicy(),
-      warnings: [`policy file ${path} is not valid JSON: ${error?.message ?? error}`],
-      corrupt: true,
-      exists: true,
-      readable: true,
-    };
-  }
-  return { ...normalizePolicy(raw), exists: true, readable: true };
+  return { ...normalizePolicy(loaded.raw), exists: true, readable: true };
 }
 
 /**
@@ -257,45 +243,10 @@ export function writePolicy(path, policy) {
   const document = {
     schemaVersion: SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
-    presets: policy.presets ?? {},
+    presets: policy?.presets ?? {},
   };
-  mkdirSync(dirname(path), { recursive: true });
-  // Unpredictable name + O_EXCL: two writers (or a pre-created symlink) can
-  // never share or hijack the temporary file.
-  const tmp = `${path}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
-  try {
-    const fd = openSync(tmp, 'wx', 0o600);
-    try {
-      writeSync(fd, `${JSON.stringify(document, null, 2)}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, path);
-    syncDirectory(dirname(path));
-  } catch (error) {
-    try {
-      unlinkSync(tmp);
-    } catch {
-      // Already renamed or never created.
-    }
-    throw error;
-  }
+  writeAtomicText(path, `${JSON.stringify(document, null, 2)}\n`);
   return document;
-}
-
-/** Best-effort directory entry durability after a rename. */
-function syncDirectory(dir) {
-  try {
-    const fd = openSync(dir, 'r');
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    // Not every platform permits opening a directory; the file itself is synced.
-  }
 }
 
 /**
@@ -305,7 +256,10 @@ function syncDirectory(dir) {
  * @returns {{ mode: string, subagents: string, tools: Record<string,string>, keep: string[], keepPrefixes: string[] }}
  */
 export function presetPolicy(policy, presetId) {
-  const found = policy?.presets?.[presetId];
+  const presets = policy?.presets;
+  const found = presets !== null && typeof presets === 'object' && Object.hasOwn(presets, presetId)
+    ? presets[presetId]
+    : undefined;
   return {
     mode: MODES.includes(found?.mode) ? found.mode : 'passthrough',
     subagents: SUBAGENT_SCOPES.includes(found?.subagents) ? found.subagents : DEFAULT_SUBAGENT_SCOPE,
@@ -323,8 +277,11 @@ export function presetPolicy(policy, presetId) {
  * @returns {object} a new policy document.
  */
 export function withPreset(policy, presetId, patch) {
+  const base = policy !== null && typeof policy === 'object' ? policy : emptyPolicy();
+  const presets = { ...(base.presets ?? {}) };
+  setOwn(presets, presetId, patch);
   return {
-    ...policy,
-    presets: { ...(policy.presets ?? {}), [presetId]: patch },
+    ...base,
+    presets,
   };
 }

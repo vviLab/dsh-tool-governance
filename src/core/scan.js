@@ -27,6 +27,20 @@ export function estimateTokens(input) {
 }
 
 /**
+ * Safely read a tool's description string even if backed by a throwing getter.
+ * @param {object} definition - registered tool.
+ * @returns {string} description text, or '' on error/non-string.
+ */
+function safeDescription(definition) {
+  try {
+    const desc = definition?.description;
+    return typeof desc === 'string' ? desc : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Serialize one tool's model-facing definition once for char/token sizing.
  * @param {object} definition - registered tool.
  * @returns {string} serialized JSON, or empty string when not serializable.
@@ -35,7 +49,7 @@ function serializeDefinition(definition) {
   try {
     return JSON.stringify({
       name: definition.name,
-      description: definition.description ?? '',
+      description: safeDescription(definition),
       parameters: definition.parameters ?? {},
     });
   } catch {
@@ -78,20 +92,20 @@ export function sessionCount(value) {
  * @returns {{ tools: Array<{ name: string, chars: number, tokens: number, description: string }>, names: Set<string> }}
  */
 export function describeTools(definitions) {
-  const tools = [];
+  const byName = new Map();
   const names = new Set();
-  for (const definition of definitions) {
+  for (const definition of definitions ?? []) {
     if (typeof definition?.name !== 'string') continue;
     names.add(definition.name);
     const serialized = serializeDefinition(definition);
-    tools.push({
+    byName.set(definition.name, {
       name: definition.name,
       chars: serialized.length,
       tokens: estimateTokens(serialized),
-      description: typeof definition.description === 'string' ? definition.description : '',
+      description: safeDescription(definition),
     });
   }
-  tools.sort((a, b) => a.name.localeCompare(b.name));
+  const tools = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   return { tools, names };
 }
 
@@ -102,12 +116,14 @@ export function describeTools(definitions) {
  * @returns {Array<{ id: string, name: string, builtin: boolean, tools: Array<{ name: string, visibleSessions: number|null, callSessions: number|null, rate: number|null }> }>}
  */
 export function clustersWithFrequency(names, frequency) {
+  const freqObj = frequency !== null && typeof frequency === 'object' ? frequency : undefined;
   return buildClusters(names).map(cluster => ({
     ...cluster,
     tools: cluster.tools.map(name => {
       // `Object.hasOwn`: a tool named `constructor`/`toString` must not read a
       // native function off the prototype and yield a NaN rate.
-      const row = frequency !== undefined && Object.hasOwn(frequency, name) ? frequency[name] : undefined;
+      const rawRow = freqObj !== undefined && Object.hasOwn(freqObj, name) ? freqObj[name] : undefined;
+      const row = rawRow !== null && typeof rawRow === 'object' ? rawRow : undefined;
       // Older frequency tables could count a called-but-never-offered tool
       // only in `callSessions`, which made the rate exceed 100%. Treat the
       // call as proof the tool was available for that session.

@@ -88,10 +88,24 @@ export function apply(ctx, config = {}) {
       });
     }
     if (typeof service.registerPreference !== 'function') return;
-    child.effect(() => service.registerPreference(DRAFT_AUX_TASK.id, read));
+    child.effect(() => {
+      try {
+        const off = service.registerPreference(DRAFT_AUX_TASK.id, read);
+        return typeof off === 'function' ? off : undefined;
+      } catch {
+        return undefined;
+      }
+    });
   });
   ctx.inject?.(['settings'], (child) => {
     if (typeof child.settings?.configure !== 'function') return;
-    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber));
+    child.effect(() => {
+      try {
+        const off = child.settings.configure({ auto: false }, ctx.fiber);
+        return typeof off === 'function' ? off : undefined;
+      } catch {
+        return undefined;
+      }
+    });
   });
 }

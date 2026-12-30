@@ -9,11 +9,12 @@
  * The first request of a session is the only one whose input-token count can
  * be compared across installs: later steps also carry conversation growth.
  */
+import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { decodeZstdFrames, MAX_SESSION_LOG_BYTES, parseEventLines } from '../src/core/sessions.js';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { decodeZstdFramesDetailed, MAX_SESSION_LOG_BYTES, parseEventLines } from '../src/core/sessions.js';
 import { policyPath, readPolicy, setOwn } from '../src/core/config.js';
 import { hashSourceDescription, isValidSourceHash, normalizeDescription, readSlimDescriptions, slimPath } from '../src/core/slim.js';
 
@@ -149,18 +150,30 @@ function measureCatalogInBlock(block) {
 }
 
 /**
- * Measure the PTC SDK declaration starting at `SDK_MARKER` within one text
+ * Extract the PTC SDK declaration starting at `SDK_MARKER` within one text
  * block, stopping at the closing code fence or next section boundary.
  */
-function measureSdkInBlock(block) {
+function extractSdkInBlock(block) {
   const start = block.indexOf(SDK_MARKER);
   if (start === -1) return null;
   const tail = block.slice(start);
   const fence = tail.indexOf('\n```');
-  if (fence !== -1) return fence;
+  if (fence !== -1) return tail.slice(0, fence);
   const nextSection = tail.search(/\n\n(?:#{1,6}\s|<[a-zA-Z][\w:-]*[\s>]|以下工具的完整定义未在本次会话中常驻|The full definitions of the following tools are not resident in this session)/u);
-  if (nextSection !== -1) return nextSection;
-  return tail.trimEnd().length;
+  if (nextSection !== -1) return tail.slice(0, nextSection);
+  return tail.trimEnd();
+}
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function sdkDeclaresToolWithSlim(sdkText, normalizedSdk, toolName, slimText) {
+  if (typeof sdkText !== 'string' || sdkText.length === 0) return false;
+  const escaped = escapeRegExp(toolName);
+  const declRe = new RegExp(`(?:^|[^\\w$])(?:"${escaped}"|'${escaped}'|${escaped})\\s*\\(`, 'm');
+  if (!declRe.test(sdkText)) return false;
+  return normalizedSdk.includes(slimText);
 }
 
 export function measure(events, path, options = {}) {
@@ -246,18 +259,18 @@ export function measure(events, path, options = {}) {
 
   const blocks = firstSystemBlocks ?? [];
   let definitionChars;
+  let sdkText = null;
   if (carrier === 'native') {
     definitionChars = declaredTools.reduce((sum, tool) => sum + toolDefinitionChars(tool), 0);
   } else if (carrier === 'ptc') {
-    let sdkChars = null;
     for (const block of blocks) {
-      const measured = measureSdkInBlock(block);
-      if (measured !== null) {
-        sdkChars = measured;
+      const extracted = extractSdkInBlock(block);
+      if (extracted !== null) {
+        sdkText = extracted;
         break;
       }
     }
-    definitionChars = sdkChars;
+    definitionChars = sdkText === null ? null : sdkText.length;
   } else {
     definitionChars = null;
   }
@@ -294,6 +307,9 @@ export function measure(events, path, options = {}) {
     slimResident.configuredCount = configuredSlim.size;
     const declaredByName = new Map(declaredTools.filter(t => typeof t?.name === 'string').map(t => [t.name, t]));
     const origDescs = options?.originalDescriptions ?? {};
+    const normalizedSdk = sdkText !== null
+      ? normalizeDescription(sdkText.replace(/^\s*\*\s?/gm, ''))
+      : '';
     for (const toolName of configuredSlim) {
       const entry = slimEntries && Object.hasOwn(slimEntries, toolName) ? slimEntries[toolName] : undefined;
       const slimText = normalizeDescription(entry?.description ?? '');
@@ -302,9 +318,8 @@ export function measure(events, path, options = {}) {
         slimResident.staleCount += 1;
         continue;
       }
-      if (declared !== undefined) {
-        const declaredDesc = normalizeDescription(declared.description ?? '');
-        if (declaredDesc === slimText) {
+      if (carrier === 'native') {
+        if (declared !== undefined && normalizeDescription(declared.description ?? '') === slimText) {
           slimResident.activeCount += 1;
           const origDesc = typeof origDescs[toolName] === 'string' ? origDescs[toolName] : '';
           if (origDesc.length > 0) {
@@ -313,13 +328,19 @@ export function measure(events, path, options = {}) {
         } else {
           slimResident.staleCount += 1;
         }
-      } else if (carrier !== 'native') {
-        slimResident.activeCount += 1;
-        const origDesc = typeof origDescs[toolName] === 'string' ? origDescs[toolName] : '';
-        if (origDesc.length > 0) {
-          slimResident.savedDescChars += Math.max(0, Array.from(origDesc).length - Array.from(slimText).length);
+      } else if (carrier === 'ptc') {
+        if (sdkDeclaresToolWithSlim(sdkText, normalizedSdk, toolName, slimText)) {
+          slimResident.activeCount += 1;
+          const origDesc = typeof origDescs[toolName] === 'string' ? origDescs[toolName] : '';
+          if (origDesc.length > 0) {
+            slimResident.savedDescChars += Math.max(0, Array.from(origDesc).length - Array.from(slimText).length);
+          }
+        } else {
+          slimResident.staleCount += 1;
         }
       }
+      // For `carrier === 'unknown'` no declared tool list or SDK was observed,
+      // so do not fabricate active/saved counts.
     }
   }
 
@@ -377,10 +398,25 @@ async function listSessionLogs(home) {
   return files;
 }
 
-/** Read and parse a zstd-compressed v4 session log. */
-async function readSessionEvents(path) {
+/** Read and parse a zstd-compressed v4 session log, enforcing size and decode integrity. */
+export async function readSessionEvents(path) {
+  const info = await stat(path);
+  if (!info.isFile()) {
+    throw new Error(`session log is not a regular file: ${path}`);
+  }
+  if (info.size > MAX_SESSION_LOG_BYTES) {
+    throw new Error(`session log exceeds ${MAX_SESSION_LOG_BYTES} bytes (${info.size}): ${path}`);
+  }
   const buffer = await readFile(path);
-  return parseEventLines(decodeZstdFrames(buffer));
+  if (buffer.length > MAX_SESSION_LOG_BYTES) {
+    throw new Error(`session log exceeds ${MAX_SESSION_LOG_BYTES} bytes (${buffer.length}): ${path}`);
+  }
+  if (buffer.length === 0) return [];
+  const decoded = decodeZstdFramesDetailed(buffer);
+  if (!decoded.ok || decoded.truncated) {
+    throw new Error(`failed to decode zstd session log: ${path}`);
+  }
+  return parseEventLines(decoded.text);
 }
 
 /** Extract `agentPreset` from a parsed session event list, when present. */
@@ -495,6 +531,10 @@ export function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (arg === '--') {
+      if (i + 1 < argv.length) throw new Error(`unknown argument ${argv[i + 1]}`);
+      break;
+    }
     if (arg === '--json') out.json = true;
     else if (arg === '--latest') out.latest = true;
     else if (arg === '--session') { out.session = takeValue('--session', i); i += 1; }
@@ -510,6 +550,9 @@ export function parseArgs(argv) {
     else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`unknown argument ${arg}`);
   }
+  if (out.session !== undefined && out.latest === true) {
+    throw new Error('cannot combine --session and --latest');
+  }
   return out;
 }
 
@@ -522,7 +565,7 @@ async function main() {
   const cachedLogs = args.session === undefined && args.latest ? await listSessionLogs(args.home) : undefined;
   const path = args.session ?? cachedLogs?.[0]?.path;
   if (path === undefined) {
-    console.error('no session log found; pass --session <path>');
+    console.error('no session log found; pass --session <path> or --latest');
     process.exitCode = 2;
     return;
   }
@@ -568,7 +611,16 @@ async function main() {
   console.log(`slim resident     configured=${sr.configuredCount} active=${sr.activeCount} stale=${sr.staleCount} savedDescChars=${sr.savedDescChars}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function isCliEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
+}
+
+if (isCliEntry()) {
   main().catch(error => {
     console.error(`measure-usage failed: ${error?.message ?? error}`);
     process.exitCode = 1;

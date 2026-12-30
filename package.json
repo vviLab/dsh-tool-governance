@@ -1,6 +1,6 @@
 {
   "name": "dsh-tool-governance",
-  "version": "3.3.1",
+  "version": "3.4.0",
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness tool governance: per-preset passthrough / governance / preset-only, opt-in progressive disclosure and environment scan.",
@@ -10,11 +10,12 @@
     "./aux-slot": "./src/aux-slot.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
   "files": [
     "src",
-    "scripts",
+    "scripts/measure-usage.mjs",
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
@@ -26,7 +27,7 @@
     "node": ">=22.15.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-auxiliary-model": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-auxiliary-model": ">=0.4.0-rc.1 <0.5.0",
     "@deepseek-ai/schemastery": ">=3.20.0-alpha.2 <4.0.0"
   },
   "peerDependenciesMeta": {
@@ -62,5 +63,13 @@
     "tool-governance"
   ],
   "author": "haoyu",
-  "license": "SEE LICENSE IN LICENSE"
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vviLab/dsh-tool-governance.git"
+  },
+  "homepage": "https://github.com/vviLab/dsh-tool-governance#readme",
+  "bugs": {
+    "url": "https://github.com/vviLab/dsh-tool-governance/issues"
+  }
 }

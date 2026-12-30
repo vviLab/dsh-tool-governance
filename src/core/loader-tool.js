@@ -5,7 +5,7 @@
  * @module tool-governance/core/loader-tool
  */
 import { LOADER_TOOL, RESERVED_TOOL } from './config.js';
-import { MAX_LOAD_BATCH, MAX_NAME_LENGTH, capAvailable, expandLoadRequest } from './policy.js';
+import { MAX_CLUSTER_BATCH, MAX_LOAD_BATCH, MAX_NAME_LENGTH, capAvailable, expandLoadRequest } from './policy.js';
 
 const RESULT_SCHEMA = Object.freeze({
   type: 'object',
@@ -84,8 +84,9 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         },
         clusters: {
           type: 'array',
+          maxItems: MAX_CLUSTER_BATCH,
           items: { type: 'string', maxLength: MAX_NAME_LENGTH },
-          description: 'Cluster IDs to expand only when multiple paired tools in a cluster are needed (uncapped).',
+          description: `Cluster IDs to expand only when multiple paired tools in a cluster are needed (max ${MAX_CLUSTER_BATCH} cluster IDs per call; expanded tool count is uncapped).`,
         },
       },
       additionalProperties: false,
@@ -115,6 +116,7 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         loadable: env.loadable,
         disabled: env.disabled,
         loaded: state.loaded,
+        pinned: state.pinned,
         unavailable: env.unavailable,
       });
       if (result.targets.length === 0) {
@@ -193,10 +195,25 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
         } catch {
           // Best effort: failed targets are already rolled back from `state.loaded`.
         }
-        if (visibleTargets.length > 0) record(state, visibleTargets);
-        const guidance = visibleTargets.length > 0 && typeof collectGuidance === 'function'
-          ? await collectGuidance(state, visibleTargets)
-          : [];
+        const safeRecord = (names) => {
+          if (typeof record !== 'function') return;
+          try {
+            record(state, names);
+          } catch {
+            // Persistence failure must not turn an already-applied unlock into a failed tool call.
+          }
+        };
+        const safeGuidance = async (names) => {
+          if (typeof collectGuidance !== 'function') return [];
+          try {
+            const items = await collectGuidance(state, names);
+            return Array.isArray(items) ? items : [];
+          } catch {
+            return [];
+          }
+        };
+        if (visibleTargets.length > 0) safeRecord(visibleTargets);
+        const guidance = visibleTargets.length > 0 ? await safeGuidance(visibleTargets) : [];
         const failedResp = buildFailedResp(
           visibleTargets,
           hiddenTargets,
@@ -205,12 +222,26 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
             excludeFailedFromAvailable: true,
           },
         );
-        if (Array.isArray(guidance) && guidance.length > 0) failedResp.guidance = guidance;
+        if (guidance.length > 0) failedResp.guidance = guidance;
         return failedResp;
       }
 
-      record(state, result.targets);
-      const guidance = typeof collectGuidance === 'function' ? await collectGuidance(state, result.targets) : [];
+      if (typeof record === 'function') {
+        try {
+          record(state, result.targets);
+        } catch {
+          // Persistence failure must not diverge the recorded tool_result from the live unmasked state.
+        }
+      }
+      let guidance = [];
+      if (typeof collectGuidance === 'function') {
+        try {
+          const items = await collectGuidance(state, result.targets);
+          if (Array.isArray(items)) guidance = items;
+        } catch {
+          guidance = [];
+        }
+      }
       const response = {
         ok: result.ok,
         loaded: result.loaded,
@@ -220,7 +251,7 @@ export function createLoaderTool({ agentState, applyAgent, environment, record, 
       };
       if (!result.ok && result.availableClusters !== undefined) response.availableClusters = result.availableClusters;
       if (!result.ok && result.availableTruncated === true) response.availableTruncated = true;
-      if (Array.isArray(guidance) && guidance.length > 0) response.guidance = guidance;
+      if (guidance.length > 0) response.guidance = guidance;
       return response;
     },
     presentCall(args) {

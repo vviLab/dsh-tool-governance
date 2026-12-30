@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,6 +9,8 @@ import {
   LOADED_STATE_DEFINITION,
   collectSessionTools,
   decodeZstdFrames,
+  decodeZstdFramesDetailed,
+  listSessionLogs,
   materializeLoadedFold,
   parseEventLines,
   replayLoads,
@@ -150,10 +152,10 @@ test('replayLoads restores the valid subset of a partial-success call', () => {
   assert.deepEqual([...loaded], ['read_pdf']);
 });
 
-test('scanHistory keeps a __proto__ tool name as data', async () => {
+test('scanHistory keeps a __proto__ tool name as data', async t => {
   const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, '--ws--', 'session-proto');
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, 'session.v4.jsonl.zstd'),
@@ -169,10 +171,10 @@ test('scanHistory keeps a __proto__ tool name as data', async () => {
   assert.equal(Object.prototype.visibleSessions, undefined);
 });
 
-test('scanHistory aggregates frequency from a workspace of session logs', async () => {
+test('scanHistory aggregates frequency from a workspace of session logs', async t => {
   const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, '--ws--', 'session-a');
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, 'session.v4.jsonl.zstd'),
@@ -191,10 +193,10 @@ test('scanHistory aggregates frequency from a workspace of session logs', async 
   assert.deepEqual(result.tools.read, { visibleSessions: 1, callSessions: 0 });
 });
 
-test('scanHistory counts a called-but-unoffered tool in the denominator', async () => {
+test('scanHistory counts a called-but-unoffered tool in the denominator', async t => {
   const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, '--ws--', 'session-called');
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, 'session.v4.jsonl.zstd'),
@@ -210,12 +212,12 @@ test('scanHistory counts a called-but-unoffered tool in the denominator', async 
   assert.deepEqual(result.tools.run_code, { visibleSessions: 1, callSessions: 0 });
 });
 
-test('scanHistory counts an undecodable log as a failure, not as an empty sample', async () => {
+test('scanHistory counts an undecodable log as a failure, not as an empty sample', async t => {
   // Regression: a log that decodeZstdFrames rejects (no zstd magic, magic
   // flood, or a bomb) came back as '' and was counted as a sampled session
   // that used no tools, diluting every rate in the frequency table.
   const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
-  const { mkdir } = await import('node:fs/promises');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, '--ws--', 'session-b');
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, 'session.v4.jsonl.zstd'), Buffer.from('this is not a zstd frame at all'));
@@ -377,4 +379,74 @@ test('LOADED_STATE_DEFINITION handles body-less PTC dispatches, orphan results, 
   const out = materializeLoadedFold(fold, text => JSON.parse(text).names);
   assert.equal(out.readable, true);
   assert.deepEqual([...out.loaded], ['visualize']);
+});
+
+test('replayLoads and LOADED_STATE_DEFINITION treat PTC dispatch with omitted isError as success (only === true fails)', () => {
+  const events = [
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        arguments: { names: ['read_pdf'] },
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['read_pdf'] }) }],
+      },
+    },
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        isError: 'truthy-non-bool',
+        arguments: { names: ['visualize'] },
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['visualize'] }) }],
+      },
+    },
+    {
+      type: 'tool/ptc-dispatch',
+      data: {
+        name: 'tg_load_tools',
+        isError: true,
+        arguments: { names: ['blocked_err'] },
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, loaded: ['blocked_err'] }) }],
+      },
+    },
+  ];
+  const replayed = replayLoads(events, () => []);
+  assert.deepEqual([...replayed.loaded].sort(), ['read_pdf', 'visualize']);
+  let fold = LOADED_STATE_DEFINITION.init({}, 0);
+  for (const event of events) fold = LOADED_STATE_DEFINITION.apply(fold, event);
+  assert.deepEqual([...materializeLoadedFold(fold, () => []).loaded].sort(), ['read_pdf', 'visualize']);
+});
+
+test('decodeZstdFramesDetailed and scanHistory report truncated multi-frame logs as failures', async t => {
+  const valid = frame([{ type: 'request/header', data: { header: { tools: [{ name: 'bash' }] } } }]);
+  const second = frame([{ type: 'tool/call', data: { name: 'bash' } }]);
+  const truncated = Buffer.concat([valid, second.subarray(0, Math.min(8, second.length - 1))]);
+  const detailed = decodeZstdFramesDetailed(truncated);
+  assert.equal(detailed.truncated, true);
+  assert.match(detailed.text, /"bash"/);
+
+  const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, '--ws--', 'session-trunc');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'session.v4.jsonl.zstd'), truncated);
+  const res = await scanHistory({ root, limit: 10 });
+  assert.equal(res.failures, 1);
+  assert.equal(res.sampled, 0);
+});
+
+test('listSessionLogs ignores directory entries named session.v4.jsonl.zstd and normalizes limit', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tg-sessions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fakeDir = join(root, '--ws--', 'session-dir', 'session.v4.jsonl.zstd');
+  await mkdir(fakeDir, { recursive: true });
+  const realDir = join(root, '--ws--', 'session-real');
+  await mkdir(realDir, { recursive: true });
+  await writeFile(join(realDir, 'session.v4.jsonl.zstd'), frame([{ type: 'session', id: 's1' }]));
+
+  assert.deepEqual(await listSessionLogs(root, 0), []);
+  assert.deepEqual(await listSessionLogs(root, -5), []);
+  const logs = await listSessionLogs(root, 10);
+  assert.equal(logs.length, 1);
+  assert.ok(logs[0].path.endsWith('session-real/session.v4.jsonl.zstd'));
 });

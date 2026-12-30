@@ -30,4 +30,5 @@ node_modules/
 /tool-governance-state.json
 /tool-governance-draft.json
 /tool-governance-summaries.json
+/tool-governance-slim.json
 *.bak

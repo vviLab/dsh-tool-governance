@@ -14,7 +14,6 @@ import {
   isForkedSubagent,
   isSubagent,
   presetOnlySets,
-  resolveCatalogLanguage,
   sectionsForTools,
   shouldGovernAgent,
   summarize,
@@ -94,17 +93,19 @@ test('governanceSets without a pinned set behaves exactly as before', () => {
   assert.deepEqual([...governanceSets({ ...base, pinned: undefined }).deny].sort(), ['read', 'workflow']);
 });
 
-test('governanceSets still denies a pinned tool that is configured disabled', () => {
+test('governanceSets keeps already-exposed pinned or loaded tools out of deny even when configured disabled', () => {
   const sets = governanceSets({
-    tools: { bash: 'disabled' },
+    tools: { bash: 'disabled', read: 'disabled', workflow: 'disabled' },
     existing,
     upstreamHidden: new Set(),
     presetViewReliable: true,
-    loaded: new Set(),
+    loaded: new Set(['read']),
     pinned: new Set(['bash']),
   });
-  // `disabled` is a decision, not a fold: a pin must never resurrect it.
-  assert.deepEqual([...sets.deny], ['bash']);
+  // D1 prompt-cache contract: once exposed or unlocked in a running session,
+  // tightening to `disabled` takes effect on new sessions without mid-session removal.
+  assert.deepEqual([...sets.deny], ['workflow']);
+  assert.deepEqual(sets.disabled, ['bash', 'read', 'workflow']);
 });
 
 test('presetOnlySets denies every global tool except kept names and the preset view', () => {
@@ -547,7 +548,7 @@ test('expandLoadRequest refuses an over-long name before the suggestion scan and
   const elapsed = Date.now() - started;
   assert.equal(result.ok, false);
   assert.deepEqual(result.loaded, ['tool_01']);
-  assert.deepEqual(result.rejected, [{ name: longName, reason: 'invalid', message: '工具名超过 128 个字符' }]);
+  assert.deepEqual(result.rejected, [{ name: longName, reason: 'invalid', message: 'Tool name exceeds 128 characters.' }]);
   // The bounded scan stays well under the 100 ms budget even on a slow runner.
   assert.equal(elapsed < 100, true, `over-long name scan took ${elapsed} ms`);
 
@@ -591,12 +592,7 @@ test('presetOnlySets never denies an exempt own-layer name and does not count it
   assert.equal(sets.kept.includes('shadow_tool'), false);
 });
 
-test('resolveCatalogLanguage detects dominant source language and control plane stays unified English', () => {
-  assert.equal(resolveCatalogLanguage('en', ['读取文件内容']), 'en');
-  assert.equal(resolveCatalogLanguage('zh', ['Read file contents']), 'zh');
-  assert.equal(resolveCatalogLanguage('source', ['Read file', 'Run shell', '搜索文件']), 'en');
-  assert.equal(resolveCatalogLanguage('source', ['读取文件内容', '执行本地命令', 'Read file']), 'zh');
-  assert.equal(resolveCatalogLanguage('source', []), 'en');
+test('control plane catalog and retirement messages stay unified English regardless of draft language', () => {
 
   const enNative = catalogText({
     clusters: [{ id: 'jobs', name: '后台任务 Jobs', catalogNameEn: 'Background Jobs', hintEn: 'inspect or kill jobs', tools: ['job_list', 'job_kill'] }],

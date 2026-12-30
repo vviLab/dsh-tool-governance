@@ -68,9 +68,10 @@ export function createDraftAuxRoute({
   logger = () => {},
 } = {}) {
   let disposed = false;
-  let moduleLoaded = false;
+  let binderPromise;
   let binder;
   let slot;
+  let slotPromise;
   let fallbackService;
   let fallbackDisposer;
 
@@ -94,29 +95,70 @@ export function createDraftAuxRoute({
     if (disposed) return;
     disposed = true;
     disposeFallback();
+    const prevSlot = slot;
     slot = undefined;
+    slotPromise = undefined;
+    if (typeof prevSlot?.dispose === 'function') release(() => prevSlot.dispose());
   }
 
   async function loadBinder() {
-    if (moduleLoaded) return binder;
-    moduleLoaded = true;
-    try {
-      const mod = await loadModule();
-      const candidate = mod?.AuxiliaryModel ?? mod?.default;
-      if (typeof candidate?.bindSlot === 'function') binder = candidate;
-    } catch {
-      // The host package is not resolvable from this installation; the
-      // service capability fallback below still works.
-    }
-    return binder;
+    if (binderPromise !== undefined) return binderPromise;
+    binderPromise = (async () => {
+      try {
+        const mod = await loadModule();
+        const candidate = mod?.AuxiliaryModel ?? mod?.default;
+        if (typeof candidate?.bindSlot === 'function') binder = candidate;
+      } catch {
+        // The host package is not resolvable from this installation; the
+        // service capability fallback below still works.
+      }
+      return binder;
+    })();
+    return binderPromise;
+  }
+
+  async function ensureSlot() {
+    if (slot !== undefined) return slot;
+    if (slotPromise !== undefined) return slotPromise;
+    slotPromise = (async () => {
+      const official = await loadBinder();
+      if (disposed || official === undefined) return undefined;
+      try {
+        const bound = official.bindSlot(ctx, DRAFT_AUX_TASK, 'builtin');
+        if (disposed) {
+          if (typeof bound?.dispose === 'function') release(() => bound.dispose());
+          return undefined;
+        }
+        slot = bound;
+        return slot;
+      } catch {
+        return undefined;
+      } finally {
+        slotPromise = undefined;
+      }
+    })();
+    return slotPromise;
   }
 
   function ensureFallback(service) {
-    if (disposed || typeof service?.register !== 'function' || typeof service?.select !== 'function') return false;
+    if (disposed || typeof service?.select !== 'function') return false;
     if (fallbackService === service && fallbackDisposer !== undefined) return true;
     disposeFallback();
+    if (typeof service.register !== 'function') {
+      // Host already declared the task elsewhere (e.g. `aux-slot.js`) and only
+      // exposes `select()`; allow selection to proceed.
+      return true;
+    }
     try {
-      service.checkDeclaration?.(DRAFT_AUX_TASK.id);
+      let alreadyDeclared = false;
+      try {
+        service.checkDeclaration?.(DRAFT_AUX_TASK.id);
+      } catch {
+        // A conflicting/existing declaration (for example registered at startup
+        // by `src/aux-slot.js`) must not block `service.select()`.
+        alreadyDeclared = true;
+      }
+      if (alreadyDeclared) return true;
       const descriptor = {
         ...DRAFT_AUX_TASK,
         label: DRAFT_AUX_TASK.label,
@@ -127,7 +169,9 @@ export function createDraftAuxRoute({
       fallbackDisposer = typeof off === 'function' ? off : () => {};
       return true;
     } catch {
-      return false;
+      // If `service.register` threw because `aux-slot.js` already registered
+      // the same task id, `service.select()` can still resolve the route.
+      return true;
     }
   }
 
@@ -139,35 +183,28 @@ export function createDraftAuxRoute({
    * @returns {Promise<{ provider: string, model: string, configure?: (controls: object, info: object) => object } | undefined>} resolved route with optional host control selector.
    */
   async function resolve(primary, signal) {
-    if (disposed) return undefined;
+    if (disposed || signal?.aborted === true) return undefined;
     let service;
     try {
       service = getService?.();
     } catch {
       service = undefined;
     }
-    if (disposed || service === undefined) return undefined;
-    if (slot === undefined) {
-      const official = await loadBinder();
-      if (disposed) return undefined;
-      if (official !== undefined) {
-        try {
-          slot = official.bindSlot(ctx, DRAFT_AUX_TASK, 'builtin');
-        } catch {
-          slot = undefined;
-        }
-      }
-    }
-    if (slot !== undefined) {
+    if (disposed || signal?.aborted === true || service === undefined) return undefined;
+    const boundSlot = await ensureSlot();
+    if (disposed || signal?.aborted === true) return undefined;
+    if (boundSlot !== undefined) {
       try {
-        const result = await slot.resolve(primary, signal);
-        const resolution = resolutionOf(result);
-        if (resolution !== undefined) return resolution;
+        const result = await boundSlot.resolve(primary, signal);
+        if (disposed || signal?.aborted === true) return undefined;
+        // When the official slot resolved cleanly (even to "no route"), honor
+        // that answer instead of double-registering via the legacy fallback.
+        return resolutionOf(result);
       } catch {
         // Fall through to the service-level fallback; the caller then falls
         // back to the profile default.
       }
-      if (disposed) return undefined;
+      if (disposed || signal?.aborted === true) return undefined;
     }
     if (!ensureFallback(service)) return undefined;
     let warned = false;
@@ -183,6 +220,7 @@ export function createDraftAuxRoute({
         primary,
         signal,
       );
+      if (disposed || signal?.aborted === true) return undefined;
       return resolutionOf(result);
     } catch {
       return undefined;

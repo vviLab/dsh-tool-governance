@@ -43,10 +43,10 @@ DeepSeek Harness（DSH）的工具精简与按需加载插件。
 
 ```bash
 # 推荐：安装固定版本安装包（速度快）
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.1/dsh-tool-governance-3.3.1.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.4.0/dsh-tool-governance-3.4.0.tgz
 
 # 或从 GitHub 标签安装
-dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.3.1
+dsh plugin --profile web add github:vviLab/dsh-tool-governance#v3.4.0
 ```
 
 ### 2. 重启 DSH 并确认挂载
@@ -72,8 +72,8 @@ dsh --profile web --dump-config
 | 模式 | 说明 | 适用角色 |
 | --- | --- | --- |
 | **关闭（直通）** | 保持原样，不裁剪、不注册加载器 | 需要原样保留全部工具的角色 |
-| **按需披露（推荐）** | 逐工具设置四档状态（**完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽**），兼容普通调用与 PTC | 工具较多的主力角色 |
-| **仅自带工具** | 置顶保留角色自带工具，通过统一列表开关与前缀规则管理白名单，其余一律屏蔽 | 聊天、极简等轻量角色（PTC 角色自动禁用） |
+| **按需披露（推荐）** | 逐工具设置四档状态（**完整常驻 / 精简常驻 / 按需披露 / 彻底屏蔽**），兼容普通调用与代码模式（PTC） | 工具较多的主力角色 |
+| **仅自带工具** | 置顶保留角色自带工具，通过统一列表开关与前缀规则管理白名单，其余一律屏蔽 | 聊天、极简等轻量角色（代码模式角色自动禁用） |
 
 ### 统一设置面板亮点
 
@@ -97,7 +97,7 @@ dsh --profile web --dump-config
 
 ```bash
 # 升级：将版本号替换为 Releases 页最新版，再次执行 add 后重启 DSH
-dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.3.1/dsh-tool-governance-3.3.1.tgz
+dsh plugin --profile web add https://github.com/vviLab/dsh-tool-governance/releases/download/v3.4.0/dsh-tool-governance-3.4.0.tgz
 
 # 卸载：移除插件并重启 DSH 即恢复原状
 dsh plugin --profile web remove dsh-tool-governance
@@ -109,7 +109,7 @@ dsh plugin --profile web remove dsh-tool-governance
 
 ## 使用须知
 
-- **新规则对新对话完整生效**：为保护缓存，正在进行的旧对话不会中途收回已解锁工具。
+- **新规则对新对话完整生效**：为保护缓存，正在进行的旧对话不会中途收回已可见或已解锁的工具，也不会改写目录。
 - **界面估算 Token 仅供参考**：按英文 0.3 / 中文 0.6 Token/字符估算，用于相对对比；实际计费以模型返回的用量为准。
 - **自动避让内置与第三方自管工具**：Claude Code 等第三方自管工具（标为「预设自管」）与 DSH 原生 MCP 加载器会自动豁免，避免冲突。
 - **独立起草设置页依赖 DSH 0.4**：DSH 0.4 起才会在插件页出现「工具治理文案起草」；旧版 DSH 仍按面板路线、插件配置或 Profile 默认模型选择起草模型。
