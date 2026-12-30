@@ -5,6 +5,7 @@ import {
   DEFAULT_DOCS,
   countClientDictionary,
   findDocCountMismatches,
+  parseTestCount,
 } from '../scripts/check-doc-counts.mjs';
 
 test('countClientDictionary counts main and Object.assign fragments without double-counting', () => {
@@ -71,4 +72,11 @@ test('findDocCountMismatches catches stale 3-digit and 4-digit counts while resp
   assert.ok(mismatches.some(m => m.includes('README.md:2') && m.includes('888/888')));
   assert.ok(mismatches.some(m => m.includes('README.en.md:2') && m.includes('500 entries')));
   assert.ok(mismatches.some(m => m.includes('README.en.md:2') && m.includes('999 tests')));
+});
+
+test('parseTestCount accepts both spec and TAP summaries', () => {
+  assert.equal(parseTestCount('ℹ tests 446\nℹ suites 0\nℹ pass 446\n'), 446);
+  assert.equal(parseTestCount('TAP version 13\n# tests 447\n# pass 447\n'), 447);
+  assert.equal(parseTestCount('\x1b[36mℹ tests 448\x1b[0m\n'), 448);
+  assert.equal(parseTestCount('no summary here'), null);
 });

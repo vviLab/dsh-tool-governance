@@ -85,6 +85,19 @@ export function findDocCountMismatches({
   return mismatches
 }
 
+/**
+ * Extract the test count from Node's test runner summary. Node prints the
+ * spec summary (`ℹ tests N`) on a TTY and TAP (`# tests N`) when stdout is
+ * not a TTY, for example on GitHub Actions.
+ * @param {string} output - combined test runner output.
+ * @returns {number | null} parsed test count, or null when absent.
+ */
+export function parseTestCount(output) {
+  const plain = String(output).replace(/\x1b\[[0-9;]*m/g, '')
+  const match = /(?:^|\n)\s*(?:ℹ|#)\s*tests\s+(\d+)/.exec(plain)
+  return match === null ? null : Number(match[1])
+}
+
 function isCliEntry() {
   if (!process.argv[1]) return false
   try {
@@ -96,12 +109,11 @@ function isCliEntry() {
 
 if (isCliEntry()) {
   const run = execFileSync('npm', ['test'], { encoding: 'utf8' })
-  const match = /ℹ tests (\d+)/.exec(run)
-  if (match === null) {
+  const tests = parseTestCount(run)
+  if (tests === null) {
     console.error('could not parse test count from npm test output')
     process.exit(1)
   }
-  const tests = Number(match[1])
   const { main, frag, total } = countClientDictionary(readFileSync('src/client.js', 'utf8'))
   const mismatches = findDocCountMismatches({ tests, main, frag })
   for (const line of mismatches) console.log(line)
